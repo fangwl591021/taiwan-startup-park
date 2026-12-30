@@ -3,7 +3,9 @@
 原始 Smart-Menu-Studio snapshot 保持不變，這裡提供經驗證的 package／lock overlay，在隔離建置副本套用。
 
 來源版本：f69fd70a2ff91056bbac158a41e046ee35f10077
-驗證：CI 37679159576，1222 後端與 592 前端測試、module typecheck、完整 Worker dry-run 及前端 build 通過；兩端 npm audit 均為 0。
+最初基準驗證：CI 37679159576，1222 後端與 592 前端測試、module typecheck、完整 Worker dry-run 及前端 build 通過；兩端 npm audit 均為 0。
+
+2026-12-30 依 npm 稽核結果更新兩份鎖定檔，維持套件版本範圍與 sharp 覆寫。每次發布均由 Cloudflare release 重新執行安裝、測試及稽核。
 
 處理方式：
 - 使用相容範圍的 npm audit fix，未執行 force 或變更原直接依賴版本範圍。
