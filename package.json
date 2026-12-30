@@ -18,8 +18,8 @@
     "sharp": "0.35.5"
   },
   "devDependencies": {
-    "typescript": "5.9.3",
     "@playwright/test": "1.63.0",
-    "wrangler": "4.147.0"
+    "typescript": "5.9.3",
+    "wrangler": "4.177.0"
   }
 }

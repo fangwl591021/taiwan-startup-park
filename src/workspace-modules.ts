@@ -7,7 +7,7 @@ export const moduleCatalog=[
  {key:'crm',name:'會員 CRM',description:'LINE 來客、聯絡資料、標籤與案件歷程'},
  {key:'line_hub',name:'LINE OA 工作台',description:'接收狀態、Login 設定及來客關鍵字分類；需要 CRM'},
  {key:'templates',name:'模板中心',description:'共用／業者私有回覆與圖文選單草稿'},
- {key:'monitor',name:'聊天室核查',description:'管理員私有規則、待核查事件與核查歷程；AI 模型未啟用'},
+ {key:'monitor',name:'聊天室核查',description:'主管專用的核查清單、規則與歷程，阿里雲複查依工作區設定'},
  {key:'website',name:'企業官網',description:'後續數位租用，分潤待議定',future:true},
  {key:'store',name:'獨立商城',description:'後續數位租用，金流未串接',future:true},
  {key:'line_rental',name:'租戶 LINE OA／CRM',description:'租戶經營其顧客的付費服務，分潤待議定',future:true}

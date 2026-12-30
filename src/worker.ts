@@ -1,3 +1,5 @@
+import {visitorRoute,acceptSurvey} from './visitors.js';
+import {reviewRoute,checkReply} from './review.js';
 import {platformWorkspacesRoute} from './platform-workspaces.js';
 import {digitalPreview,requireDigitalPreview} from './scope.js';
 import type {Actor,Env,Opportunity,Statement} from './types.js';
@@ -83,10 +85,13 @@ async function dashboardData(env:Env,a:Actor){
   stmt(env,"SELECT o.stage,COUNT(*) AS total,SUM(CASE WHEN o.payment_status='unpaid' AND o.stage IN('billing','won') THEN 1 ELSE 0 END) AS pending FROM opportunities o WHERE "+o.sql+' GROUP BY o.stage',...o.args),
   stmt(env,"SELECT o.*,b.name AS business_name,u.name AS owner_name FROM opportunities o JOIN businesses b ON b.id=o.business_id AND b.operator_id=o.operator_id JOIN staff_users u ON u.id=o.owner_id WHERE "+o.sql+" AND o.stage NOT IN('won','lost') ORDER BY CASE WHEN o.followup_at='' THEN 1 ELSE 0 END,o.followup_at,o.updated_at DESC,o.id DESC LIMIT 4",...o.args)
  );
+ if(a.role==='operator_owner')statements.push(stmt(env,`SELECT COUNT(*) AS n FROM review_flags f WHERE f.operator_id=? AND f.status='pending'
+   AND EXISTS(SELECT 1 FROM workspace_modules WHERE operator_id=f.operator_id AND module='monitor' AND enabled=1)
+   AND (category NOT IN ('source','unbound') OR EXISTS(SELECT 1 FROM workspace_modules WHERE operator_id=f.operator_id AND module='crm' AND enabled=1))`,a.operator_id));
  const results=await env.DB.batch(statements),groups=o?results[1].results:[];
  const stage_counts=Object.fromEntries(stages.map(s=>[s,0]));let open_count=0,pending_payment_count=0;
  for(const r of groups){stage_counts[String(r.stage)]=Number(r.total);if(!['won','lost'].includes(String(r.stage)))open_count+=Number(r.total);pending_payment_count+=Number(r.pending);}
- return {stats:{...results[0].results[0],stage_counts,open_count,pending_payment_count},opportunities:o?results[2].results:[],attention:await addressAttention(env,a,b)};
+ return {stats:{...results[0].results[0],stage_counts,open_count,pending_payment_count,...(a.role==='operator_owner'?{review_pending:results[3].results[0].n}:{})},opportunities:o?results[2].results:[],attention:await addressAttention(env,a,b)};
 }
 
 async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
@@ -126,7 +131,10 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
   return json({ok:true},200,{'Set-Cookie':'tsp_session='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+seconds+(sandbox(req,env)?'; Secure':'')});
  }
  if(path==='/api/auth/access'&&method==='POST'){if(sandbox(req,env))fail(404,'請選擇模擬帳號');await body(req,[]);return accessLogin(req,env);}
+ if(path==='/api/survey/respond')return acceptSurvey(req,env);
  const a=await actor(req,env);
+ if(path.startsWith('/api/visitors')){const result=await visitorRoute(req,env,a);if(result)return result;}
+ if(path.startsWith('/api/review')){const result=await reviewRoute(req,env,a);if(result)return result;}
  const platformWorkspaces=await platformWorkspacesRoute(req,env,a);if(platformWorkspaces)return platformWorkspaces;
  const workspaceModules=await moduleRoute(req,env,a);if(workspaceModules)return workspaceModules;
  const templates=await templateRoute(req,env,a);if(templates)return templates;
@@ -194,9 +202,11 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  }
  if(path==='/api/opportunities'&&method==='GET'){
   const s=opScope(a);const q=(url.searchParams.get('q')||'').slice(0,100);const stage=url.searchParams.get('stage');
-  if(stage&&!stages.includes(stage))fail(400,'階段不正確');
-  if(url.searchParams.get('paged')==='1')return json(await listPage(env,url,{select:'o.*,b.name AS business_name,u.name AS owner_name',from:'opportunities o JOIN businesses b ON b.id=o.business_id AND b.operator_id=o.operator_id JOIN staff_users u ON u.id=o.owner_id',where:s.sql+' AND (o.title LIKE ? OR b.name LIKE ?)'+(stage?' AND o.stage=?':''),args:[...s.args,'%'+q+'%','%'+q+'%',...(stage?[stage]:[])],time:'o.updated_at',id:'o.id',timeKey:'updated_at'}));
-  return json((await stmt(env,'SELECT o.*,b.name AS business_name,u.name AS owner_name FROM opportunities o JOIN businesses b ON b.id=o.business_id AND b.operator_id=o.operator_id JOIN staff_users u ON u.id=o.owner_id WHERE '+s.sql+' AND (o.title LIKE ? OR b.name LIKE ?)'+(stage?' AND o.stage=?':'')+' ORDER BY o.updated_at DESC',...s.args,'%'+q+'%','%'+q+'%',...(stage?[stage]:[])).all()).results);
+  if(stage&&stage!=='open'&&!stages.includes(stage))fail(400,'階段不正確');
+  const stageFilter=stage==='open'?" AND o.stage NOT IN ('won','lost')":stage?' AND o.stage=?':'';
+  const selectedStage=stage&&stage!=='open'?[stage]:[];
+  if(url.searchParams.get('paged')==='1')return json(await listPage(env,url,{select:'o.*,b.name AS business_name,u.name AS owner_name',from:'opportunities o JOIN businesses b ON b.id=o.business_id AND b.operator_id=o.operator_id JOIN staff_users u ON u.id=o.owner_id',where:s.sql+' AND (o.title LIKE ? OR b.name LIKE ?)'+stageFilter,args:[...s.args,'%'+q+'%','%'+q+'%',...selectedStage],time:'o.updated_at',id:'o.id',timeKey:'updated_at'}));
+  return json((await stmt(env,'SELECT o.*,b.name AS business_name,u.name AS owner_name FROM opportunities o JOIN businesses b ON b.id=o.business_id AND b.operator_id=o.operator_id JOIN staff_users u ON u.id=o.owner_id WHERE '+s.sql+' AND (o.title LIKE ? OR b.name LIKE ?)'+stageFilter+' ORDER BY o.updated_at DESC',...s.args,'%'+q+'%','%'+q+'%',...selectedStage).all()).results);
  }
  if(path==='/api/opportunities'&&method==='POST'){
   roles(a,['operator_owner','operator_sales']);
@@ -361,6 +371,8 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
   if(!demo(req,env)){
    if(d.simulate_failure!==undefined)fail(400,'正式 LINE 訊息不能指定模擬狀態');
    const result=await enqueueLine(env,a,c,message,key);
+   const review=checkReply(env,a.operator_id,result.id).catch(()=>console.error('Review scan pending'));
+   if(ctx)ctx.waitUntil(review);else await review;
    ctx?.waitUntil(dispatchOutbox(env,a.operator_id).catch(()=>console.error('LINE delivery needs recovery')));
    return json(result,202);
   }
@@ -375,6 +387,8 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
   ]);
   const saved=await stmt(env,'SELECT id,body,status,actor_id FROM messages WHERE operator_id=? AND conversation_id=? AND idempotency_key=?',a.operator_id,c.id,key).first();
   if(saved?.body!==message||saved?.actor_id!==a.id)fail(409,'識別碼衝突');
+   const review=checkReply(env,a.operator_id,id).catch(()=>console.error('Review scan pending'));
+   if(ctx)ctx.waitUntil(review);else await review;
   return json(saved,r[0].meta.changes?201:200);
  }
  const retryMatch=path.match(/^\/api\/conversations\/([^/]+)\/messages\/([^/]+)\/retry$/);

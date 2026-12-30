@@ -1,3 +1,4 @@
+import {enabled as qwenEnabled} from './aliyun.js';
 import type {Actor,Env} from './types.js';
 import {stmt,uid,now,fail} from './shared.js';
 import {body,text,version,json,role,requireModule} from './workspace-common.js';
@@ -88,7 +89,7 @@ export async function monitorConsoleRoute(req:Request,env:Env,a:Actor):Promise<R
    data.rules=(await stmt(env,'SELECT id,name,keywords,context_words,enabled,version FROM monitor_group_rules WHERE operator_id=? ORDER BY updated_at DESC LIMIT 20',a.operator_id).all<Row>()).results.map(r=>({...r,keywords:JSON.parse(r.keywords),context_words:JSON.parse(r.context_words)}));
    data.reviews=(await stmt(env,'SELECT r.action,r.reference,r.created_at,u.name actor_name FROM monitor_group_reviews r JOIN staff_users u ON u.id=r.actor_id AND u.operator_id=r.operator_id WHERE r.operator_id=? ORDER BY r.created_at DESC,r.id DESC LIMIT 50',a.operator_id).all()).results;
   }
-  return json({tab,period:p,stats:['chat','groups'].includes(tab)?await overview(env,a,p,tab):{},...data,updated_at:now(),ai_enabled:false,external_send_enabled:false});
+  return json({tab,period:p,stats:['chat','groups'].includes(tab)?await overview(env,a,p,tab):{},...data,updated_at:now(),ai_enabled:qwenEnabled(env,a),external_send_enabled:false});
  }
  const chat=path.match(/^\/api\/admin\/monitor\/chats\/([^/]+)$/);
  if(chat&&req.method==='GET'){
