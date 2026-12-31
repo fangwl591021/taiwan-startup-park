@@ -1,3 +1,4 @@
+import {checkpoint,scanState,coverage} from './scan-policy.js';
 import {learn} from './dialogue-learning.js';
 import {replyHint} from './reply-hint.js';
 import {privateDocument} from './document-vision.js';
@@ -23,6 +24,10 @@ export async function panelRoute(req:Request,env:Env,session=false){
  if(d.action==='me')return json({name:a.name,admin});
  if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||!/^[UCR][a-f0-9]{32}$/.test(d.room))fail(403,'請選擇台灣創業園聊天室');
  const key=await digest(d.oa+'|'+d.room);
+ if(d.action==='checkpoint'){
+  if(!session||!admin)fail(403,'僅總管理員可記錄進度');
+  return checkpoint(env,a,key,d.entries);
+ }
  if(d.action==='learn'){
   if(!session)fail(403,'請登入員工後台');
   return learn(env,a,key,d.entries);
@@ -42,7 +47,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
    const counts=(await stmt(env,'SELECT speaker,COUNT(*) n,COUNT(DISTINCT room_key) rooms FROM dialogue_replies WHERE operator_id=? GROUP BY speaker',op).all()).results;
    const cases=(await stmt(env,'SELECT (SELECT category FROM dialogue_flow_index x WHERE x.operator_id=c.operator_id AND x.canonical_id=c.id LIMIT 1) AS category,question,answer,speaker,label_time,approved_by IS NOT NULL AS approved FROM dialogue_cases c WHERE operator_id=? ORDER BY created_at DESC LIMIT 200',op).all()).results;
    const total=await stmt(env,'SELECT COUNT(*) n FROM dialogue_cases WHERE operator_id=?',op).first<Row>();
-   return json({labels:roster.map(r=>r.label),counts,cases,total:total?.n||0});
+   return json({policy:await scanState(env,op,key),coverage:await coverage(env,op),labels:roster.map(r=>r.label),counts,cases,total:total?.n||0});
   }
   if(!Array.isArray(d.entries)||!d.entries.length||d.entries.length>20)fail(400,'批次格式錯誤');
   const batch=[],ids=new Set<string>();

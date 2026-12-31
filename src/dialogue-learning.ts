@@ -32,6 +32,15 @@ export async function learn(env:Env,a:Actor,room:string,input:unknown){
    WHERE l.operator_id=? AND l.case_id=?`,op,id).first();
   return json({...row,cached:true});
  };
+ const limit=await stmt(env,'SELECT saturated_at FROM dialogue_scan_limits WHERE operator_id=?',op).first<{saturated_at:string}>();
+ if(limit){
+  const stamp=typeof last.time==='string'&&/^(\d{4}-\d\d-\d\d)[ T](\d{1,2}):(\d\d)/.exec(last.time);
+  const time=stamp?Date.parse(stamp[1]+'T'+stamp[2].padStart(2,'0')+':'+stamp[3]+':00+08:00'):NaN;
+  if(!Number.isFinite(time)||time<Date.parse(limit.saturated_at)){
+   const prior=await stmt(env,'SELECT state FROM dialogue_learning WHERE operator_id=? AND case_id=?',op,id).first();
+   return prior?existing():json({state:'skip',historical:true});
+  }
+ }
  const lock=await stmt(env,"INSERT OR IGNORE INTO dialogue_learning VALUES(?,?,'pending',?)",op,id,now()).run();
  if(!lock.meta.changes)return existing();
  try{

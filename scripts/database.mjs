@@ -76,6 +76,7 @@ export function database(path=':memory:'){
  sqlite.exec(readFileSync(new URL('../migrations/0024_private_documents.sql',import.meta.url),'utf8'));
  sqlite.exec(readFileSync(new URL('../migrations/0025_dialogue_learning.sql',import.meta.url),'utf8'));
  sqlite.exec(readFileSync(new URL('../migrations/0026_flow_index.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0027_scan_checkpoints.sql',import.meta.url),'utf8'));
  function prepare(sql,values=[]){
   const execute=()=>{const st=sqlite.prepare(sql);if(st.columns().length)return {results:st.all(...values),meta:{changes:0}};
    const r=st.run(...values);return {results:[],meta:{changes:Number(r.changes)}};};

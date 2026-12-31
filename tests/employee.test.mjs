@@ -238,7 +238,37 @@ test('floating assistant reuses a staff session and separates case review from p
   adopted=approved;
   assert.equal((await (await post(hint)).json()).hint,'確認申請階段');
  }
+ const mark={action:'checkpoint',room,entries:['a'.repeat(64),0,1]};
+ assert.equal((await post({...mark,entries:['raw',0,0]})).status,400);
+ const saveMark=async()=>await (await post(mark)).json();
+ assert.equal((await saveMark()).samples,1);
+ assert.equal((await saveMark()).samples,1);
+ assert.equal((await (await post({action:'library',room})).json()).policy.cursor,mark.entries[0]);
+ const op=actor.operator_id;
+ const fill=n=>{
+  const st=db.sqlite.prepare('INSERT INTO dialogue_scan_rooms(operator_id,room_key,cursor_hash,added,sampled,updated_at) VALUES(?,?,?,?,1,?)');
+  for(let i=0;i<n;i++)st.run(op,crypto.randomUUID(),'b'.repeat(64),0,new Date().toISOString());
+ };
+ fill(299);
+ assert.equal((await saveMark()).cutoff,undefined); // sparse categories
+ const {topics}=await import('../dist/scan-policy.js');
+ for(const topic of topics)for(let i=0;i<5;i++){
+  const key=crypto.randomUUID();
+  db.sqlite.prepare('INSERT INTO dialogue_flow_index VALUES(?,?,?,?,?)').run(op,key,key,key,topic);
+ }
+ db.sqlite.exec('UPDATE dialogue_scan_rooms SET added=2 WHERE seq=202');
+ assert.equal((await saveMark()).cutoff,undefined); // exactly 2% not below threshold
+ db.sqlite.exec('UPDATE dialogue_scan_rooms SET added=1 WHERE seq=202');
+ const limit=await saveMark();
+ assert.ok(limit.cutoff);
+ assert.equal((await saveMark()).cutoff,limit.cutoff);
+ const past={...learn,entries:[learn.entries[0],{...learn.entries[3],time:'2020-12-31 15:00',id:'old-new'}]};
+ const beforeCalls=analyses;
+ assert.equal((await (await post(past)).json()).historical,true);
+ assert.equal(analyses,beforeCalls);
+ assert.equal((await (await post(learn)).json()).cached,true);
  db.sqlite.exec('UPDATE platform_admin_grants SET active=0');
+ assert.equal((await post(mark)).status,403);
  assert.equal((await post(hint)).status,200);
  db.sqlite.exec("UPDATE staff_users SET role='operator_service' WHERE id='tsp-primary-owner'");
  assert.equal((await post(hint)).status,200);

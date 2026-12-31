@@ -44,6 +44,7 @@ const rooms=async(mode='read',offset=0)=>{
   if(!old)directory.set(entry.key,entry);
   else {
    if(entry.uid)old.uid=entry.uid;
+   old.updated=entry.updated;
    if(entry.avatar)old.avatar=entry.avatar;
    if(entry.name)old.name=entry.name;
   }
@@ -113,6 +114,9 @@ function keepThread(){
 async function batchRun(manualBatch=false){
  if(disposed)return;
  if(batch||!library||!room||reading||running)return;
+ saturation=false;unchanged=0;samples=0;
+ const limit=library.policy?.cutoff;
+ const incremental=!!limit;
  historyCounts={created:0,duplicate:0,skip:0,failed:0};
  batch=true;stopBatch=false;originRoom=room;visited.clear();errors.clear();directory.clear();
  $('#batch').textContent=$('#batch-main').textContent='停止掃描';
@@ -127,7 +131,8 @@ async function batchRun(manualBatch=false){
   for(const entry of directory.values()){
    if(stopBatch)break;
    if(entry.uid&&visited.has(entry.uid))continue;
-   tell('掃描中 · '+visited.size+' / '+directory.size+' 間 · '+(entry.name||'聊天室'));
+   if(limit&&Number.isFinite(entry.updated)&&entry.updated<Date.parse(limit)){unchanged++;continue;}
+   tell((incremental?'增量更新 · ':'掃描中 · ')+visited.size+' / '+directory.size+' 間 · '+(entry.name||'聊天室'));
    if(!await goTo(entry)){if(!stopBatch)errors.add(entry.key);continue;}
    if(stopBatch)break;
    if(visited.has(room))continue;
@@ -143,6 +148,7 @@ async function batchRun(manualBatch=false){
    }
    if(!await scan(true,true)||room!==target){if(!stopBatch)errors.add(entry.key);}
    else visited.add(target);
+   if(saturation){reason='知識庫已飽和，停止歷史掃描 · 已評估 '+samples+' 間 · 後續只學習新對話';break;}
    if(!library&&!stopBatch&&room===target)throw Error('工作階段已失效');
   }
  }catch(e){reason=e.message||'掃描中斷';}
@@ -155,7 +161,7 @@ async function batchRun(manualBatch=false){
   }catch{}
   batch=false;cancelled=false;
   $('#batch').textContent=$('#batch-main').textContent='重新掃描全部';
-  tell((reason||(stopBatch?'已停止':'本輪結束'))+' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 未完成 '+errors.size+totals()+historySummary());
+  tell((reason||(stopBatch?'已停止':incremental?'增量更新結束':'本輪結束'))+' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 無新增 '+unchanged+' · 未完成 '+errors.size+totals()+historySummary());
   if(room&&!runner){await refreshLibrary(generation);void load('lookup');if(restored&&!rows.size)void scan();}
   renderList();renderThread();
  }
@@ -169,8 +175,8 @@ async function reportStatus(command='status',manual=false){
   const info=await send({action:command,room,manual});
   if(disposed||rev!==generation||!info)return;
   remoteRunning=!!info.running;
-  tell(info.note||'背景掃描尚未啟動');
-  $('#batch').textContent=$('#batch-main').textContent=remoteRunning?'停止背景掃描':'重新背景掃描';
+  tell(info.note||(library?.policy?.cutoff?'已達飽和，只學習新對話':'背景掃描尚未啟動'));
+  $('#batch').textContent=$('#batch-main').textContent=remoteRunning?'停止背景掃描':library?.policy?.cutoff?'更新新對話':'繼續背景掃描';
   const change=info.run+'|'+info.running+'|'+(info.completed||0);
   if(info.run&&change!==lastReport&&(!remoteRunning||full)){
    let offset=0;
@@ -208,8 +214,9 @@ async function autoStart(){
  const state=await send({action:'status',room}).catch(()=>null);
  if(state?.run){await reportStatus();return;}
  if(!state||disposed)return;
+ const incremental=!!library?.policy?.cutoff;
  countdown=true;
- tell('4 秒後背景掃描並依 UID 建檔，群組不建檔。LINE 可能標記已讀。');
+ tell((incremental?'4 秒後增量更新':'4 秒後背景掃描')+'並依 UID 建檔，群組不建檔。LINE 可能標記已讀。');
  $('#batch').textContent=$('#batch-main').textContent='停止背景掃描';
  await pause(4000);
  if(countdown&&!disposed){countdown=false;await reportStatus('start');}
@@ -220,6 +227,7 @@ async function runHidden(){
  try{
   await refreshLibrary(generation);
   if(!library){tell('請重新登入總管理員後再掃描');return;}
+  if(!library.policy){tell('尚未取得掃描進度，請稍後再試');return;}
   for(let i=0;i<20&&!disposed;i++){
    const list=await rooms();
    if(list.items.length)break;
@@ -344,14 +352,27 @@ function caseTurns(list){
  for(const entries of historyCases(list))last=entries;
  return last;
 }
-let historyCounts={};
+let historyCounts={},saturation=false,unchanged=0,samples=0;
+function sinceCutoff(row,cutoff){
+ if(!cutoff)return true;
+ const m=/^(\d{4}-\d\d-\d\d)[ T](\d{1,2}):(\d\d)/.exec(row.time||'');
+ return !!m&&Date.parse(m[1]+'T'+m[2].padStart(2,'0')+':'+m[3]+':00+08:00')>=Date.parse(cutoff);
+}
+async function freshRows(list,cursor,cutoff){
+ let boundary=-1;
+ if(cursor)for(let i=list.length-1;i>=0;i--){
+  if(await mediaHash(list[i].id)===cursor){boundary=i;break;}
+ }
+ return {found:boundary>=0,items:list.slice(boundary+1).filter(m=>sinceCutoff(m,cutoff))};
+}
 function historySummary(){
  const c=historyCounts;
  return ' · 案例新增 '+c.created+'、重複 '+c.duplicate+'、略過 '+c.skip+'、未完成 '+c.failed;
 }
-async function learnHistory(active,rev){
+async function learnHistory(active,rev,fresh){
  let done=0,failed=false;
- const cases=[...historyCases(rows.values())];
+ const source=library.policy?.cutoff?[...rows.values()].filter(m=>sinceCutoff(m,library.policy.cutoff)):rows.values();
+ const cases=[...historyCases(source)].filter(packet=>fresh.has(packet.at(-1).id));
  for(const entries of cases){
   if(rev!==generation||disposed||cancelled||stopBatch||active!==room||!live())return false;
   tell('歷史分析 · 聊天室 '+(visited.size+1)+' / '+directory.size+' · 案例 '+(++done)+' / '+cases.length+historySummary());
@@ -369,7 +390,7 @@ async function learnHistory(active,rev){
  return !failed;
 }
 function analyze(uid,list){
- const entries=caseTurns(list);
+ const entries=caseTurns(library?.policy?.cutoff?list.filter(m=>sinceCutoff(m,library.policy.cutoff)):list);
  if(!entries.length){clearAnalysis();return;}
  const key=uid+'|'+entries.at(-1).id;
  if(analysisKey===key)return;
@@ -392,7 +413,7 @@ function analyze(uid,list){
     line(analysisBox,'strong','待核對事項');line(analysisBox,'p',check||'請核對對話紀錄');
     line(analysisBox,'small',result.approved?'已採用 · 可供後續擬稿參考':'已存入對話知識庫 · 待總管理員核對');
     if(library&&!remoteRunning)void refreshLibrary(generation);
-   }else analysisBox.textContent=result?.state==='skip'?'本段含敏感資料或缺少可用流程，未收錄。':result?.expired?'請先登入員工後台。':'本段未完成分析，未加入知識庫。';
+   }else analysisBox.textContent=result?.historical?'已達飽和，這段歷史對話不再分析。':result?.state==='skip'?'本段含敏感資料或缺少可用流程，未收錄。':result?.expired?'請先登入員工後台。':'本段未完成分析，未加入知識庫。';
    return;
   }
   if(valid())analysisBox.textContent='分析仍在處理，稍後可至對話知識庫核對。';
@@ -592,8 +613,32 @@ function resetScan(){
  $('#history').textContent='掃描歷史對話';$('#progress').textContent='';$('#search-library').value='';
  drawLibrary();
 }
+const examples={
+ '借址與工商登記':['收到補件通知怎麼辦？','確認通知機關、補件項目和期限。請承辦人核對可提供的文件，透過核准管道交付並記錄收件結果。'],
+ '據點與預約':['預約參觀前要確認什麼？','詢問希望區域與可到訪時段，核對據點和接待人員的空檔，再回覆已確認的地點及時間。'],
+ '租金與方案':['不同方案怎麼比較？','先確認地區、使用需求與租期，依當期價目表分列租金、押金及加購費用，核對報價有效期。'],
+ '合約與簽約':['能由他人代簽嗎？','確認簽約主體及代理需求，交承辦人核對授權文件與適用規定，確認後才安排簽約。'],
+ '遷址與變更':['遷出後怎麼辦理交接？','確認遷出進度，依合約核對所需證明、待結費用與文件交接，記錄未完成項目並追蹤。'],
+ '發票與付款':['付款後尚未收到發票怎麼辦？','核對訂單及付款日期，請財務查詢入帳與開票狀態，再確認交付管道。不要求提供完整帳號。'],
+ '續約與解約':['想提前解約怎麼辦？','確認租約與預計終止日，核對通知期限、遷址證明及結算條款。交主管確認後書面回覆，追蹤交接及結清。'],
+ '信件與轉寄':['如何確認能否轉寄？','核對方案及可轉寄的信件類別，確認收件授權、費用和寄送方式，經客戶同意後再安排並留存紀錄。']
+};
 function drawLibrary(){
  const cases=$('#cases'),totals=$('#totals'),metrics=$('#metrics');
+ const summary=$('#coverage');summary.replaceChildren();
+ if(library?.coverage){
+  line(summary,'strong',library.policy?.cutoff?'已飽和 · 僅更新新對話':'累積真實流程中');
+  line(summary,'p',library.coverage.map(g=>g.category+' '+g.n+' 筆').join('　'));
+  for(const g of library.coverage){
+   if(g.n>=5)continue;
+   const example=examples[g.category];
+   if(!example||![g.category,...example].join(' ').includes($('#search-library').value.trim()))continue;
+   const draft=line(summary,'details','');
+   line(draft,'summary','補充草稿 · '+g.category+' · '+example[0]);
+   line(draft,'p',example[1]);
+   line(draft,'small','示範流程，非客戶案例。核對規定後再另行採用，不供 AI 擬稿。');
+  }
+ }
  cases.replaceChildren();totals.replaceChildren();metrics.replaceChildren();
  for(const [title,value] of [['已整理問答',library?.total??'—'],['目前訊息',rows.size],['名單比對',library?library.labels.length+' 筆':'—'],['AI 回覆','關閉']]){
   const card=line(metrics,'div','');line(card,'small',title);line(card,'b',value);
@@ -689,7 +734,7 @@ async function scan(manual=false,inside=false){
     currentProfile[key]=res.profile[key];profileChanged=true;
    }
   }
-  if(rev===generation&&runner&&library)await readAttachments(res.rows,active,rev);
+  // Check the saved message boundary before OCR.
   return res.rows;
  };
  try{
@@ -707,9 +752,14 @@ async function scan(manual=false,inside=false){
    $('#progress').textContent='目前聊天室 · '+rows.size+' 則訊息';
    void autoStart();return;
   }
+  if(!library.policy)throw Error('伺服器尚未支援進度保存');
   if(!list.length){if(!inside)void autoStart();$('#progress').textContent='等待 LINE OA 載入對話…';return;}
   if(started&&!manual&&!changed)return;
-  const backfill=manual||!started;
+  const {cursor,cutoff}=library.policy||{};
+  let delta=await freshRows(list,cursor,cutoff);
+  if(rev!==generation||stopBatch)return false;
+  if(delta.found&&!delta.items.length){unchanged++;return true;}
+  const backfill=!delta.found&&(!cutoff||delta.items.length===list.length);
   started=true;running=true;cancelled=false;
   $('#history').textContent='停止掃描';
   let idle=0,steps=0;
@@ -724,7 +774,10 @@ async function scan(manual=false,inside=false){
     if(rev!==generation||cancelled)return;
     const list=await read();
     if(rev!==generation)return;
-    const before=rows.size;collect(list);idle=rows.size===before?idle+1:0;
+    const before=rows.size;collect(list);
+    const page=await freshRows(list,cursor,cutoff);
+    if(page.found||(cutoff&&page.items.length<list.length))break;
+    idle=rows.size===before?idle+1:0;
    }
    if(rev!==generation)return;
    await send({action:'restore',room:active});
@@ -734,11 +787,28 @@ async function scan(manual=false,inside=false){
    await read(true);
    if(rev!==generation||cancelled)return;
   }
-  const entries=organize();keepThread();
+  delta=await freshRows([...rows.values()],cursor,cutoff);
+  const fresh=new Set(delta.items.map(m=>m.id));
+  if(rev!==generation||stopBatch||steps>=10000)return false;
+  if(!fresh.size){unchanged++;return true;}
+  await readAttachments(delta.items,active,rev);
+  if(rev!==generation||stopBatch)return false;
+  const entries=organize().filter(e=>fresh.has(e.id));keepThread();
   $('#progress').textContent='正在比對署名及儲存候選問答…';
   // Preserve staff counters only. Knowledge comes from redacted procedure summaries.
   let ok=await save(rev,entries.map(({id,speaker,time})=>({id,speaker,time})));
-  if(ok&&runner&&library&&rev===generation&&!cancelled&&!stopBatch)ok=await learnHistory(active,rev);
+  const previous={...historyCounts};
+  if(ok&&runner&&library&&rev===generation&&!cancelled&&!stopBatch)ok=await learnHistory(active,rev,fresh);
+  if(ok&&runner&&library?.policy&&rev===generation&&!cancelled&&!stopBatch){
+   const added=historyCounts.created-previous.created;
+   const evaluated=added+historyCounts.duplicate-previous.duplicate;
+   const mark=await mediaHash(delta.items.at(-1).id);
+   const result=await send({action:'checkpoint',room:active,entries:[mark,added,evaluated]});
+   if(result?.expired)library=null;
+   if(!result?.ok||rev!==generation)return false;
+   samples=result.samples||samples;
+   if(!cutoff&&result.cutoff)saturation=true;
+  }
   if(ok&&runner&&rev===generation){
    const t=threads.get(active);
    if(t)await send({action:'report',thread:{...t,messages:t.messages.slice(-200)}});

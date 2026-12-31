@@ -5,6 +5,8 @@ import path from 'node:path';
 import http from 'node:http';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tsp-test-'));
 const oa='U49da51a4939ff030504d002cd688dd0b',a='U'+'1'.repeat(32),b='C'+'2'.repeat(32);
+const marks=new Map();
+let saturate=false,cutoff=null;
 const learned=[],hints=[],vision=[],events=[],saved=[],creates=[],automatic=[];
 let slow=false,backgroundHTML='';
 const server=http.createServer(async(req,res)=>{
@@ -30,7 +32,8 @@ const server=http.createServer(async(req,res)=>{
  if(d.action==='autoCreate'){automatic.push(d);return res.end(JSON.stringify({ok:true,existing:d.room===a}));}
  if(d.action==='create'){creates.push(d);return res.end('{"ok":true}');}
  if(d.action==='lookup'&&d.room===a&&!creates.length)return res.end('{"available":false,"canLink":true,"canCreate":true}');
- if(d.action==='library')return res.end(JSON.stringify({labels:['測試客服',...Array.from({length:39},(_,i)=>'員工'+i)],cases:[],counts:[],total:0}));
+ if(d.action==='checkpoint'){marks.set(d.room,d.entries[0]);if(saturate)cutoff='2026-01-01T00:00:00Z';return res.end(JSON.stringify({ok:true,cutoff,samples:300}));}
+ if(d.action==='library')return res.end(JSON.stringify({policy:{cursor:marks.get(d.room),cutoff},coverage:[{category:'續約與解約',n:0}],labels:['測試客服',...Array.from({length:39},(_,i)=>'員工'+i)],cases:[],counts:[],total:0}));
  if(d.action==='history'){saved.push(...d.entries);return res.end('{"ok":true}');}
  if(slow&&d.room===a)await new Promise(resolve=>setTimeout(resolve,1200));
  res.end(JSON.stringify(d.action?{person:{name:d.room===a?'公司甲':'群組乙'},contracts:[],cases:[]}:{token:'fixture',name:'測試人員'}));
@@ -209,6 +212,7 @@ try{
  await expect.poll(()=>!!frame()).toBe(true);
  await el('#expand').click();
  await expect(el('#batch-note')).toContainText('已掃描 3 / 3',{timeout:9000});
+ expect(marks.size).toBe(3);
  expect(new Set(learned.map(x=>x.room)).size).toBe(3);
  expect(automatic.map(d=>[d.room,d.displayName])).toEqual([[a,'創業公司'],[third,'測試企業']]);
  await expect(el('#batch-note')).toContainText('CRM 新增 1、已有 1');
@@ -259,6 +263,21 @@ try{
  expect(creates.length).toBe(1);
  console.log('PASS one-click personal UID, CRM name, neutral and green badges, automatic UID + name, group excluded');
  console.log('PASS explicit stop closes only the inactive scan tab');
+ // An unchanged room must not be re-analysed. Stop at the first saturation response.
+ const beforeVision=vision.length;
+ marks.delete(b);saturate=true;
+ await el('#batch').click();
+ await expect(el('#batch-note')).toContainText('知識庫已飽和',{timeout:50000});
+ await expect(el('#batch-note')).toContainText('已掃描 2 / 3');
+ expect(vision.length).toBe(beforeVision);
+ await expect(el('#batch')).toHaveText('更新新對話',{timeout:8000});
+ const delta=await frame().evaluate(async()=>{
+  const cutoff='2026-01-01T00:00:00Z';
+  const list=[{id:'old',time:'2025-12-31 23:00'},{id:'current',time:'2026-01-01 08:05'},{id:'next',time:'2026-01-01 08:07'}];
+  return [(await freshRows(list,await mediaHash('current'),cutoff)).items.map(x=>x.id),(await freshRows(list,null,cutoff)).items.map(x=>x.id)];
+ });
+ expect(delta).toEqual([['next'],['current','next']]);
+ console.log('PASS saturation stop, skipped unchanged room and incremental message boundary');
  // Interrupt pending history reads with synchronous and asynchronous invalidation.
  for(const kind of ['throw','reject']){
   await frame().evaluate(kind=>{

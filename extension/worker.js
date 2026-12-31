@@ -69,7 +69,7 @@ async function handle(msg,id){
  const room=m?.[2]||'';
  if(msg.action==='context')return {room,runner:(await job()).id===id};
  if(['start','stop','report','status'].includes(msg.action))return serial(()=>control(msg,tab,room));
- if(['rooms','older','select','restore','history','vision','asset'].includes(msg.action)&&(tab.active||(await job()).id!==id))return {error:'僅供背景掃描'};
+ if(['checkpoint','rooms','older','select','restore','history','vision','asset'].includes(msg.action)&&(tab.active||(await job()).id!==id))return {error:'僅供背景掃描'};
  if(msg.action==='transcripts'&&room){
   const check=await handle({action:'library',room},id);
   if(!check?.labels)return {expired:true};
@@ -98,7 +98,7 @@ async function handle(msg,id){
   displayName=contact.displayName||'';
   if(auto&&!displayName&&msg.verifiedRoom===room&&typeof msg.listName==='string'&&msg.listName.length<=100&&!/[…]|\.\.\.|[\r\n]/.test(msg.listName)&&msg.listName!==room)displayName=msg.listName.trim();
  }
- if(!['autoCreate','create','lookup','search','link','unlink','case','history','library','documents','vision','hint','learn'].includes(msg.action))return {error:'未開放此功能'};
+ if(!['checkpoint','autoCreate','create','lookup','search','link','unlink','case','history','library','documents','vision','hint','learn'].includes(msg.action))return {error:'未開放此功能'};
  const body={action:msg.action,oa:m[1],room,displayName:displayName||undefined,entries:msg.entries,query:msg.query,person:msg.person,answer:msg.answer,speaker:msg.speaker,time:msg.time};
  if(msg.action==='vision')Object.assign(body,{message:msg.message,page:msg.page,image:msg.image});
  return request(body);

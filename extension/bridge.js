@@ -125,7 +125,9 @@
    const rawText=copy.textContent.trim();
    const text=media||/^(?:\d{1,2}:){1,2}\d{2}$|^(?:已讀|下載|照片|貼圖|\[sticker\])$/i.test(rawText)?'':rawText.slice(0,800);
    const time=row.querySelector('.chat-sub time,time')?.dateTime||row.querySelector('.chat-sub')?.innerText.match(/\d{1,2}:\d{2}/)?.[0]||'';
-   list.push({media,id:row.dataset.id,role:/自動回[覆應]|機器人回覆/.test(name)&&role==='agent'?'auto':role,time:date+time,name:role==='agent'?name.slice(0,56):'',text});
+   const instant=/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(time)?Date.parse(time):NaN;
+   const label=Number.isFinite(instant)?new Date(instant+28800000).toISOString().slice(0,16).replace('T',' '):/^\d{4}-/.test(time)?time:date+time;
+   list.push({media,id:row.dataset.id,role:/自動回[覆應]|機器人回覆/.test(name)&&role==='agent'?'auto':role,time:label,name:role==='agent'?name.slice(0,56):'',text});
   }
   return list;
  }
@@ -213,7 +215,9 @@
   const offset=listBox?.scrollTop||0;
   const items=rows.map(({node,key,name,uid})=>{
    const active=node.matches('.active,.selected,[aria-selected="true"],[aria-current="page"]')||node.parentElement?.matches('li.active,li.selected');
-   return {key,name,avatar:mode==='read'?avatar(node):'',uid:uid||(active?location.pathname.split('/')[3]:''),offset};
+   const stamp=node.querySelector('time[datetime]')?.dateTime||'';
+   const updated=/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(stamp)?Date.parse(stamp):null;
+   return {updated,key,name,avatar:mode==='read'?avatar(node):'',uid:uid||(active?location.pathname.split('/')[3]:''),offset};
   });
   return {items,offset,end:!listBox||offset+listBox.clientHeight>=listBox.scrollHeight-3};
  }
