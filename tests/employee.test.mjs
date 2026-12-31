@@ -43,7 +43,8 @@ test('employee login is isolated, rate limited, audited and revoked on reset, lo
  assert.equal((await call('staff/clerk/status',{active:true},session,staffOrigin,'PATCH')).status,403);
  assert.equal((await call('staff/clerk/password',data,session)).status,403);
  db.sqlite.exec('UPDATE platform_admin_grants SET active=1');
- const user={username:'team01',password:crypto.randomUUID()};
+ const user={username:'team01',password:'f8K!q3Ts'};
+ assert.equal((await call('staff/clerk/password',{...user,password:user.password.slice(1),current:password},session)).status,400);
  assert.equal((await call('staff/foreign/password',{...user,current:password},session)).status,404);
  assert.equal((await call('staff/clerk/password',{...user,current:'wrong'},session)).status,403);
  assert.equal((await call('staff/clerk/password',{...user,current:password},session)).status,200);

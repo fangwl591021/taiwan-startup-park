@@ -242,10 +242,10 @@ function credentials(id:string){
  showModal(`<h2>設定登入帳密</h2><p>${e(user.name)} · ${e(self?'總管理員':roleNames[user.role])}</p>
  <form id="employee-set" method="post" data-id="${e(id)}">
  <label>員工帳號<input name="username" value="${e(self?'super':user.username||'')}" ${self?'readonly':''} required minlength="3" maxlength="64" autocomplete="off" placeholder="英數開頭，至少 3 字"></label>
- <label>新密碼<input type="password" name="password" required minlength="15" maxlength="256" autocomplete="new-password"></label>
- <label>確認新密碼<input type="password" name="confirm" required minlength="15" maxlength="256" autocomplete="new-password"></label>
+ <label>新密碼<input type="password" name="password" required minlength="8" maxlength="256" autocomplete="new-password"></label>
+ <label>確認新密碼<input type="password" name="confirm" required minlength="8" maxlength="256" autocomplete="new-password"></label>
  ${me.staff_site?'<label>您的管理員密碼<input type="password" name="current" autocomplete="current-password" required></label>':''}
- <p>至少 15 字，請勿包含帳號。儲存後，該員工須重新登入。${user.active?'':'設定後請另按「啟用」。'}</p>
+ <p>至少 8 碼，使用至少 5 種不同字元，請勿包含帳號。儲存後，該員工須重新登入。${user.active?'':'設定後請另按「啟用」。'}</p>
  <div class="form-error" role="alert"></div><button class="primary" type="submit">儲存登入帳密</button></form>`);
 }
 async function loginScreen(){

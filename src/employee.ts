@@ -77,7 +77,7 @@ export async function setEmployee(req:Request,env:Env,a:Actor,id:string){
  if(own&&username!=='super')fail(400,'總管理員帳號固定為 super');
  if(!own&&username==='super')fail(403,'此帳號保留給總管理員');
  if(!allowed.test(username))fail(400,'帳號請輸入 3 至 64 個英文字母、數字或 . _ @ -，以英數開頭。');
- if([...password].length<15||password.trim().length<15||new Set(password).size<5||password.toLowerCase().includes(username))fail(400,'請使用至少 15 字的獨立密碼，避免重複字元或包含帳號。');
+ if([...password.trim()].length<8||new Set(password).size<5||password.toLowerCase().includes(username))fail(400,'請使用至少 8 碼的獨立密碼，避免重複字元或包含帳號。');
  if(staffSite(req,env)){
   const cred=await stmt(env,'SELECT salt,verifier FROM employee_credentials WHERE user_id=?',a.id).first<{salt:string;verifier:string}>();
   if(!cred)fail(403,'請重新登入');
