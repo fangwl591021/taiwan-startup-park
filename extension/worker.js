@@ -76,9 +76,13 @@ async function handle(msg,id){
 
  if(room&&msg.action==='documents'&&transcripts.has(msg.room))return request({action:'documents',room:msg.room,oa:m[1]});
  if(!room||room!==msg.room)return {stale:true};
- if(msg.action==='hint'){
-  if(!tab.active||(await job()).id===id)return {stale:true};
-  if(msg.target!==room&&!transcripts.has(msg.target))return {stale:true};
+ if(msg.action==='hint'||msg.action==='learn'){
+  const background=(await job()).id===id;
+  if(background?(tab.active||msg.action!=='learn'||msg.target!==room):!tab.active)return {stale:true};
+  if(msg.target!==room){
+   if(!transcripts.has(msg.target))return {stale:true};
+   if(msg.action==='learn')return request({action:'learn',oa:m[1],room:msg.target,entries:msg.entries});
+  }
  }
  if(['asset','scan','older','restore','rooms','select'].includes(msg.action))return await chrome.tabs.sendMessage(id,{action:msg.action,room,message:msg.message,mode:msg.mode,key:msg.key,offset:msg.offset,profile:msg.profile},{frameId:0});
  let displayName='';
@@ -92,14 +96,14 @@ async function handle(msg,id){
   displayName=contact.displayName||'';
   if(auto&&!displayName&&msg.verifiedRoom===room&&typeof msg.listName==='string'&&msg.listName.length<=100&&!/[…]|\.\.\.|[\r\n]/.test(msg.listName)&&msg.listName!==room)displayName=msg.listName.trim();
  }
- if(!['autoCreate','create','lookup','search','link','unlink','case','history','library','documents','vision','hint'].includes(msg.action))return {error:'未開放此功能'};
+ if(!['autoCreate','create','lookup','search','link','unlink','case','history','library','documents','vision','hint','learn'].includes(msg.action))return {error:'未開放此功能'};
  const body={action:msg.action,oa:m[1],room,displayName:displayName||undefined,entries:msg.entries,query:msg.query,person:msg.person,answer:msg.answer,speaker:msg.speaker,time:msg.time};
  if(msg.action==='vision')Object.assign(body,{message:msg.message,page:msg.page,image:msg.image});
  return request(body);
 }
 async function request(body){
  const vision=body.action==='vision';
- const res=await fetch(site+'/api/staff-panel-session',{method:'POST',headers:{...(vision?{'X-TSP-Document':'1'}:{}),'Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify(body),cache:'no-store',credentials:'include',redirect:'error',signal:AbortSignal.timeout(vision?50000:body.action==='hint'?24000:15000)});
+ const res=await fetch(site+'/api/staff-panel-session',{method:'POST',headers:{...(vision?{'X-TSP-Document':'1'}:{}),'Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify(body),cache:'no-store',credentials:'include',redirect:'error',signal:AbortSignal.timeout(vision?50000:['hint','learn'].includes(body.action)?24000:15000)});
  if(res.status===401)return {expired:true};
  const data=await res.json();
  return res.ok?data:{error:data.error||'未能取得資料'};

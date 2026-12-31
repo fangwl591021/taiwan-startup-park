@@ -185,6 +185,32 @@ test('floating assistant reuses a staff session and separates case review from p
  assert.deepEqual((await (await post({action:'documents',room})).json()).items[0].fields,{'公司或商業名稱':'虛構公司','統一編號':'01234567'});
  assert.equal((await (await post({action:'documents'})).json()).items.length,0);
  assert.doesNotMatch(await (await post({action:'library'})).text(),/虛構公司|01234567/);
+ const learn={action:'learn',room,entries:[
+  {role:'customer',text:'借址登記申請流程？0912345678'},
+  {role:'agent',text:'預計在哪個縣市辦理？'},
+  {role:'customer',text:'台北市'},
+  {role:'agent',text:'先核對台北的可用據點',speaker:'測試客服',id:'msg4'}
+ ]};
+ let analyses=0;
+ env.HTTP=async(url,init)=>{
+  analyses++;
+  const payload=JSON.parse(init.body);
+  assert.equal(JSON.parse(payload.messages[1].content).messages.length,4);
+  assert.doesNotMatch(payload.messages[1].content,/0912345678|測試客服|msg4/);
+  const summary={useful:true,need:'借址登記申請流程',steps:['確認登記縣市','核對可用據點'],check:'名額尚待確認'};
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(summary)}}]});
+ };
+ assert.equal((await post(learn,'')).status,401);
+ assert.equal((await post({...learn,entries:[learn.entries[0],{...learn.entries[3],media:true}]})).status,400);
+ const analysis=await (await post(learn)).json();
+ assert.equal(analysis.state,'ready');
+ assert.match(analysis.answer,/核對可用據點/);
+ assert.equal((await (await post(learn)).json()).state,'ready');
+ assert.equal(analyses,1);
+ const flow=(await read()).cases.find(c=>c.id.startsWith('flow-'));
+ assert.equal(flow.approved_by,null);
+ assert.deepEqual((await (await call('dialogues?flows=1',undefined,cookie)).json()).cases.map(c=>c.id),[flow.id]);
+ let adopted=false;
  const hint={action:'hint',room,entries:[{role:'agent',text:'請問服務需求？'},{role:'customer',text:'借址登記申請流程 0912345678'}]};
  assert.equal((await post({...hint,entries:[{role:'agent',text:'已回覆'}]})).status,400);
  env.HTTP=async(url,init)=>{
@@ -192,11 +218,16 @@ test('floating assistant reuses a staff session and separates case review from p
   const info=JSON.parse(payload.messages[1].content);
   assert.equal(info.messages.length,2);
   assert.ok(info.official.length>0);
-  assert.deepEqual(info.examples.map(x=>x.question),['登記流程']);
+  assert.deepEqual(info.examples.map(x=>x.question),adopted?['【流程案例】借址登記申請流程','登記流程']:['登記流程']);
   assert.doesNotMatch(payload.messages[1].content,/0912345678|虛構公司|01234567/);
   return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({hint:'確認申請階段'})}}]});
  };
  assert.equal((await (await post(hint)).json()).hint,'確認申請階段');
+ for(const approved of [true,false]){
+  assert.equal((await call('dialogues',{id:flow.id,approved},cookie)).status,200);
+  adopted=approved;
+  assert.equal((await (await post(hint)).json()).hint,'確認申請階段');
+ }
  db.sqlite.exec('UPDATE platform_admin_grants SET active=0');
  assert.equal((await post(hint)).status,200);
  db.sqlite.exec("UPDATE staff_users SET role='operator_service' WHERE id='tsp-primary-owner'");

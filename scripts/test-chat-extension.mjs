@@ -5,7 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tsp-test-'));
 const oa='U49da51a4939ff030504d002cd688dd0b',a='U'+'1'.repeat(32),b='C'+'2'.repeat(32);
-const hints=[],vision=[],events=[],saved=[],creates=[],automatic=[];
+const learned=[],hints=[],vision=[],events=[],saved=[],creates=[],automatic=[];
 let slow=false,backgroundHTML='';
 const server=http.createServer(async(req,res)=>{
  if(req.method==='GET'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(backgroundHTML);return;}
@@ -13,6 +13,10 @@ const server=http.createServer(async(req,res)=>{
  const d=JSON.parse(raw);
  if(req.headers.cookie!=='staff=fixture'){res.writeHead(401);res.end('{}');return;}
  events.push([req.headers.origin,d.action||'login',req.url]);
+ if(d.action==='learn'){
+  learned.push(d);
+  return res.end(JSON.stringify({state:'ready',question:'【流程案例】借址流程',answer:'1. 核對資料\n待核對：文件是否齊備',approved:false}));
+ }
  if(d.action==='hint'){
   hints.push(d.entries);
   if(d.entries.at(-1).text==='費用？'){await new Promise(r=>setTimeout(r,1200));return res.end(JSON.stringify({hint:'前一位客戶的延遲建議'}));}
@@ -63,6 +67,8 @@ try{
  expect(await page.evaluate(()=>document.body.clientWidth)).toBe(before);
  await expect(el('[name=password]')).toHaveCount(0);
  await expect(el('#signatures')).toContainText('測試客服');
+ await expect(el('#batch-progress')).toContainText('4 秒後');
+ await el('#batch').click();
  await expect(el('#dialogues')).not.toContainText('0912345678');
  await expect(el('#status')).toHaveText('新客戶');
  await expect(el('#status')).toHaveCSS('color','rgb(66, 84, 102)');
@@ -73,6 +79,11 @@ try{
  expect(creates.length).toBe(1);expect(creates[0].room).toBe(a);expect(creates[0].oa).toBe(oa);
  expect(creates[0].displayName).toBe('公司甲');
  await expect(el('#customer')).toContainText('公司甲');
+ await expect(el('#analysis-body')).toContainText('文件是否齊備');
+ if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/analysis28.png'});
+ await expect(el('#analysis-body')).toContainText('待總管理員核對');
+ expect(JSON.stringify(learned)).not.toContain('0912345678');
+ expect(await el('#analysis').evaluate(n=>n.getBoundingClientRect().top>document.querySelector('#copy').getBoundingClientRect().top)).toBe(true);
  await expect(el('#subject,#hint')).toHaveCount(0);
  expect(await el('#guidance').evaluate(n=>n.getBoundingClientRect().top<document.querySelector('#draft textarea').getBoundingClientRect().top&&n.parentNode===document.querySelector('main section'))).toBe(true);
  expect(hints.length).toBe(0);
@@ -93,7 +104,6 @@ try{
  expect(hints.length).toBe(1);
  await expect(el('#draft textarea')).toHaveValue('private');
  expect(saved.length).toBe(0);
- await el('#batch').click();
  await el('#expand').click();
  await expect(el('#expand')).toHaveText('縮小');
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(view.width);
@@ -126,7 +136,7 @@ try{
  await expect(el('#customer')).toContainText('公司甲');
  await expect(el('#signatures')).not.toContainText('測試客服');
  expect(ctx.pages().length).toBe(1);
- expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
+ expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
  expect(ctx.pages().length).toBe(1);
  await el('#close').click();
  await expect.poll(()=>!!frame()).toBe(false);
@@ -192,6 +202,7 @@ try{
  await expect.poll(()=>!!frame()).toBe(true);
  await el('#expand').click();
  await expect(el('#batch-note')).toContainText('已掃描 3 / 3',{timeout:9000});
+ expect(new Set(learned.map(x=>x.room)).size).toBe(3);
  expect(automatic.map(d=>[d.room,d.displayName])).toEqual([[a,'創業公司'],[third,'測試企業']]);
  await expect(el('#batch-note')).toContainText('CRM 新增 1、已有 1');
  expect(saved.map(v=>v.query)).toEqual(['登記申請 0','登記申請 1','登記申請 2']);

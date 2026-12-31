@@ -98,7 +98,7 @@ function keepThread(){
  const messages=[...rows.values()].reverse().map(r=>{
   const media=r.media&&{...r.media,id:r.id};
   if(media?.thumb){if(media.thumb.length>remaining)delete media.thumb;else remaining-=media.thumb.length;}
-  return {role:r.role,media,text:media?mediaLabel(media):redact(r.text)||'〔非文字訊息〕',time:r.time,who:r.role==='agent'?match(r.name):r.role==='auto'?'自動回應':'客戶'};}).reverse();
+  return {id:r.id,role:r.role,media,text:media?mediaLabel(media):redact(r.text)||'〔非文字訊息〕',time:r.time,who:r.role==='agent'?match(r.name):r.role==='auto'?'自動回應':'客戶'};}).reverse();
  const last=messages.at(-1);
  const risk=messages.some(m=>m.role==='agent'&&/私下|私人帳|加我|個人帳戶|轉到我/.test(m.text));
  rememberThread({name:currentProfile.displayName||entry?.name,avatar:currentProfile.avatar||entry?.avatar,uid:room,messages,pending:last.role==='customer',risk});
@@ -291,11 +291,64 @@ function resetHint(clear=false){
  if(clear||draft.value===autoDraft){draft.value='';$('#copied').textContent=$('#warning').textContent='';}
  autoDraft='';tip.textContent='等待客戶提問';$('#sources').textContent='';
 }
+let analysisRev=0,analysisKey='',analysisTimer;
+const analysisBox=$('#analysis-body');
+function clearAnalysis(){
+ clearTimeout(analysisTimer);analysisRev++;analysisKey='';
+ analysisBox.textContent='等待完整的客戶提問與客服回覆。';
+}
+function caseTurns(list){
+ const end=list.findLastIndex(m=>m.role==='agent'&&!m.media&&m.text&&m.text!=='〔非文字訊息〕');
+ if(end<1||!list[end].id)return [];
+ const day=list[end].time?.match(/^\d{4}-\d\d-\d\d/)?.[0];
+ const turns=[];
+ for(let i=end;i>=0&&turns.length<16;i--){
+  const m=list[i];
+  if(m.role==='auto'||m.media||!m.text||m.text==='〔非文字訊息〕'||(day&&m.time&&!m.time.startsWith(day)))break;
+  if(!['agent','customer'].includes(m.role)||/密碼|驗證碼|統一編號|身分證|銀行帳號|登記地址/.test(m.text))break;
+  turns.unshift({role:m.role,text:redact(m.text).slice(0,350)});
+ }
+ while(turns.length&&turns[0].role!=='customer')turns.shift();
+ if(turns.length<2)return [];
+ Object.assign(turns.at(-1),{id:list[end].id,time:list[end].time,speaker:list[end].who||match(list[end].name||'')});
+ return turns;
+}
+function analyze(uid,list){
+ const entries=caseTurns(list);
+ if(!entries.length){clearAnalysis();return;}
+ const key=uid+'|'+entries.at(-1).id;
+ if(analysisKey===key)return;
+ clearAnalysis();analysisKey=key;
+ const rev=analysisRev,origin=room;
+ const valid=()=>!disposed&&rev===analysisRev&&room===origin&&uid===(full&&view==='monitor'?selected:room);
+ analysisBox.textContent='正在整理最近一段已回覆對話…';
+ analysisTimer=setTimeout(async()=>{
+  if(!valid())return;
+  for(let attempt=0;attempt<5&&valid();attempt++){
+   const result=await send({action:'learn',room:origin,target:uid,entries}).catch(()=>null);
+   if(!valid())return;
+   if(result?.state==='pending'){await pause(4300);continue;}
+   if(result?.state==='ready'){
+    analysisBox.replaceChildren();
+    line(analysisBox,'strong','客戶需求');
+    line(analysisBox,'p',result.question.replace(/^【流程案例】/,''));
+    const [steps,check]=result.answer.split('\n待核對：');
+    line(analysisBox,'strong','客服處理流程');line(analysisBox,'p',steps);
+    line(analysisBox,'strong','待核對事項');line(analysisBox,'p',check||'請核對對話紀錄');
+    line(analysisBox,'small',result.approved?'已採用 · 可供後續擬稿參考':'已存入對話知識庫 · 待總管理員核對');
+    if(library&&!remoteRunning)void refreshLibrary(generation);
+   }else analysisBox.textContent=result?.state==='skip'?'本段含敏感資料或缺少可用流程，未收錄。':result?.expired?'請先登入員工後台。':'本段未完成分析，未加入知識庫。';
+   return;
+  }
+  if(valid())analysisBox.textContent='分析仍在處理，稍後可至對話知識庫核對。';
+ },900);
+}
 function suggest(uid,list){
  if(runner||batch||disposed)return;
  if(uid!==hintRoom){resetHint(true);hintRoom=uid;}
  const last=list.at(-1);
  if(document.hidden)return;
+ analyze(uid,list);
  if(!uid||!last||last.role!=='customer'||last.media||!last.text?.trim()||last.text==='〔非文字訊息〕'){
   if(hintKey)resetHint();
   tip.textContent=last?.role==='customer'?'最新訊息是附件，請核對原件。':last?'客服已回覆，等待客戶新訊息。':'等待客戶提問';
@@ -335,6 +388,7 @@ function suggest(uid,list){
  },650);
 }
 function wipe(){
+ clearAnalysis();
  resetHint(true);hintRoom='';
  closeMedia();
  generation++;resetScan();request++;pairs=[];$('#signatures').textContent=$('#dialogues').textContent=$('#review-status').textContent=$('#dialog-filter').value='';$('#kb-query').value=$('#kb-category').value='';$('#kb-query').dispatchEvent(new Event('input'));
@@ -497,7 +551,7 @@ function drawLibrary(){
  for(const c of library.cases){
   if(![c.question,c.answer,c.speaker].join(' ').includes($('#search-library').value.trim()))continue;
   const el=line(cases,'details','');line(el,'summary',c.question);
-  line(el,'p',c.answer);line(el,'small',[c.speaker,c.label_time,c.approved?'已審核':'待審核'].join(' · '));
+  line(el,'p',c.answer).style.whiteSpace='pre-line';line(el,'small',[c.speaker,c.label_time,c.approved?'已審核':'待審核'].join(' · '));
  }
  if(!cases.childElementCount)cases.textContent='沒有符合的問答';
 }
@@ -628,6 +682,10 @@ async function scan(manual=false,inside=false){
   const entries=organize();keepThread();
   $('#progress').textContent='正在比對署名及儲存候選問答…';
   const ok=await save(rev,entries);
+  if(ok&&runner&&library&&rev===generation&&!cancelled&&!stopBatch){
+   const turns=caseTurns([...rows.values()]);
+   if(turns.length)await send({action:'learn',room:active,target:active,entries:turns}).catch(()=>null);
+  }
   if(ok&&runner&&rev===generation){
    const t=threads.get(active);
    if(t)await send({action:'report',thread:{...t,messages:t.messages.slice(-200)}});

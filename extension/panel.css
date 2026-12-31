@@ -28,3 +28,12 @@ header{position:sticky;top:0;z-index:3}#progress{color:#176448}#history{width:10
 #desk-draft #draft>h2{margin:0;font-size:16px}
 #desk-draft textarea{min-height:74px}
 #desk-draft #draft>small{font-size:12px}
+
+#analysis{border-top:1px solid #cee5db;margin-top:16px;padding-top:14px;grid-column:1/-1}
+#analysis h2{margin:0 0 10px;color:#075a45}
+#analysis-body{line-height:1.6;font-size:15px;overflow-wrap:anywhere}
+#analysis-body p{white-space:pre-line;margin:2px 0 12px}
+#analysis-body small{display:block;color:#076543;background:#effaf5;padding:8px;border-radius:8px}
+
+#analysis-body strong{display:block;background:none;padding:0;border-radius:0;color:#176451;font-size:14px;line-height:1.6}
+#analysis-body p{font-size:15px;color:#243e37}

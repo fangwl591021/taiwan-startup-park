@@ -195,9 +195,12 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
   const op=a.operator_id;
   if(method==='GET'){
    const roster=(await stmt(env,'SELECT label,level FROM oa_roster WHERE operator_id=? ORDER BY level,label',op).all()).results;
-   const cases=(await stmt(env,'SELECT * FROM dialogue_cases WHERE operator_id=? ORDER BY created_at DESC LIMIT 200',op).all()).results;
+   const offset=Number(url.searchParams.get('offset')||0);
+   if(!Number.isSafeInteger(offset)||offset<0)fail(400,'無效頁次');
+   const filter=url.searchParams.get('flows')==='1'?" AND id LIKE 'flow-%'":'';
+   const cases=(await stmt(env,'SELECT * FROM dialogue_cases WHERE operator_id=?'+filter+' ORDER BY created_at DESC,id DESC LIMIT 201 OFFSET ?',op,offset).all()).results;
    await audit(env,a,null,null,'dialogue_review_view',{count:cases.length}).run();
-   return json({cases,roster});
+   return json({cases:cases.slice(0,200),roster,more:cases.length>200});
   }
   if(method==='POST'){
    writes(req);

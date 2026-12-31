@@ -1,3 +1,4 @@
+import {learn} from './dialogue-learning.js';
 import {replyHint} from './reply-hint.js';
 import {privateDocument} from './document-vision.js';
 import type {Env} from './types.js';
@@ -22,6 +23,10 @@ export async function panelRoute(req:Request,env:Env,session=false){
  if(d.action==='me')return json({name:a.name,admin});
  if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||!/^[UCR][a-f0-9]{32}$/.test(d.room))fail(403,'請選擇台灣創業園聊天室');
  const key=await digest(d.oa+'|'+d.room);
+ if(d.action==='learn'){
+  if(!session)fail(403,'請登入員工後台');
+  return learn(env,a,key,d.entries);
+ }
  if(d.action==='hint'){
   if(!session)fail(403,'請登入員工後台');
   return replyHint(env,a,d.entries);
