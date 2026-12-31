@@ -21,5 +21,9 @@ try{
  user='other';await panel.locator('#connect').click();await expect(panel.locator('#tools')).toBeHidden();await expect(panel.locator('#messages')).toBeEmpty();
  await panel.locator('#connect').click();await expect(panel.locator('#threads button')).toBeVisible();
  await page.evaluate(()=>document.dispatchEvent(new Event('tsp-session-end')));await expect(panel.locator('#tools')).toBeHidden();
+ const demo=await ctx.newPage();await demo.goto('chrome-extension://'+new URL(sw.url()).host+'/chat-demo.html');
+ await demo.locator('textarea').fill('模擬資料');await demo.locator('form button').click();
+ await expect(demo.locator('#messages')).toContainText('模擬資料');
+ await demo.locator('#reset').click();await expect(demo.locator('#messages')).not.toContainText('模擬資料');
  console.log('EXTENSION PASS');
 }finally{await ctx.close()}

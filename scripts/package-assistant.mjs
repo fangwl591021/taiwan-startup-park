@@ -2,7 +2,7 @@ import {readFile,writeFile} from 'node:fs/promises';
 import {crc32} from 'node:zlib';
 
 // A stored ZIP with a fixed file list. Never include local settings or tests.
-const files=['manifest.json','worker.js','bridge.js','panel.html','panel.js','panel.css'];
+const files=['manifest.json','worker.js','bridge.js','panel.html','panel.js','panel.css','chat-demo.html','chat-demo.js'];
 const local=[],directory=[];
 let offset=0;
 for(const file of files){

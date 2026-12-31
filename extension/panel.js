@@ -79,6 +79,10 @@ async function connect(){
  }catch(e){fail(e);}
 }
 $('#home').onclick=()=>chrome.tabs.create({url:origin+'/#chat'});
+$('#reload').onclick=()=>{
+ if($('textarea').value&&!confirm('重新載入會清除草稿，確定繼續？'))return;
+ chrome.runtime.reload();
+};
 $('#close').onclick=()=>window.close();
 $('#connect').onclick=()=>actor&&!$('#chat').hidden?showChat(thread):connect();
 $('#clear').onclick=()=>{clearResults();statusText('');};

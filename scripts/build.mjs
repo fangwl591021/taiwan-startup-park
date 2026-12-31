@@ -33,4 +33,5 @@ const assistant=(await readFile('public/assistant.html','utf8')).replace('__BUIL
 await writeFile('dist/public/assistant.html',assistant);
 await writeFile('dist/public/assistant-version.json',JSON.stringify({revision}));
 
+for(const file of ['chat-demo.html','chat-demo.js','panel.css'])await cp('extension/'+file,'dist/public/'+file);
 await import('./package-assistant.mjs');
