@@ -76,6 +76,11 @@ try{
  await expect(el('#subject,#hint')).toHaveCount(0);
  expect(await el('#guidance').evaluate(n=>n.getBoundingClientRect().top<document.querySelector('#draft textarea').getBoundingClientRect().top&&n.parentNode===document.querySelector('main section'))).toBe(true);
  expect(hints.length).toBe(0);
+ await page.evaluate(()=>document.querySelector('.chatroom').insertAdjacentHTML('beforeend','<div class="chat-body" data-id="40" data-sender-role="customer"><div class="chat-item">好</div></div><div class="chat-body" data-id="41" data-sender-role="customer"><div class="chat-item">謝謝</div></div>'));
+ await el('#refresh').click();
+ await expect(el('#tip')).toContainText('暫無需回覆');
+ await page.waitForTimeout(800);
+ expect(hints.length).toBe(0);
  await page.evaluate(()=>document.querySelector('.chatroom').insertAdjacentHTML('beforeend','<div class="chat-body" data-id="5" data-sender-role="customer"><div class="chat-item">借址流程？</div></div>'));
  await el('#refresh').click();
  await expect(el('#tip')).toContainText('您好，請問您想在哪一區登記？');
@@ -93,7 +98,7 @@ try{
  await expect(el('#expand')).toHaveText('縮小');
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(view.width);
  await expect(el('#desk')).toBeVisible();
- await expect(el('#timeline .bubble')).toHaveCount(3);
+ await expect(el('#timeline .bubble')).toHaveCount(5);
  await el('#go-stats').click();
  await expect(el('#totals .row')).toHaveCount(41);
  await el('#expand').click();

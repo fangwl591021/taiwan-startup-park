@@ -301,6 +301,13 @@ function suggest(uid,list){
   tip.textContent=last?.role==='customer'?'最新訊息是附件，請核對原件。':last?'客服已回覆，等待客戶新訊息。':'等待客戶提問';
   return;
  }
+ // Skip acknowledgements only when the entire unanswered turn is a courtesy.
+ const pending=list.slice(list.findLastIndex(m=>m.role!=='customer')+1);
+ if(pending.every(m=>!m.media&&/^(?:好[的喔哦啊啦]?|收到|了解|謝謝[您你]?|感謝[您你]?|多謝|ok|thanks|thankyou|辛苦了|👍|🙏)+$/iu.test((m.text||'').normalize('NFKC').replace(/[\s!~。,.、，～️]/gu,'')))){
+  if(hintKey)resetHint();
+  tip.textContent='客戶已確認或致謝，暫無需回覆。';
+  return;
+ }
  const entries=list.slice(-8).filter(m=>!m.media&&['agent','customer'].includes(m.role)&&m.text?.trim()&&m.text!=='〔非文字訊息〕')
   .map(m=>({role:m.role,text:redact(m.text).slice(0,360)}));
  const key=JSON.stringify([uid,last.id,last.time,entries.at(-1)]);
