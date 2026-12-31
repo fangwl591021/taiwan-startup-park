@@ -13,7 +13,7 @@ let systemView=false;let platformData:Row={};let platformOffset=0;
 const stageNames:Row={contact:'接觸',onboarding:'導入',billing:'收費',won:'成交',paused:'暫緩',lost:'未成交'};
 const roleNames:Row={operator_owner:'業者管理員',operator_sales:'業務',operator_service:'維運',operator_finance:'財務',platform_admin:'系統總管理員',business_admin:'企業管理員'};
 const moduleNames:Row={website:'品牌官網',store:'獨立商城',line:'LINE OA 串接',crm:'客戶管理 CRM'};
-const actionNames:Row={assistant_search:'客服助手查詢會員',assistant_open:'客服助手選取會員',tenant_created:'新增既有租戶',staff_created:'新增操作人員（待綁定）',location_created:'新增登記據點',plan_created:'新增數位方案',plan_status_changed:'變更方案販售狀態',contract_created:'建立地址合約',contract_renewal_created:'建立地址續約',contract_status_changed:'變更合約狀態',contract_terms_changed:'補登合約服務條件',subscription_created:'建立數位訂閱',subscription_status_changed:'變更訂閱狀態',receivable_created:'建立應收單',receivable_voided:'作廢應收單',ledger_recorded:'人工核對收退款',mail_line_recipient_linked:'綁定收件通知聯絡人',mail_line_recipient_unlinked:'解除收件通知綁定',mail_received:'登記信件包裹',mail_status_changed:'更新信件交付',ticket_created:'建立維運需求',ticket_status_changed:'更新維運需求',fixture_created:'建立示範案件',opportunity_created:'建立案件',assignment_changed:'轉交案件',opportunity_updated:'更新案件',opportunity_won:'成交轉租戶',payment_recorded:'人工核對收款',message_attempted:'回覆訊息（本地）',message_retried:'重試訊息（本地）',service_requested:'申請功能',service_cancelled:'取消功能申請',service_assignment_changed:'指派服務承辦',staff_status:'變更人員狀態',line_connection_configured:'新增業者 OA 接收設定',line_connection_updated:'更新 OA 設定／憑證',line_connection_status_changed:'變更 OA 接收開關',line_connection_checked:'確認 OA 憑證連線',line_contact_linked:'分派 LINE 來客',line_message_queued:'加入 LINE 外送佇列',line_message_retry_requested:'請求 LINE 訊息重試'};
+const actionNames:Row={employee_sign_in:'員工登入',employee_password_set:'設定員工帳密',assistant_search:'客服助手查詢會員',assistant_open:'客服助手選取會員',tenant_created:'新增既有租戶',staff_created:'新增操作人員（待綁定）',location_created:'新增登記據點',plan_created:'新增數位方案',plan_status_changed:'變更方案販售狀態',contract_created:'建立地址合約',contract_renewal_created:'建立地址續約',contract_status_changed:'變更合約狀態',contract_terms_changed:'補登合約服務條件',subscription_created:'建立數位訂閱',subscription_status_changed:'變更訂閱狀態',receivable_created:'建立應收單',receivable_voided:'作廢應收單',ledger_recorded:'人工核對收退款',mail_line_recipient_linked:'綁定收件通知聯絡人',mail_line_recipient_unlinked:'解除收件通知綁定',mail_received:'登記信件包裹',mail_status_changed:'更新信件交付',ticket_created:'建立維運需求',ticket_status_changed:'更新維運需求',fixture_created:'建立示範案件',opportunity_created:'建立案件',assignment_changed:'轉交案件',opportunity_updated:'更新案件',opportunity_won:'成交轉租戶',payment_recorded:'人工核對收款',message_attempted:'回覆訊息（本地）',message_retried:'重試訊息（本地）',service_requested:'申請功能',service_cancelled:'取消功能申請',service_assignment_changed:'指派服務承辦',staff_status:'變更人員狀態',line_connection_configured:'新增業者 OA 接收設定',line_connection_updated:'更新 OA 設定／憑證',line_connection_status_changed:'變更 OA 接收開關',line_connection_checked:'確認 OA 憑證連線',line_contact_linked:'分派 LINE 來客',line_message_queued:'加入 LINE 外送佇列',line_message_retry_requested:'請求 LINE 訊息重試'};
 const e=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 const money=(v:number)=>'NT$ '+Number(v||0).toLocaleString('zh-TW');
 const date=(v:string)=>v?new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v)):'未安排';
@@ -108,7 +108,7 @@ async function requestJSON(path:string,method:string,data:Row|undefined,epoch:nu
   try{
    const response=await fetch('/api'+path,{method,redirect:'manual',cache:'no-store',signal:controller.signal,
     headers:read?{}:{'Content-Type':'application/json','X-Requested-With':'tsp'},...(data?{body:JSON.stringify(data)}:{})});
-   if(response.type==='opaqueredirect'||(response.status===401&&me)){
+   if(response.type==='opaqueredirect'||(response.status===401&&me&&path!=='/auth/employee')){
     if(epoch===readEpoch)showReconnect(true,'登入已過期或需要重新驗證。重新登入後，請先確認剛才的操作是否已完成。');
     throw new LoginRequired();
    }
@@ -223,8 +223,37 @@ function showModal(html:string){
  dialog.innerHTML='<div class="modal-inner"><button type="button" class="close" data-action="close" aria-label="關閉">×</button>'+html+'</div>';
  if(!dialog.open)dialog.showModal();
 }
+const staffURL='https://taiwan-startup-park-staff.fangwl591021.workers.dev/';
+function employeeForm(){
+ root.innerHTML=`<main class="employee-entry"><section class="employee-card">
+  <div class="employee-brand"><span class="brand-mark">園</span><div>台灣創業園<small>TAIWAN STARTUP PARK</small></div></div>
+  <h1>員工登入</h1><p>請使用公司提供的帳號與密碼進入工作台。</p>
+  <form id="employee-login" method="post">
+   <label>員工帳號<input name="username" placeholder="請輸入員工帳號" required maxlength="64" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+   <label>密碼<span class="employee-pass"><input type="password" name="password" placeholder="請輸入密碼" required maxlength="256" autocomplete="current-password"><button type="button" data-action="show-password" aria-label="顯示密碼">顯示</button></span></label>
+   <div class="form-error" role="alert"></div><button class="primary" type="submit">登入工作台</button>
+  </form><p class="employee-help">忘記密碼或尚未開通？請聯絡公司管理員。</p>
+ </section></main>`;
+}
+function credentials(id:string){
+ const user=staff.find(s=>s.id===id);if(!user||!owner()||!me.employee_login)return;
+ const self=id===me.id;
+ if(self&&me.staff_site)return;
+ showModal(`<h2>設定登入帳密</h2><p>${e(user.name)} · ${e(roleNames[user.role])}</p>
+ <form id="employee-set" method="post" data-id="${e(id)}">
+ <label>員工帳號<input name="username" required minlength="3" maxlength="64" autocomplete="off" placeholder="英數開頭，至少 3 字"></label>
+ <label>新密碼<input type="password" name="password" required minlength="15" maxlength="256" autocomplete="new-password"></label>
+ <label>確認新密碼<input type="password" name="confirm" required minlength="15" maxlength="256" autocomplete="new-password"></label>
+ ${me.staff_site?'<label>您的管理員密碼<input type="password" name="current" autocomplete="current-password" required></label>':''}
+ <p>至少 15 字，請勿包含帳號。儲存後，該員工須重新登入。${user.active?'':'設定後請另按「啟用」。'}</p>
+ <div class="form-error" role="alert"></div><button class="primary" type="submit">儲存登入帳密</button></form>`);
+}
 async function loginScreen(){
  const config=await api('/bootstrap');
+ if(config.auth==='employee'){employeeForm();return;}
+ if(config.auth==='cloudflare_access'&&new URL(location.href).searchParams.get('setup')==='staff'){
+  root.innerHTML='<main class="login"><div class="brand-mark">園</div><h1>台灣創業園</h1><h2>管理員帳密設定</h2><p>請驗證原有管理員身分。完成設定後，日常登入只需員工帳號與密碼。</p><button class="primary" data-action="access-login">驗證身分並設定帳密</button></main>';return;
+ }
  if(!config.demo){
  root.innerHTML='<main class="login"><div class="brand-mark">園</div><p class="eyebrow">TAIWAN STARTUP PARK</p><h1>台灣創業園</h1><h2>'+(config.auth==='cloudflare_access'?'使用企業身分登入':'正式登入尚未設定')+'</h2><p>'+(config.auth==='cloudflare_access'?'通過 Cloudflare Access 驗證後，使用已綁定的個人操作帳號進入工作台。':'請先完成企業登入與人員綁定，系統不提供公開示範登入。')+'</p>'+(config.auth==='cloudflare_access'?'<button class="primary" data-action="access-login">驗證並進入工作台</button>':'')+'<p>LINE 和 AI 依業者設定，金流尚未串接。</p></main>';return;
  }
@@ -232,11 +261,15 @@ async function loginScreen(){
  root.innerHTML='<main class="login"><div class="brand-mark">園</div><p class="eyebrow">TAIWAN STARTUP PARK</p><h1>讓每一次成交<br>成為長期的服務關係</h1><p>業者工作台 · 租戶維運驗收版</p><form id="login-form"><label>選擇測試身分<select name="user_id" aria-label="示範身分">'+users.map((u:Row)=>'<option value="'+e(u.id)+'" '+(u.id==='owner-a'?'selected':'')+'>'+e(u.operator_name+' / '+u.name)+'</option>').join('')+'</select></label><button class="primary" type="submit">進入示範工作台</button><p class="form-error" role="alert"></p></form><div class="notice">純虛構資料 · '+(config.sandbox?'獨立測試資料庫，僅限授權管理員':'僅限本機')+'<br>LINE、金流尚未串接，AI 依工作區設定。</div><p><a href="/tutorial.html">觀看操作教學影片 →</a></p><p class="fine">公司工作通訊將記錄操作人員與服務歷程，供授權管理與服務品質核查；不包含私人通訊。</p></main>';
 }
 async function start(){
+
  try{me=await api('/me');systemView=me.platform_access&&(me.role==='platform_admin'||new URL(location.href).searchParams.get('workspace')==='platform');page=systemView?(['line-login','line-account'].includes(new URL(location.href).searchParams.get('section')||'')?'system-login':'system-overview'):'dashboard';if(me.role==='business_admin')page='platform-workspaces';[staff,workspaceModules]=['platform_admin','business_admin'].includes(me.role)?[[],[]]:await Promise.all([api('/staff'),api('/workspace/modules').then(r=>r.modules)]);const member=location.hash.match(/^#assistant=([a-zA-Z0-9_-]{1,100})$/)?.[1];
  if(member)window.history.replaceState(null,'',location.pathname+location.search);
  const fromAssistant=member&&!systemView&&chatView()&&workspaceModules.some(m=>m.key==='crm'&&m.enabled);
  if(fromAssistant)page='crm';
+ const setup=(location.hash==='#staff-setup'||new URL(location.href).searchParams.get('setup')==='staff')&&me.employee_login&&!me.staff_site&&owner();
+ if(setup){systemView=false;page='staff';window.history.replaceState(null,'',location.pathname);}
  root.innerHTML='';await refresh();
+ if(setup&&!locked)credentials(me.id);
  if(fromAssistant&&page==='crm'&&!locked&&root.querySelector('.lw-list')){
   try{await workspaces.showPerson(member!);}catch(err){toast((err as Error).message);}
  }
@@ -420,8 +453,9 @@ function history(rows:Row[]){
 function staffPage(){
  return '<section class="panel"><div class="panel-heading"><h2>操作人員</h2><span class="muted">一人一帳號，停權立即使工作階段失效</span></div>'+staff.map(s=>{
  const pending=!s.login_bound&&(!me.demo||!s.active);
- return '<div class="staff-row"><span class="avatar">'+e(s.name.slice(-1))+'</span><div><b>'+e(s.name)+'</b><small>'+e(roleNames[s.role])+'</small></div>'+badge(pending?'待綁定登入':s.active?'使用中':'已停權',pending?'amber':s.active?'green':'')+(s.role!=='operator_owner'&&!pending?'<button data-staff="'+e(s.id)+'" data-active="'+(s.active?'0':'1')+'">'+(s.active?'停權':'恢復')+'</button>':'')+'</div>';
- }).join('')+'<p class="panel-description">新增人員先保存姓名與分工。完成企業登入身分綁定前，不能登入或接洽客戶；此頁不會寄出邀請。</p></section>';
+ const edit=me.employee_login&&owner()&&(s.role!=='operator_owner'||(s.id===me.id&&!me.staff_site))?'<button data-credentials="'+e(s.id)+'">設定帳密</button>':'';
+ return '<div class="staff-row"><span class="avatar">'+e(s.name.slice(-1))+'</span><div><b>'+e(s.name)+'</b><small>'+e(roleNames[s.role])+'</small></div>'+badge(pending?'待綁定登入':s.active?'使用中':'已停權',pending?'amber':s.active?'green':'')+edit+(s.role!=='operator_owner'&&!pending?'<button data-staff="'+e(s.id)+'" data-active="'+(s.active?'0':'1')+'">'+(s.active?'停權':me.employee_login?'啟用':'恢復')+'</button>':'')+'</div>';
+ }).join('')+(me.employee_login?'<p class="panel-description">請先設定員工帳密，再啟用帳號。<a href="'+staffURL+'" target="_blank" rel="noopener">員工登入頁</a> · <a href="https://taiwan-startup-park.fangwl591021.workers.dev/?setup=staff" target="_blank" rel="noopener">管理員帳密設定</a></p>':'<p class="panel-description">新增人員先保存姓名與分工。完成企業登入身分綁定前，不能登入或接洽客戶；此頁不會寄出邀請。</p>')+'</section>';
 }
 async function renderRisk(){const data=await api('/admin/risk');if(page==='risk')document.querySelector('#content')!.innerHTML='<section class="panel">'+empty(data.message,'目前沒有啟用模型、規則或告警。此畫面不代表已分析，也不判定任何人員風險。')+'</section><section class="panel"><h2>業者 LINE OA 設定</h2><p>連接業者自己的 OA，接收來客及準備租戶收件通知。</p><button class="primary" data-page="line-settings">設定業者 LINE OA →</button></section>';}
 async function newOpportunity(businessId=''){
@@ -432,7 +466,7 @@ async function newTenant(){
  showModal('<p class="eyebrow">EXISTING TENANT</p><h2>新增既有租戶</h2><p class="muted">供已在服務中的租戶轉入建檔；不會自動建立成交紀錄、收款、合約或開通數位功能。新洽談客戶請先建立案件。</p><form id="tenant-form"><div class="form-grid"><label>企業名稱<input name="business_name" required maxlength="150"></label><label>統編（選填）<input name="registration_no" pattern="[0-9]{8}" maxlength="8"></label><label>聯絡人<input name="contact_name" required maxlength="100"></label><label>電話<input name="phone" maxlength="50"></label><label>Email<input type="email" name="email" maxlength="200"></label><label>服務承辦人<select name="service_owner_id">'+options(staff.filter(s=>s.active&&['operator_owner','operator_sales','operator_service'].includes(s.role)),me.id)+'</select></label></div><label>建檔依據<input name="reference" required maxlength="500" placeholder="例：既有借址服務客戶轉入"></label><p class="form-error" role="alert"></p><button class="primary" type="submit">新增租戶</button></form>');
 }
 function newStaff(){
- showModal('<p class="eyebrow">STAFF PROFILE</p><h2>新增操作人員</h2><p class="muted">先建立人員資料。新增後為待綁定登入，完成企業身分綁定前不能登入或負責案件。</p><form id="staff-form"><label>人員姓名<input name="name" required maxlength="100"></label><label>人員角色<select name="role"><option value="operator_sales">業務</option><option value="operator_service">維運</option><option value="operator_finance">財務</option></select></label><p class="form-error" role="alert"></p><button class="primary" type="submit">新增人員資料</button></form>');
+ showModal('<p class="eyebrow">STAFF PROFILE</p><h2>新增操作人員</h2><p class="muted">先建立人員資料。完成登入設定並啟用後，才能登入或負責案件。</p><form id="staff-form"><label>人員姓名<input name="name" required maxlength="100"></label><label>人員角色<select name="role"><option value="operator_sales">業務</option><option value="operator_service">維運</option><option value="operator_finance">財務</option></select></label><p class="form-error" role="alert"></p><button class="primary" type="submit">新增人員資料</button></form>');
 }
 async function showOpportunity(id:string){
  const o=await api('/opportunities/'+id);const [events,business]=await Promise.all([api('/activity?business_id='+encodeURIComponent(o.business_id)),api('/businesses/'+o.business_id)]);
@@ -500,6 +534,20 @@ document.addEventListener('submit',async event=>{
   if(await analysis.submit(form))return;
   if(await workspaces.submit(form))return;
   const d=formData(form);
+  if(form.id==='employee-login'){
+   await api('/auth/employee','POST',{username:d.username,password:d.password});
+   form.reset();await start();return;
+  }
+  if(form.id==='employee-set'){
+   if(d.password!==d.confirm)throw Error('兩次輸入的密碼不同。');
+   delete d.confirm;
+   const self=form.dataset.id===me.id;
+   await api('/staff/'+encodeURIComponent(form.dataset.id!)+'/password','POST',d);
+   form.reset();dialog.close();
+   staff=await api('/staff');render();
+   showModal('<h2>帳密已設定</h2><p>'+(self?'下次可直接使用員工帳號與密碼登入。':'請讓員工使用新帳密登入，並確認人員已啟用。')+'</p><a class="primary" target="_blank" rel="noopener" href="'+staffURL+'">開啟員工登入頁</a>');
+   return;
+  }
   if(form.id==='platform-search'){search=d.q;platformOffset=0;await refresh(true);}
   if(form.id==='platform-line-form'){
    const secrets=['login_channel_secret','messaging_channel_secret','messaging_access_token'];
@@ -550,7 +598,7 @@ document.addEventListener('submit',async event=>{
   if(form.id==='login-form'){await api('/demo/login','POST',d);await start();}
   if(form.id==='search-form'){search=d.q;resetList(page);render(true);await refresh();}
   if(form.id==='tenant-form'){const result=await api('/tenants','POST',d);dialog.close();page='tenants';search='';await refresh();await showTenant(result.business_id);toast('既有租戶已建檔，未自動成交、收款或開通功能');}
-  if(form.id==='staff-form'){await api('/staff','POST',d);dialog.close();staff=await api('/staff');render();toast('人員資料已新增，待完成登入身分綁定');}
+  if(form.id==='staff-form'){const added=await api('/staff','POST',d);dialog.close();staff=await api('/staff');render();if(me.employee_login)credentials(added.id);else toast('人員資料已新增，待完成登入身分綁定');}
   if(form.id==='opportunity-form'){
    d.amount=Number(d.amount);d.followup_at=followUTC(d.followup_at);if(!owner())d.owner_id=me.id;
    if(d.business_id){for(const k of ['business_name','registration_no','contact_name','phone','email'])delete d[k];}else delete d.business_id;
@@ -577,6 +625,11 @@ document.addEventListener('submit',async event=>{
 document.addEventListener('click',async event=>{
  const target=(event.target as HTMLElement).closest<HTMLElement>('button,a');if(!target)return;
  const d=target.dataset;
+ if(d.action==='show-password'){
+  const field=target.parentElement!.querySelector('input')!;
+  field.type=field.type==='password'?'text':'password';target.textContent=field.type==='text'?'隱藏':'顯示';target.setAttribute('aria-label',target.textContent+'密碼');return;
+ }
+ if(d.credentials&&!locked){credentials(d.credentials);return;}
  if(d.action==='assistant'&&!locked){
   event.preventDefault();
   const popup=window.open('/assistant.html','tsp-assistant','popup,width=430,height=830,resizable=yes,scrollbars=yes');

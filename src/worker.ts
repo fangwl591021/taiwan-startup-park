@@ -4,6 +4,7 @@ import {platformWorkspacesRoute} from './platform-workspaces.js';
 import {digitalPreview,requireDigitalPreview} from './scope.js';
 import type {Actor,Env,Opportunity,Statement} from './types.js';
 import {HttpError,fail,now,uid,stmt,local,sandbox,demo,digest,audit} from './shared.js';
+import {staffSite,employeeEnabled,employeeLogin,employeeLogout,setEmployee} from './employee.js';
 import {actor,accessLogin,configured,sandboxAccess} from './auth.js';
 import {receiveWebhook,processInbox,integrationStatus,inbox,attachContact,enqueueLine,dispatchOutbox,retryLine,conversationLineStatus} from './line.js';
 import {listPage} from './paging.js';
@@ -96,6 +97,12 @@ async function dashboardData(env:Env,a:Actor){
 
 async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  const url=new URL(req.url);const path=url.pathname;const method=req.method;
+ if(staffSite(req,env)){
+  if(!employeeEnabled(env))fail(503,'登入暫時無法使用');
+  if(path==='/api/bootstrap'&&method==='GET')return json({demo:false,auth:'employee'});
+  if(path==='/api/auth/employee'&&method==='POST'){writes(req);return employeeLogin(req,env);}
+  if(path.startsWith('/api/auth/')||path.startsWith('/api/line/webhook')||path.startsWith('/api/demo/')||path.startsWith('/api/survey/'))fail(404,'無此入口');
+ }
  if(env.APP_ENV==='sandbox'){
   if(!sandbox(req,env))fail(503,'測試環境隔離檢查未通過');
   if(path.startsWith('/api/'))await sandboxAccess(req,env);
@@ -133,6 +140,9 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(path==='/api/auth/access'&&method==='POST'){if(sandbox(req,env))fail(404,'請選擇模擬帳號');await body(req,[]);return accessLogin(req,env);}
  if(path==='/api/survey/respond')return acceptSurvey(req,env);
  const a=await actor(req,env);
+ if(path==='/api/logout'&&method==='POST'&&staffSite(req,env))return employeeLogout(req,env);
+ const employeePath=path.match(/^\/api\/staff\/([a-zA-Z0-9_-]+)\/password$/);
+ if(employeePath&&method==='POST')return setEmployee(req,env,a,employeePath[1]);
  if(path.startsWith('/api/visitors')){const result=await visitorRoute(req,env,a);if(result)return result;}
  if(path.startsWith('/api/review')){const result=await reviewRoute(req,env,a);if(result)return result;}
  const platformWorkspaces=await platformWorkspacesRoute(req,env,a);if(platformWorkspaces)return platformWorkspaces;
@@ -162,7 +172,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
 
  if(path==='/api/me'&&method==='GET'){
   const op=await stmt(env,'SELECT name FROM operators WHERE id=?',a.operator_id).first();
-  return json({...a,platform_access:await platformAccess(env,a),operator_name:op?.name,phase:'address_only',digital_preview:digitalPreview(env),demo:demo(req,env),sandbox:sandbox(req,env)});
+  return json({...a,...(employeeEnabled(env)?{employee_login:true,staff_site:staffSite(req,env)}:{}),platform_access:await platformAccess(env,a),operator_name:op?.name,phase:'address_only',digital_preview:digitalPreview(env),demo:demo(req,env),sandbox:sandbox(req,env)});
  }
  if(path==='/api/logout'&&method==='POST'){
   const token=req.headers.get('cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith('tsp_session='))?.slice(12)||'';
@@ -171,7 +181,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  }
  if(path==='/api/staff'&&method==='GET'){
   roles(a,['operator_owner','operator_sales','operator_service','operator_finance']);
-  return json((await stmt(env,"SELECT u.id,u.name,u.role,u.active,EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id=u.id) AS login_bound FROM staff_users u WHERE u.operator_id=? AND u.role IN('operator_owner','operator_sales','operator_service','operator_finance') ORDER BY name",a.operator_id).all()).results);
+  return json((await stmt(env,"SELECT u.id,u.name,u.role,u.active,(EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id=u.id) OR EXISTS(SELECT 1 FROM employee_credentials c WHERE c.user_id=u.id)) AS login_bound FROM staff_users u WHERE u.operator_id=? AND u.role IN('operator_owner','operator_sales','operator_service','operator_finance') ORDER BY name",a.operator_id).all()).results);
  }
  if(path==='/api/staff'&&method==='POST'){
   roles(a,['operator_owner']);const d=await body(req,['name','role']);
@@ -191,8 +201,8 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
   if(staffMatch[1]===a.id)fail(400,'不能停用自己的帳號');
   const target=await stmt(env,"SELECT id,active FROM staff_users WHERE operator_id=? AND id=? AND role<>'operator_owner'",a.operator_id,staffMatch[1]).first();
   if(!target)fail(404,'找不到可管理的員工');
-  if(d.active&&!demo(req,env)&&!await stmt(env,'SELECT user_id FROM auth_identities WHERE user_id=? AND issuer=?',staffMatch[1],env.ACCESS_ISSUER).first())fail(409,'此人員尚未完成企業登入身分綁定，不能啟用');
-  await env.DB.batch([stmt(env,'UPDATE staff_users SET active=? WHERE operator_id=? AND id=?',d.active?1:0,a.operator_id,staffMatch[1]),audit(env,a,null,null,'staff_status',{user_id:staffMatch[1],active:d.active},true)]);
+  if(d.active&&!demo(req,env)&&!(employeeEnabled(env)&&await stmt(env,'SELECT user_id FROM employee_credentials WHERE user_id=?',staffMatch[1]).first())&&!await stmt(env,'SELECT user_id FROM auth_identities WHERE user_id=? AND issuer=?',staffMatch[1],env.ACCESS_ISSUER).first())fail(409,'此人員尚未完成企業登入身分綁定，不能啟用');
+  await env.DB.batch([stmt(env,'UPDATE staff_users SET active=? WHERE operator_id=? AND id=?',d.active?1:0,a.operator_id,staffMatch[1]),audit(env,a,null,null,'staff_status',{user_id:staffMatch[1],active:d.active},true),stmt(env,'DELETE FROM employee_sessions WHERE user_id=?',staffMatch[1]),stmt(env,'DELETE FROM sessions WHERE user_id=?',staffMatch[1])]);
   return json({ok:true});
  }
  if(path==='/api/dashboard'&&method==='GET')return json(await dashboardData(env,a));

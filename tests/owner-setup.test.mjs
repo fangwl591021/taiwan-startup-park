@@ -118,3 +118,21 @@ test('existing unbound staff, broad policy and wrong database stop before policy
   assert(!f.calls.some(c=>c.path.endsWith('/policies')&&c.method==='POST'));
  }
 });
+
+test('only an existing authenticated owner may provision their own employee credentials',async t=>{
+ const {env,call}=await fixture(t);
+ const {passwordHash,passwordCheck}=await import('../platform/runtime/password.mjs');
+ Object.assign(env,{APP_ORIGIN:'https://taiwan-startup-park.fangwl591021.workers.dev',passwordHash,passwordCheck});
+ await call();
+ const login=await call({implementation:worker,path:'/api/auth/access'});
+ const data={username:'owner.test',password:crypto.randomUUID()};
+ const path='/api/staff/tsp-primary-owner/password';
+ assert.equal((await call({implementation:worker,path,data})).status,401);
+ const cookie=login.cookie.split(';')[0];
+ assert.equal((await call({implementation:worker,path,cookie,data})).status,200);
+ const origin='https://taiwan-startup-park-staff.fangwl591021.workers.dev';
+ const sign=await worker.fetch(new Request(origin+'/api/auth/employee',{method:'POST',headers:{origin,'X-Requested-With':'tsp','content-type':'application/json'},body:JSON.stringify(data)}),env);
+ assert.equal(sign.status,200);
+ const dashboard=await worker.fetch(new Request(origin+'/api/dashboard',{headers:{cookie:sign.headers.get('set-cookie').split(';')[0]}}),env);
+ assert.equal(dashboard.status,200);
+});

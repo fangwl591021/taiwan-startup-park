@@ -201,6 +201,11 @@ jobs:
       - name: Verify deployed address-only environments and blank revenue terms
         if: steps.owner.outputs.ready == 'true'
         run: node scripts/phase-one-release-check.mjs
+      - name: Publish dedicated staff sign-in after verifying the protected administration site
+        if: steps.owner.outputs.ready == 'true'
+        run: |
+          npx wrangler deploy --config wrangler.staff.json
+          node scripts/verify-staff.mjs
       - name: Save deployment metadata
         if: always()
         uses: actions/upload-artifact@v4

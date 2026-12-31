@@ -1,3 +1,4 @@
+import {passwordHash,passwordCheck} from './password.mjs';
 import {menuChatRoute,menuChatWebhook,menuUploadPublic,menuChatMaintenance} from './menu-chat/routes.mjs';
 import {tenantModuleForPath} from '../../.migration-build/smart-menu/backend/src/modules/entitlements.ts';
 import addressWorker from '../../dist/worker.js';
@@ -12,6 +13,7 @@ function response(d,status=200){return Response.json(d,{status});}
 function secured(r){const h=new Headers(r.headers);h.delete('Access-Control-Allow-Origin');h.set('Cache-Control','no-store');h.set('X-Content-Type-Options','nosniff');h.set('Referrer-Policy','same-origin');h.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");return new Response(r.body,{status:r.status,headers:h});}
 export default{
  async fetch(req,env,ctx){
+  env={...env,passwordHash,passwordCheck};
   const url=new URL(req.url),match=url.pathname.match(/^\/api\/platform-runtime\/([a-zA-Z0-9_-]+)(\/.*)$/);
   if(url.pathname==='/platform/'||url.pathname.startsWith('/platform/assets/')){
    if(!env.ASSETS)return response({error:'工作區介面尚未建置'},503);

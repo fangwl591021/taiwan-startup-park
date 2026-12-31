@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {database} from '../scripts/database.mjs';
+import worker from '../dist/worker.js';
+import entry from '../platform/runtime/staff-entry.mjs';
+import {setEmployee,staffOrigin} from '../dist/employee.js';
+import {passwordHash,passwordCheck} from '../platform/runtime/password.mjs';
+const root='https://taiwan-startup-park.fangwl591021.workers.dev';
+const actor={id:'admin',operator_id:'tsp-primary-operator',role:'operator_owner',active:1};
+const password=crypto.randomUUID(),data={username:'office',password};
+function setup(t){
+ const db=database();t.after(()=>db.close());
+ const env={APP_ENV:'production',APP_ORIGIN:root,DEMO_MODE:'off',DB:db,passwordHash,passwordCheck};
+ db.sqlite.exec("INSERT INTO operators VALUES('tsp-primary-operator','Test');INSERT INTO operators VALUES('foreign','Other');INSERT INTO staff_users VALUES('admin','tsp-primary-operator','owner','operator_owner',1),('clerk','tsp-primary-operator','sales','operator_sales',0),('foreign','foreign','other','operator_sales',1)");
+ const req=(url,body,cookie='',origin=staffOrigin,method=body?'POST':'GET')=>new Request(url,{method,headers:{origin,cookie,'X-Requested-With':'tsp','Content-Type':'application/json'},body:JSON.stringify(body)});
+ const call=(path,body,cookie,origin,method)=>entry.fetch(req(staffOrigin+'/api/'+path,body,cookie,origin,method),{WORKSPACE:{fetch:r=>worker.fetch(r,env)}});
+ return {db,env,call,req};
+}
+test('employee login is isolated, rate limited, audited and revoked on reset, logout and suspension',async t=>{
+ const {db,call,req,env}=setup(t);
+ assert.equal((await call('me')).status,401);
+ assert.equal((await call('line/webhook/menu-upload/page')).status,404);
+ assert.equal((await call('auth/access',{})).status,404);
+ assert.equal((await call('auth/employee',data,'','https://invalid.example')).status,403);
+ assert.equal((await call('staff/admin/password',data)).status,401);
+ await setEmployee(req(root,data),env,actor,'admin');
+ const stored=db.sqlite.prepare("SELECT * FROM employee_credentials").get();
+ assert.ok(stored.verifier!==password&&stored.verifier.length===64);
+ const login=async d=>{
+  const res=await call('auth/employee',d);assert.equal(res.status,200);
+  const cookie=res.headers.get('Set-Cookie');assert.match(cookie,/HttpOnly; Secure; SameSite=Strict/);return cookie.split(';')[0];
+ };
+ const session=await login(data);
+ assert.equal((await (await call('me',undefined,session)).json()).id,'admin');
+ assert.equal((await worker.fetch(req(root+'/api/me',undefined,session),env)).status,503);
+ assert.equal((await call('staff/admin/password',data,session)).status,403);
+ const user={username:'team01',password:crypto.randomUUID()};
+ assert.equal((await call('staff/foreign/password',{...user,current:password},session)).status,404);
+ assert.equal((await call('staff/clerk/password',{...user,current:'wrong'},session)).status,403);
+ assert.equal((await call('staff/clerk/password',{...user,current:password},session)).status,200);
+ assert.equal((await call('auth/employee',user)).status,401);
+ const status=active=>call('staff/clerk/status',{active},session,staffOrigin,'PATCH');
+ assert.equal((await status(true)).status,200);
+ const clerk=await login(user);
+ assert.equal((await call('staff/admin/password',data,clerk)).status,403);
+ await status(false);await status(true);
+ assert.equal((await call('me',undefined,clerk)).status,401);
+ const second=await login(user);
+ assert.equal((await call('staff/clerk/password',{...user,current:password},session)).status,200);
+ assert.equal((await call('me',undefined,second)).status,401);
+ assert.equal((await call('logout',{},session)).status,200);
+ assert.equal((await call('me',undefined,session)).status,401);
+ for(let i=0;i<9;i++)assert.equal((await call('auth/employee',{username:'no-user',password})).status,i===8?429:401);
+ const logs=db.sqlite.prepare('SELECT * FROM activity_events').all();
+ assert.ok(logs.some(x=>x.action==='employee_sign_in'));assert(!JSON.stringify(logs).includes(password));
+});

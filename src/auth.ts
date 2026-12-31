@@ -1,3 +1,4 @@
+import {employeeActor,staffSite} from './employee.js';
 import type {Env,Actor} from './types.js';
 import {fail,stmt,now,uid,local,sandbox,digest,cookieToken} from './shared.js';
 type JWK=JsonWebKey&{kid?:string};
@@ -50,6 +51,7 @@ export async function accessLogin(req:Request,env:Env){
  return Response.json({ok:true},{headers:{'Set-Cookie':'tsp_session='+token+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age='+seconds}});
 }
 export async function actor(req:Request,env:Env):Promise<Actor>{
+ if(staffSite(req,env))return employeeActor(req,env);
  const isLocal=local(req,env);
  if(!isLocal&&!configured(env))fail(503,'正式登入尚未設定');
  const token=cookieToken(req);if(!token)fail(401,'請先登入');
