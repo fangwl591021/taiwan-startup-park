@@ -341,7 +341,13 @@ function render(loading=false){
  if(page==='activity')loadPanel(renderActivity());
  if(page==='knowledge')showKnowledge(content);
  if(page==='changes')content.innerHTML=changePanel();
- if(page==='staff')content.innerHTML=staffPage();
+ if(page==='staff'){
+  content.innerHTML=staffPage();
+  if(me.manage_staff&&me.staff_site){
+   const panel=document.createElement('section');panel.className='panel';content.prepend(panel);
+   void dialogueReview(panel);
+  }
+ }
  if(page==='catalog')loadPanel(renderCatalog());
  if(workspaces.pages[page])content.innerHTML=workspaces.render(page,workspaceData);
  if(page==='integrations')loadPanel(renderIntegrations());
@@ -503,6 +509,29 @@ function changePanel(){
  const rows=changeData.items.map((r:Row)=>'<article class="panel"><small>'+e(r.name||'人工登錄')+' · '+e(new Date(r.created_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}))+'</small><h3>'+labels[r.state]+'</h3><p>'+e(r.content||'客戶已收回訊息')+'</p>'+(r.note?'<p>處理說明 · '+e(r.note)+'</p>':'')+
  (['pending','approved'].includes(r.state)?'<form data-change="review" data-id="'+e(r.id)+'" data-version="'+r.version+'">'+(r.state==='pending'?'<select aria-label="審核決定" name="decision"><option value="approved">核准，交付開發</option><option value="declined">不採納</option></select>':'<input type="hidden" name="decision" value="done">')+'<textarea required name="note" maxlength="1000" placeholder="填入驗收條件或交付版本"></textarea>'+submit(r.state==='pending'?'儲存審核結果':'標記已交付')+'</form>':'')+'</article>').join('');
  return '<div class="change-board"><section class="panel"><h2>指定 LINE 群組</h2><p>客戶在已啟用的群組輸入「#調整 」加上需求，系統會建立待審核項目。核准只變更進度，不會自動修改程式或發布。</p><p>範例：#調整 續約清單新增到期日，依剩餘天數排序</p>'+(groups||'<p>目前沒有可選群組。串接 LINE OA 後，在「聊天室 AI 監控」啟用指定群組，再回此處設定收件。</p>')+'</section><section class="panel"><h2>人工登錄</h2><form data-change="add"><textarea name="note" required maxlength="2000" placeholder="客戶、功能、目前輸出與預期結果"></textarea>'+submit('新增調整需求')+'</form></section><h2>調整需求 · 待審優先，最多顯示 100 筆</h2>'+(rows||'<p>尚無需求。未綁 LINE 也可以人工登錄。</p>')+'</div>';
+}
+async function dialogueReview(panel:HTMLElement){
+ panel.textContent='讀取署名及對話知識庫…';
+ try{
+  const {roster,cases}=await api('/dialogues');
+  const norm=(s:string)=>s.normalize('NFKC').replace(/\s/g,'');
+  const levels:Record<string,string>={admin:'管理員',operator:'操作人員',restricted:'操作人員（無分析權限）'};
+  panel.innerHTML='<h2>LINE OA 成員核對</h2><details><summary>名單 '+roster.length+' 筆 · 僅供比對，未綁定身分不授權</summary>'+roster.map((r:Row)=>'<p>'+e(r.label)+' · '+levels[r.level]+'</p>').join('')+'</details><h2>對話知識庫</h2><p>最近 200 筆人工提交案例。署名來自畫面，請另外確認實際人員。法規及費用需核對後才可採用。</p><input type="search" placeholder="搜尋問題、回答或署名"><div></div>';
+  const input=panel.querySelector('input')!,box=panel.querySelector('div')!;
+  const draw=()=>{
+   box.innerHTML=cases.filter((c:Row)=>[c.question,c.answer,c.speaker].join(' ').includes(input.value.trim())).map((c:Row)=>{
+    const matches=roster.filter((r:Row)=>norm(r.label)===norm(c.speaker));
+    return '<article><h3>'+e(c.question)+'</h3><p>'+e(c.answer)+'</p><small>'+e(c.speaker)+' · '+e(c.label_time)+' · '+(matches.length===1?levels[matches[0].level]:'待核對')+' · '+(c.approved_by?'已審核':'待審核')+'</small><button data-review-case="'+e(c.id)+'">'+(c.approved_by?'撤回採用':'核對後採用')+'</button></article>';
+   }).join('')||'<p>沒有符合的案例</p>';
+   box.querySelectorAll<HTMLButtonElement>('button').forEach(b=>b.onclick=async()=>{
+    const c=cases.find((v:Row)=>v.id===b.dataset.reviewCase);
+    b.disabled=true;
+    try{await api('/dialogues','POST',{id:c.id,approved:!c.approved_by});await dialogueReview(panel);}
+    catch{b.disabled=false;toast('審核失敗，請更新');}
+   });
+  };
+  input.oninput=draw;draw();
+ }catch{panel.textContent='無法讀取對話知識庫';}
 }
 function staffPage(){
  return '<section class="panel"><div class="panel-heading"><h2>操作人員</h2><span class="muted">一人一帳號，停權立即使工作階段失效</span></div>'+staff.map(s=>{

@@ -102,6 +102,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  const url=new URL(req.url);const path=url.pathname;const method=req.method;
  if(staffSite(req,env)){
   if(!employeeEnabled(env))fail(503,'登入暫時無法使用');
+  if(path==='/api/staff-panel-session'&&method==='POST')return panelRoute(req,env,true);
   if(path==='/api/staff-panel'&&method==='POST')return panelRoute(req,env);
   if(path==='/api/bootstrap'&&method==='GET')return json({demo:false,auth:'employee'});
   if(path==='/api/auth/employee'&&method==='POST'){writes(req);return employeeLogin(req,env);}
@@ -188,6 +189,24 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
   const token=req.headers.get('cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith('tsp_session='))?.slice(12)||'';
   await stmt(env,'DELETE FROM sessions WHERE token_hash=?',await digest(token)).run();
   return json({ok:true},200,{'Set-Cookie':'tsp_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'+(local(req,env)?'':'; Secure')});
+ }
+ if(path==='/api/dialogues'){
+  if(!await canManageStaff(env,a))fail(403,'僅總管理員可審核');
+  const op=a.operator_id;
+  if(method==='GET'){
+   const roster=(await stmt(env,'SELECT label,level FROM oa_roster WHERE operator_id=? ORDER BY level,label',op).all()).results;
+   const cases=(await stmt(env,'SELECT * FROM dialogue_cases WHERE operator_id=? ORDER BY created_at DESC LIMIT 200',op).all()).results;
+   await audit(env,a,null,null,'dialogue_review_view',{count:cases.length}).run();
+   return json({cases,roster});
+  }
+  if(method==='POST'){
+   writes(req);
+   const d=await body(req,['id','approved']);
+   if(typeof d.approved!=='boolean')fail(400,'請指定審核結果');
+   const id=textField(d.id,'案例',64);
+   await env.DB.batch([stmt(env,'UPDATE dialogue_cases SET approved_by=? WHERE id=? AND operator_id=?',d.approved?a.id:null,id,op),audit(env,a,null,null,'dialogue_review',{id,approved:d.approved},true)]);
+   return json({ok:true});
+  }
  }
  if(path==='/api/staff'&&method==='GET'){
   roles(a,['operator_owner','operator_sales','operator_service','operator_finance']);

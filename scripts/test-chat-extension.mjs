@@ -8,8 +8,10 @@ const oa='U49da51a4939ff030504d002cd688dd0b',a='U'+'1'.repeat(32),b='C'+'2'.repe
 const events=[];
 let slow=false;
 const server=http.createServer(async(req,res)=>{
+ if(req.method==='GET'){res.end('staff');return;}
  let raw='';for await(const chunk of req)raw+=chunk;
  const d=JSON.parse(raw);
+ if(req.headers.cookie!=='staff=fixture'){res.writeHead(401);res.end('{}');return;}
  events.push([req.headers.origin,d.action||'login',req.url]);
  if(slow&&d.room===a)await new Promise(resolve=>setTimeout(resolve,1200));
  res.end(JSON.stringify(d.action?{person:{name:d.room===a?'公司甲':'群組乙'},contracts:[],cases:[]}:{token:'fixture',name:'測試人員'}));
@@ -23,19 +25,26 @@ try{
  fs.writeFileSync(dir+'/manifest.json',JSON.stringify(manifest));
  fs.writeFileSync(dir+'/worker.js',fs.readFileSync(dir+'/worker.js','utf8').replace('https://taiwan-startup-park-staff.fangwl591021.workers.dev','http://127.0.0.1:'+server.address().port));
  ctx=await chromium.launchPersistentContext('',{headless:true,...(process.env.TSP_CHROMIUM?{executablePath:process.env.TSP_CHROMIUM}:{channel:'chromium'}),args:['--disable-extensions-except='+dir,'--load-extension='+dir]});
- await ctx.route('https://chat.line.biz/**',r=>r.fulfill({contentType:'text/html',body:'<body>測試</body>'}));
+ await ctx.addCookies([{name:'staff',value:'fixture',url:'http://127.0.0.1:'+server.address().port+'/',sameSite:'Strict',httpOnly:true}]);
+ await ctx.route('https://chat.line.biz/**',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<body><div class="chatroom"><div class="chat-body" data-id="1" data-sender-role="customer"><div class="chat-item">登記流程 0912345678</div></div><div class="chat-body" data-id="2" data-sender-role="agent"><span class="chat-name">測試客服</span><div class="chat-item">請核對資料</div></div></div></body>'}));
  const page=ctx.pages()[0];
  page.on('pageerror',e=>console.error(e.message));
  await page.goto('https://chat.line.biz/'+oa+'/chat/'+a);
+ await page.waitForTimeout(900);
+ const before=await page.evaluate(()=>document.body.clientWidth);
+ expect(page.frames().length).toBe(1);
+ const view=page.viewportSize();
+ await page.mouse.click(view.width-60,view.height-100);
  const frame=()=>page.frames().find(f=>f.url().endsWith('/panel.html'));
  await expect.poll(()=>!!frame()).toBe(true);
  const el=s=>frame().locator(s);
  await expect(el('#kb-count')).toContainText('筆');
- await el('[name=username]').fill('demo',{timeout:4000});
- await el('[name=password]').fill('testing123');
- await el('#login button').click();
+ expect(await page.evaluate(()=>document.body.clientWidth)).toBe(before);
+ await expect(el('[name=password]')).toHaveCount(0);
+ await expect(el('#signatures')).toContainText('測試客服');
+ await expect(el('#dialogues')).not.toContainText('0912345678');
  await expect(el('#customer')).toContainText('公司甲');
- await el('textarea').fill('private');
+ await el('main section:last-of-type textarea').fill('private');
  slow=true;
  const count=events.length;
  await el('#refresh').click();
@@ -43,20 +52,25 @@ try{
  const go=id=>page.evaluate(p=>{history.pushState({},'',p);document.body.append(document.createElement('div'));},'/'+oa+'/chat/'+id);
  await go(b);
  await expect(el('#customer')).toContainText('群組乙');
- await expect(el('textarea')).toHaveValue('');
+ await expect(el('main section:last-of-type textarea')).toHaveValue('');
  await page.waitForTimeout(1400);
  await expect(el('#customer')).not.toContainText('公司甲');
  slow=false;
  await go(a);
  await expect(el('#customer')).toContainText('公司甲');
- await el('#logout').click();
- await expect(el('#login')).toBeVisible();
- await expect(el('#customer')).toBeEmpty();
+ await expect(el('#signatures')).not.toContainText('測試客服');
  expect(ctx.pages().length).toBe(1);
- expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['login','lookup','logout'].includes(action)&&url==='/api/staff-panel')).toBe(true);
+ expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
+ await ctx.route('https://taiwan-startup-park-staff.fangwl591021.workers.dev/**',r=>r.fulfill({body:'測試後台'}));
+ const newTab=ctx.waitForEvent('page',{timeout:5000});
+ await el('#expand').click();
+ const full=await newTab;
+ await full.waitForLoadState();
+ expect(full.url()).toBe('http://127.0.0.1:'+server.address().port+'/');
+ await full.close();
  await el('#close').click();
  await expect.poll(()=>!!frame()).toBe(false);
- console.log('PASS embedded login, offline knowledge, room switch, delayed response, logout, close, no outbound actions');
+ console.log('PASS floating launch, unchanged width, signature, masking, room switch, delayed response, expand, close, no outbound actions');
 } finally{
  await ctx?.close();server.close();fs.rmSync(dir,{recursive:true,force:true});
 }

@@ -1,11 +1,9 @@
 <!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台灣創業園｜人工客服</title><link rel="stylesheet" href="panel.css">
-<header><strong>園</strong><h1>台灣創業園<small>人工客服 · AI 回覆關閉　<span id="version"></span></small></h1><button id="close">關閉</button></header>
+<header><strong>園</strong><h1>台灣創業園<small>人工客服 · AI 回覆關閉　<span id="version"></span></small></h1><button id="expand">放大</button><button id="close">收合</button></header>
 <main><section><div class="row"><b id="room">確認目前對話…</b><button id="refresh">更新</button></div>
 <small id="uid"></small>
-<form id="login" hidden><label>員工帳號<input name="username" required autocomplete="username"></label><label>密碼<input type="password" name="password" required autocomplete="current-password"></label><button class="primary">登入客服</button></form>
-<div id="staff" hidden><span id="identity"></span><button id="logout">登出</button></div>
 <p id="status" role="status"></p><div id="customer"></div>
 <form id="find" hidden><input aria-label="查詢會員" placeholder="會員、公司或電話" minlength="2" required maxlength="80"><button>查詢</button></form><div id="results"></div></section>
-<section><h2>官網知識庫</h2><div class="row"><input id="kb-query" type="search" placeholder="搜尋費用、地區或服務" aria-label="搜尋官網"><button id="kb-clear">清除</button></div><select id="kb-category" aria-label="分類"><option value="">全部分類</option></select><small id="kb-count"></small><div id="kb-results"></div></section>
+<section><h2>對話知識庫</h2><small>本機比對目前載入的訊息，署名僅供核對。切換對話即清空。</small><div id="signatures"></div><input type="search" id="dialog-filter" placeholder="搜尋問題、回答或署名"><div id="dialogues"></div><p id="review-status"></p></section><section><h2>官網知識庫</h2><div class="row"><input id="kb-query" type="search" placeholder="搜尋費用、地區或服務" aria-label="搜尋官網"><button id="kb-clear">清除</button></div><select id="kb-category" aria-label="分類"><option value="">全部分類</option></select><small id="kb-count"></small><div id="kb-results"></div></section>
 <section><h2>人工回覆草稿</h2><textarea rows="4" placeholder="僅供複製，切換對話即清除"></textarea><p id="warning"></p><button id="copy" class="primary">複製草稿</button><small id="copied"></small></section>
 <button id="reload">重新載入程式</button></main><script src="lookup.js"></script><script src="panel.js"></script></html>

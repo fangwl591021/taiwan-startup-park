@@ -103,3 +103,24 @@ test('LINE panel scopes sessions, links, search and logout',async t=>{
  await run('logout');
  assert.equal((await post({action:'me'},token)).status,401);
 });
+
+test('floating assistant reuses a staff session and separates case review from privileges',async t=>{
+ const {db,env,call,req}=setup(t);
+ await setEmployee(req(root,data),env,actor,actor.id);
+ const login=await call('auth/employee',data),cookie=login.headers.get('set-cookie').split(';')[0];
+ const post=(extra={},c=cookie,origin='chrome-extension://'+'b'.repeat(32))=>entry.fetch(new Request(staffOrigin+'/api/staff-panel-session',{method:'POST',headers:{origin,cookie:c,'Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify({oa:'U49da51a4939ff030504d002cd688dd0b',room:'C'+'1'.repeat(32),action:'lookup',...extra})}),{WORKSPACE:{fetch:r=>worker.fetch(r,env)}});
+ assert.equal((await post({},'')).status,401);
+ assert.equal((await post({},cookie,'https://chat.line.biz')).status,403);
+ assert.equal((await post()).status,200);
+ const item={action:'case',query:'登記流程',answer:'核對資料',speaker:'測試專員',time:'12:30'};
+ assert.equal((await post({...item,query:'0933111222'})).status,400);
+ for(let i=0;i<2;i++)assert.equal((await post(item)).status,200);
+ const read=async()=> (await call('dialogues',undefined,cookie)).json();
+ const {cases}=await read();
+ assert.equal(cases.length,1);assert.equal(cases[0].approved_by,null);
+ assert.equal((await call('dialogues',{id:cases[0].id,approved:true},cookie)).status,200);
+ assert.equal((await read()).cases[0].approved_by,actor.id);
+ assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM staff_users').get().n,3);
+ await call('logout',{},cookie);
+ assert.equal((await post()).status,401);
+});

@@ -4,12 +4,12 @@ import {scope} from './crm.js';
 import {body,json,text,requireModule} from './workspace-common.js';
 import {digest,audit,stmt,fail,now} from './shared.js';
 type Row=Record<string,any>;
-export async function panelRoute(req:Request,env:Env){
+export async function panelRoute(req:Request,env:Env,session=false){
  if(!/^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.get('origin')||'')||req.headers.get('x-requested-with')!=='tsp-panel')fail(403,'僅供客服外掛');
- if(!req.headers.has('x-tsp-panel'))return employeeLogin(req,env,true);
- const a=await employeeActor(req,env,true),op=a.operator_id;
- const d=await body(req,['action','oa','room','query','person']);
- if(d.action==='logout')return employeeLogout(req,env,true);
+ if(!session&&!req.headers.has('x-tsp-panel'))return employeeLogin(req,env,true);
+ const a=await employeeActor(req,env,!session),op=a.operator_id;
+ const d=await body(req,['action','oa','room','query','person','answer','speaker','time']);
+ if(!session&&d.action==='logout')return employeeLogout(req,env,true);
  if(op!=='tsp-primary-operator')fail(403,'無權限');
  const s=scope(a);
  await requireModule(env,a,'crm');
@@ -17,6 +17,15 @@ export async function panelRoute(req:Request,env:Env){
  if(d.action==='me')return json({name:a.name,admin});
  if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||!/^[UCR][a-f0-9]{32}$/.test(d.room))fail(403,'請選擇台灣創業園聊天室');
  const key=await digest(d.oa+'|'+d.room);
+ if(d.action==='case'){
+  if(!session)fail(403,'請使用新版客服');
+  const q=text(d.query,'問題',600),answer=text(d.answer,'回答',800);
+  const speaker=text(d.speaker,'署名',56),tm=String(d.time||'').slice(0,36);
+  if(/https?:|@|\d{6}|[身統分證帳]號|電話|[A-Za-z][12]\d{8}/i.test(q+answer))fail(400,'請先移除聯絡資料與識別碼');
+  const id=await digest(JSON.stringify([op,key,q,answer,speaker,tm]));
+  await env.DB.batch([stmt(env,'INSERT OR IGNORE INTO dialogue_cases VALUES(?,?,?,?,?,?,?,?,?,NULL)',id,op,key,q,answer,speaker,tm,a.id,now()),audit(env,a,null,null,'dialogue_submit',{id},true)]);
+  return json({ok:true});
+ }
  const official=d.room.startsWith('U')?await stmt(env,`SELECT l.person_id FROM line_connections n JOIN line_contacts c ON c.connection_id=n.id AND c.operator_id=n.operator_id
  JOIN crm_line_links l ON l.operator_id=c.operator_id AND l.line_contact_id=c.id
  WHERE n.operator_id=? AND n.destination=? AND n.enabled=1 AND c.user_id=?`,op,d.oa,d.room).first<Row>():null;
