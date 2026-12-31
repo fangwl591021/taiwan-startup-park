@@ -29,7 +29,7 @@ for(const [name,width,height] of [['desktop',1440,1050],['mobile',390,844]]){
   await page.getByLabel('Provider ID',{exact:true}).fill('123456789');await page.getByLabel('LINE Bot Channel ID',{exact:true}).fill('1234567890');
   await page.getByLabel('LINE Bot Channel Secret',{exact:true}).fill('a'.repeat(32));await page.getByLabel('LINE Bot Channel Access Token',{exact:true}).fill('t'.repeat(80));
   await expect(page.getByLabel('LINE Bot Channel Secret',{exact:true})).toHaveAttribute('type','password');
-  await page.getByLabel('設定／更新依據').fill('由業者管理員核對授權（虛構驗收）');
+  await expect(page.getByLabel('設定／更新依據')).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.getByLabel('LINE Bot Channel Secret').fill('');
   await page.getByLabel('LINE Bot Channel Access Token').fill('');
@@ -49,7 +49,7 @@ for(const [name,width,height] of [['desktop',1440,1050],['mobile',390,844]]){
   await expect(page.getByLabel('LINE Bot Channel ID',{exact:true})).toHaveAttribute('readonly','');
   await expect(page.getByLabel('LINE Bot Channel Secret')).toHaveValue('');
   await expect(page.getByLabel('LINE Bot Channel Access Token')).toHaveValue('');
-  await page.getByLabel('LINE OA 名稱',{exact:true}).fill('企業收件專用 OA（驗收示範）');await page.getByLabel('設定／更新依據').fill('更新名稱驗收');
+  await page.getByLabel('LINE OA 名稱',{exact:true}).fill('企業收件專用 OA（驗收示範）');
   await page.getByRole('button',{name:'儲存 LINE OA',exact:true}).click();await expect.poll(()=>requests.length).toBe(3);
   expect(requests[2].data).not.toHaveProperty('channel_secret');expect(requests[2].data).not.toHaveProperty('channel_access_token');
   await page.getByRole('button',{name:'停用接收',exact:true}).click();await page.getByLabel('操作依據').fill('停用驗收');

@@ -45,7 +45,7 @@ export async function platformLineRoute(req:Request,env:Env,a:Actor):Promise<Res
  for(const k of ['login_channel_id','login_provider_id','messaging_channel_id','messaging_provider_id'])if(typeof d[k]!=='string'||!/^\d{0,20}$/.test(d[k] as string))fail(400,'Channel／Provider ID 請填數字');
  if(typeof d.oa_name!=='string'||d.oa_name.length>100||typeof d.basic_id!=='string'||!/^(@[A-Za-z0-9._-]{1,100})?$/.test(d.basic_id))fail(400,'OA 名稱或 @帳號格式不正確');
  for(const k of ['version','login_version','planning_version'])if(!Number.isSafeInteger(d[k])||Number(d[k])<1)fail(400,'版本格式不正確');
- if(typeof d.reference!=='string'||!d.reference.trim()||d.reference.length>500)fail(400,'請填設定／更新依據');
+ if(d.reference!==undefined&&(typeof d.reference!=='string'||d.reference.length>500))fail(400,'備註格式不正確');
  for(const k of ['login_channel_secret','messaging_channel_secret'])if(d[k]!==undefined&&(typeof d[k]!=='string'||!/^([A-Za-z0-9]{32})?$/.test(d[k] as string)))fail(400,'Channel secret 請填 32 個英數字');
  if(d.messaging_access_token!==undefined&&(typeof d.messaging_access_token!=='string'||!/^([\x21-\x7e]{20,5000})?$/.test(d.messaging_access_token)))fail(400,'Messaging API Token 格式不正確');
  const secretKeys=['login_channel_secret','messaging_channel_secret','messaging_access_token'];
@@ -67,7 +67,7 @@ export async function platformLineRoute(req:Request,env:Env,a:Actor):Promise<Res
   stmt(env,'UPDATE platform_line_account SET oa_name=?,basic_id=?,messaging_channel_id=?,messaging_provider_id=?,encrypted_messaging=?,destination=CASE WHEN ? THEN \'\' ELSE destination END,last_webhook_at=CASE WHEN ? THEN \'\' ELSE last_webhook_at END,version=version+1,updated_at=?,updated_by=? WHERE id=1 AND version=? AND (SELECT version FROM platform_line_login WHERE id=1)=? AND (SELECT version FROM platform_settings WHERE id=1)=?',d.oa_name.trim(),d.basic_id,d.messaging_channel_id,d.messaging_provider_id,messagingCipher,messagingChanged?1:0,messagingChanged||!!d.messaging_channel_secret?1:0,at,a.id,d.version,d.login_version,d.planning_version),
   stmt(env,'UPDATE platform_line_login SET provider_id=?,channel_id=?,encrypted_secret=?,version=version+1,updated_at=?,updated_by=? WHERE id=1 AND changes()>0',d.login_provider_id,d.login_channel_id,loginCipher,at,a.id),
   stmt(env,'UPDATE platform_settings SET oa_name=?,provider_id=?,channel_id=?,version=version+1,updated_at=?,updated_by=? WHERE id=1 AND changes()>0',d.oa_name.trim(),d.messaging_provider_id,d.messaging_channel_id,at,a.id),
-  stmt(env,"INSERT INTO platform_activity(id,actor_id,action,detail,created_at) SELECT ?,?,'platform_line_account_updated',?,? WHERE changes()>0",uid(),a.id,JSON.stringify({reference:d.reference.trim(),login_channel_changed:loginChanged,messaging_channel_changed:messagingChanged,credentials_replaced:secretKeys.filter(k=>!!d[k])}),at)
+  stmt(env,"INSERT INTO platform_activity(id,actor_id,action,detail,created_at) SELECT ?,?,'platform_line_account_updated',?,? WHERE changes()>0",uid(),a.id,JSON.stringify({reference:d.reference?.trim()||'管理員儲存 LINE 設定',login_channel_changed:loginChanged,messaging_channel_changed:messagingChanged,credentials_replaced:secretKeys.filter(k=>!!d[k])}),at)
  ]);
  if(!result[0].meta.changes)fail(409,'LINE 設定已更新，請重新整理後再保存');
  return Response.json({ok:true,login_enabled:false,push_enabled:false});

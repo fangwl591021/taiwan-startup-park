@@ -16,7 +16,7 @@ for(const [name,width,height] of [['desktop',1440,1050],['mobile',390,844]]){
   await expect(page.locator('#platform-line-form input[type="password"]')).toHaveCount(3);
   const secret=page.getByLabel('LINE 登入頻道密鑰（Channel Secret）',{exact:true});await expect(secret).toHaveAttribute('type','password');
   await expect(page.getByLabel('LINE 訊息接收網址（Webhook）',{exact:true})).toHaveAttribute('readonly','');await expect(page.getByLabel('LINE 登入回呼網址（Callback URL）',{exact:true})).toHaveAttribute('readonly','');
-  await page.getByLabel('設定／更新依據',{exact:true}).fill(name+'整合帳號驗收');await secret.fill('A'.repeat(32));await page.getByRole('button',{name:'儲存 LINE 設定',exact:true}).click();
+  await expect(page.getByLabel('設定／更新依據',{exact:true})).toHaveCount(0);await secret.fill('A'.repeat(32));await page.getByRole('button',{name:'儲存 LINE 設定',exact:true}).click();
   await expect(page.locator('.form-error')).toContainText('不保存真實憑證');await expect(secret).toHaveValue('');
   await page.getByRole('button',{name:'儲存 LINE 設定',exact:true}).click();await expect(page.locator('#toast')).toContainText('LINE 設定已保存');
   await expect(page.getByLabel('LINE 登入頻道編號（Channel ID）',{exact:true})).toHaveValue('1234567890');await expect(page.getByLabel('LINE 訊息頻道編號（Messaging API Channel ID）',{exact:true})).toHaveValue('9876543210');

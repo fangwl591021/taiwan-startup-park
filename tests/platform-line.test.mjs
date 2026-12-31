@@ -14,7 +14,7 @@ const draft={oa_name:'台灣創業園',basic_id:'@startup',login_channel_id:'111
 const loginSecret='A'.repeat(32),msgSecret='B'.repeat(32),token='token-'+ 'C'.repeat(50);
 test('unified platform LINE save encrypts independent credentials, preserves blanks and commits atomically',async t=>{
  const{db,env,as}=await fixture(t),admin=await as('platform');
- const body={...draft,login_channel_secret:loginSecret,messaging_channel_secret:msgSecret,messaging_access_token:token};
+ const body={...draft,reference:undefined,login_channel_secret:loginSecret,messaging_channel_secret:msgSecret,messaging_access_token:token};
  assert.equal((await admin('/platform/line-account','PATCH',body)).status,200);
  const row=db.sqlite.prepare('SELECT * FROM platform_line_account').get(),login=db.sqlite.prepare('SELECT * FROM platform_line_login').get();
  assert.equal((await decryptStoredSecret(env,'__platform_line_login__','login:111',login.encrypted_secret)).channelSecret,loginSecret);

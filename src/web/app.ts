@@ -382,7 +382,7 @@ function platformLineContent(){
  '</div>'+(!s.storage_ready?'<p class="line-config-notice">'+(s.simulation?'測試環境可保存虛構帳號資料，不接受真實密鑰。':'安全保存未就緒，暫不能輸入密鑰。')+'</p>':'')+(s.unreadable_credentials?'<p class="line-config-notice">既有憑證目前無法讀取，請聯絡管理員確認保存金鑰。</p>':'')+
  url('platform-line-webhook','LINE 訊息接收網址（Webhook）',s.webhook_url,(s.webhook_enabled?'貼到 Messaging API → Webhook URL，按 Verify，再開啟 Use webhook。最後驗簽：'+(s.last_webhook_at?date(s.last_webhook_at):'尚未收到；按 Verify 後重新整理本頁。'):'請先保存「LINE 訊息頻道編號」與「LINE 訊息頻道密鑰」，再至 LINE Developers 按 Verify。'))+
  url('platform-line-callback','LINE 登入回呼網址（Callback URL）',s.callback_url,'LINE Login → LINE Login settings → Callback URL；登入流程尚未啟用。')+
- '<details class="line-advanced"><summary>Provider ID（選填）</summary><div class="line-account-grid">'+field('login_provider_id','LINE Login Provider ID','LINE Login 所屬的 Provider。',numeric)+field('messaging_provider_id','Messaging API Provider ID','Messaging API 所屬的 Provider。',numeric)+'</div></details><p class="line-config-notice">密鑰加密保存，不回顯；留白保留原值。更換 Channel ID 會清除該頻道舊憑證，請重新貼入。</p><label for="platform-line-reference">設定／更新依據</label><input id="platform-line-reference" name="reference" required maxlength="500" placeholder="例如：已核對 LINE Developers 頻道資料"><div class="line-save-bar"><span>最後保存：'+e(s.updated_at?date(s.updated_at):'尚未保存')+'</span><button class="primary" type="submit">儲存 LINE 設定</button></div><p class="form-error" role="alert"></p></form></section>';
+ '<details class="line-advanced"><summary>Provider ID（選填）</summary><div class="line-account-grid">'+field('login_provider_id','LINE Login Provider ID','LINE Login 所屬的 Provider。',numeric)+field('messaging_provider_id','Messaging API Provider ID','Messaging API 所屬的 Provider。',numeric)+'</div></details><p class="line-config-notice">密鑰加密保存，不回顯；留白保留原值。更換 Channel ID 會清除該頻道舊憑證，請重新貼入。</p><div class="line-save-bar"><span>最後保存：'+e(s.updated_at?date(s.updated_at):'尚未保存')+'</span><button class="primary" type="submit">儲存 LINE 設定</button></div><p class="form-error" role="alert"></p></form></section>';
 }
 
 function platformContent(){
@@ -599,7 +599,6 @@ document.addEventListener('submit',async event=>{
   }
   if(form.id==='line-settings-form'){
    const id=form.dataset.id;if(id){d.version=Number(form.dataset.version);if(!d.channel_secret)delete d.channel_secret;if(!d.channel_access_token)delete d.channel_access_token;}
-   if(!d.reference.trim())d.reference=id?'管理員更新 OA 設定':'管理員新增 OA 設定';
    if(!d.login_channel_secret)delete d.login_channel_secret;
    try{const result=await api('/line/settings'+(id?'/'+id:''),id?'PATCH':'POST',d);oaSelected=id||result.connections.find((r:Row)=>r.channel_id===d.channel_id)?.id||'';}
    finally{for(const key of ['channel_secret','channel_access_token','login_channel_secret']){const input=form.elements.namedItem(key) as HTMLInputElement;input.value='';delete d[key];}}
@@ -756,7 +755,7 @@ function showLineSettingsForm(id?:string){
  '<form id="line-settings-form" autocomplete="off" data-id="'+e(oaSelected)+'" data-version="'+(c?.version||1)+'"><fieldset '+disabled+'><div class="oa-bar"><h2>LINE OA 帳號設定</h2><a href="https://developers.line.biz/console/" target="_blank" rel="noopener">LINE Developers ↗</a></div>'+
  '<div class="oa-fields">'+input('name','LINE OA 名稱',c?.name,'required maxlength="100"','官方帳號名稱')+input('basic_id','LINE Bot @帳號',c?.basic_id,'maxlength="65"','@帳號，留空由 LINE 帶入')+
  input('login_channel_id','LINE Login Channel ID',c?.login_channel_id,numeric,'選填，與 Login Secret 一起設定')+input('channel_id','LINE Bot Channel ID',c?.channel_id,fixed,'Messaging API 的 Channel ID')+
- input('provider_id','Provider ID',c?.provider_id,fixed,'業者所屬 Provider 的數字 ID')+input('reference','設定／更新依據','','maxlength="500"','選填，例如管理員授權串接')+'</div>'+
+ input('provider_id','Provider ID',c?.provider_id,fixed,'業者所屬 Provider 的數字 ID')+'</div>'+
  '<h3>連線憑證</h3><p>密鑰加密保存，留空沿用原值。LINE Login 選填，僅保存設定，員工仍用帳密登入。</p>'+
  secret('login_channel_secret','LINE Login Channel Secret',c?.has_login_secret)+secret('channel_access_token','LINE Bot Channel Access Token',c?.token_configured,true)+secret('channel_secret','LINE Bot Channel Secret',c?.signature_configured)+
  '<div class="oa-bar"><button type="submit" class="primary">儲存 LINE OA</button><small>儲存時核對 Bot Token，新增後開放接收，不啟用推播。</small></div><p class="form-error" role="alert"></p></fieldset></form>'+

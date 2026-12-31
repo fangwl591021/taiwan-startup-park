@@ -64,7 +64,7 @@ export async function lineSettingsRoute(req:Request,env:Env,a:Actor):Promise<Res
  writeReady(env);
  if(!id&&method==='POST'){
   const d=await body(req,['name','provider_id','channel_id','channel_secret','channel_access_token','basic_id','login_channel_id','login_channel_secret','reference']);
-  const name=field(d.name,'OA 名稱'),provider=field(d.provider_id,'Provider ID',20),channel=field(d.channel_id,'Channel ID',20),reference=field(d.reference,'設定依據',500);
+  const name=field(d.name,'OA 名稱'),provider=field(d.provider_id,'Provider ID',20),channel=field(d.channel_id,'Channel ID',20),reference=field(d.reference??'管理員新增 OA 設定','設定依據',500);
   if(!/^\d{1,20}$/.test(provider)||!/^\d{1,20}$/.test(channel))fail(400,'Provider ID 與 Channel ID 應為數字');
   const secret=secretField(d.channel_secret),token=tokenField(d.channel_access_token);
   if(await stmt(env,'SELECT id FROM line_connections WHERE channel_id=?',channel).first())fail(409,'此 Channel 已設定，請管理既有連線');
@@ -97,7 +97,7 @@ export async function lineSettingsRoute(req:Request,env:Env,a:Actor):Promise<Res
   if(!r[0].meta.changes)fail(409,'設定已更新，請重新整理');return json(await lineSettingsState(req,env,a));
  }
  if(!action&&method==='PATCH'){
-  const d=await body(req,['version','name','channel_secret','channel_access_token','basic_id','login_channel_id','login_channel_secret','reference']),v=ver(d.version),name=field(d.name,'OA 名稱'),reference=field(d.reference,'更新依據',500);
+  const d=await body(req,['version','name','channel_secret','channel_access_token','basic_id','login_channel_id','login_channel_secret','reference']),v=ver(d.version),name=field(d.name,'OA 名稱'),reference=field(d.reference??'管理員更新 OA 設定','更新依據',500);
   if(v!==c.version)fail(409,'設定已更新，請重新整理');
   const old=await lineSecret(env,id),secret=d.channel_secret===undefined?old.channelSecret:secretField(d.channel_secret),token=d.channel_access_token===undefined?old.channelAccessToken:tokenField(d.channel_access_token);
   if(!secret||!token)fail(400,'請補上完整 Channel secret 與 access token');

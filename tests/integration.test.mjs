@@ -501,14 +501,14 @@ test('OA resource provisioning preserves the root Access app, limits bypass to s
 
 test('OA credentials: verify basic ID and keep Login separate and encrypted on edits',async t=>{
  const f=await oaFixture(t),login='d'.repeat(32);
- const data={...f.data,login_channel_id:'3456789012',login_channel_secret:login};
+ const data={...f.data,reference:undefined,login_channel_id:'3456789012',login_channel_secret:login};
  assert.equal((await f.a('/line/settings','POST',{...data,basic_id:'@other'})).status,400);
  const r=await f.a('/line/settings','POST',data);
  assert.equal(r.status,201);
  const c=r.data.connections.find(x=>x.channel_id===oaChannel);
  assert.equal(c.basic_id,'@fixture');assert.equal(c.has_login_secret,true);
  assert(!JSON.stringify(r.data).includes(login));
- const path='/line/settings/'+c.id,edit={version:c.version,name:'新名稱',reference:'測試'};
+ const path='/line/settings/'+c.id,edit={version:c.version,name:'新名稱'};
  assert.equal((await f.a(path,'PATCH',{...edit,login_channel_id:'99999999'})).status,400);
  const updated=await f.a(path,'PATCH',edit);
  assert.equal(updated.status,200);assert(!JSON.stringify(updated.data).includes(login));
