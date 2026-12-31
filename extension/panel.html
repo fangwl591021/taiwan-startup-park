@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台灣創業園｜人工客服</title><link rel="stylesheet" href="panel.css">
-<header><strong>園</strong><h1>台灣創業園<small>人工客服 · AI 回覆關閉　<span id="version"></span></small></h1><button id="expand">放大</button><button id="close">收合</button></header>
+<header><strong>園</strong><h1>台灣創業園<small>人工客服 · 自動回覆關閉　<span id="version"></span></small></h1><button id="expand">放大</button><button id="close">收合</button></header>
 <nav hidden><b>服務中心</b><button data-view="all">工作總覽</button><button data-view="monitor">AI 聊天室監控</button><button data-view="crm">客戶 CRM</button><b>資料中心</b><button data-view="archive">對話知識庫</button><button data-view="stats">客服回覆統計</button><button data-view="web">官網知識庫</button><button data-view="draft">AI 建議與草稿</button></nav>
 <div id="desk" hidden>
 <aside><div class="row"><button id="back-panel">← 返回聊天室</button><button id="home">主控台</button></div>
@@ -9,12 +9,11 @@
 <div class="filters"><button class="active" data-filter="all">全部</button><button data-filter="pending">待回覆</button><button data-filter="risk">高風險詞</button></div><div id="rooms"></div></aside>
 <div id="reader"><div class="reader-head"><i class="face" id="thread-face" hidden></i><div><h2 id="thread-name">選取聊天室</h2><small id="thread-id"></small></div><b id="thread-state"></b><input type="search" id="message-filter" placeholder="搜尋本對話"></div>
 <div class="scan-strip"><small>圖片及 PDF 送阿里雲辨識，依用量計費。文件僅總管理員可查，不匯入共用知識庫。</small><span id="batch-note"></span><button id="batch-main">背景掃描全部</button></div>
-<div class="notice">人工客服模式　·　只讀監控，署名依名單比對，風險詞需人工確認</div><div id="timeline"></div></div></div>
+<div class="notice">人工客服模式　·　只讀監控，署名依名單比對，風險詞需人工確認</div><div id="timeline"></div><div id="desk-draft"></div></div></div>
 <main><div id="metrics" hidden></div><section id="draft">
-<div id="guidance"><div class="row"><h2>AI 建議</h2><button id="hint" disabled>取得建議</button></div>
-<select id="subject" aria-label="服務主題"><option value="">選擇服務主題</option></select>
-<p id="tip" role="status">只將所選主題送至阿里雲，供內部參考。</p></div>
-<h2>人工回覆草稿</h2><textarea rows="3" aria-label="人工回覆草稿" placeholder="僅供複製，切換對話即清除"></textarea><p id="warning"></p><button id="copy" class="primary">複製草稿</button><small id="copied"></small></section>
+<div id="guidance"><h2>AI 建議回覆</h2>
+<p id="tip" role="status">等待客戶提問</p><small id="sources"></small></div>
+<h2>人工回覆草稿</h2><textarea rows="3" aria-label="人工回覆草稿" placeholder="僅供複製，切換對話即清除"></textarea><p id="warning"></p><button id="copy" class="primary">確認並複製</button><small>請核對後貼至 LINE 手動發送。近期文字遮蔽常見個資後交由阿里雲擬稿。</small><small id="copied"></small></section>
 <section id="crm"><div class="row"><b id="room">確認目前對話…</b><button id="refresh">更新</button></div>
 <small id="uid"></small>
 <p id="status" role="status"></p><div id="customer"></div>

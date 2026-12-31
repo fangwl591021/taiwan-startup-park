@@ -5,7 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tsp-test-'));
 const oa='U49da51a4939ff030504d002cd688dd0b',a='U'+'1'.repeat(32),b='C'+'2'.repeat(32);
-const vision=[],events=[],saved=[],creates=[],automatic=[];
+const hints=[],vision=[],events=[],saved=[],creates=[],automatic=[];
 let slow=false,backgroundHTML='';
 const server=http.createServer(async(req,res)=>{
  if(req.method==='GET'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(backgroundHTML);return;}
@@ -13,7 +13,11 @@ const server=http.createServer(async(req,res)=>{
  const d=JSON.parse(raw);
  if(req.headers.cookie!=='staff=fixture'){res.writeHead(401);res.end('{}');return;}
  events.push([req.headers.origin,d.action||'login',req.url]);
- if(d.action==='hint')return res.end(JSON.stringify({hint:d.query==='申請流程'?'請先確認申請階段。':'主題錯誤'}));
+ if(d.action==='hint'){
+  hints.push(d.entries);
+  if(d.entries.at(-1).text==='費用？'){await new Promise(r=>setTimeout(r,1200));return res.end(JSON.stringify({hint:'前一位客戶的延遲建議'}));}
+  return res.end(JSON.stringify({hint:'您好，請問您想在哪一區登記？',sources:['如何線上申請？'],examples:1}));
+ }
  if(d.action==='documents'){
   const hash=async s=>Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))).toString('hex');
   return res.end(JSON.stringify({items:[{message_key:await hash(await hash(oa+'|'+a)+'|img0'),page:1,state:'ready',fields:{'統一編號':'01234567'}}]}));
@@ -69,11 +73,19 @@ try{
  expect(creates.length).toBe(1);expect(creates[0].room).toBe(a);expect(creates[0].oa).toBe(oa);
  expect(creates[0].displayName).toBe('公司甲');
  await expect(el('#customer')).toContainText('公司甲');
- await el('#draft textarea').fill('private');
- await expect(el('#subject')).toHaveValue('申請流程');
+ await expect(el('#subject,#hint')).toHaveCount(0);
  expect(await el('#guidance').evaluate(n=>n.getBoundingClientRect().top<document.querySelector('#draft textarea').getBoundingClientRect().top&&n.parentNode===document.querySelector('main section'))).toBe(true);
- await el('#hint').click();
- await expect(el('#tip')).toContainText('請先確認申請階段');
+ expect(hints.length).toBe(0);
+ await page.evaluate(()=>document.querySelector('.chatroom').insertAdjacentHTML('beforeend','<div class="chat-body" data-id="5" data-sender-role="customer"><div class="chat-item">借址流程？</div></div>'));
+ await el('#refresh').click();
+ await expect(el('#tip')).toContainText('您好，請問您想在哪一區登記？');
+ await expect(el('#sources')).toContainText('如何線上申請');
+ await expect(el('#draft textarea')).toHaveValue('您好，請問您想在哪一區登記？');
+ expect(JSON.stringify(hints)).not.toContain('0912345678');
+ await el('#draft textarea').fill('private');
+ await el('#refresh').click();
+ await page.waitForTimeout(850);
+ expect(hints.length).toBe(1);
  await expect(el('#draft textarea')).toHaveValue('private');
  expect(saved.length).toBe(0);
  await el('#batch').click();
@@ -81,11 +93,15 @@ try{
  await expect(el('#expand')).toHaveText('縮小');
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(view.width);
  await expect(el('#desk')).toBeVisible();
- await expect(el('#timeline .bubble')).toHaveCount(2);
+ await expect(el('#timeline .bubble')).toHaveCount(3);
  await el('#go-stats').click();
  await expect(el('#totals .row')).toHaveCount(41);
  await el('#expand').click();
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(390);
+ await expect(el('#draft textarea')).toHaveValue('private');
+ await page.evaluate(()=>document.querySelector('.chatroom').insertAdjacentHTML('beforeend','<div class="chat-body" data-id="6" data-sender-role="customer"><div class="chat-item">費用？</div></div>'));
+ await el('#refresh').click();
+ await expect.poll(()=>hints.length).toBe(2);
  await expect(el('#draft textarea')).toHaveValue('private');
  slow=true;
  const count=events.length;
@@ -95,8 +111,10 @@ try{
  await go(b);
  await expect(el('#customer')).toContainText('群組乙');
  await expect(el('#draft textarea')).toHaveValue('');
- await expect(el('#tip')).not.toContainText('請先確認申請階段');
+ await expect(el('#tip')).not.toContainText('您好，請問您想在哪一區登記？');
  await page.waitForTimeout(1400);
+ await expect(el('#tip')).not.toContainText('前一位客戶的延遲建議');
+ await expect(el('#draft textarea')).toHaveValue('');
  await expect(el('#customer')).not.toContainText('公司甲');
  slow=false;
  await go(a);

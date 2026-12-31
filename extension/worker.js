@@ -76,6 +76,10 @@ async function handle(msg,id){
 
  if(room&&msg.action==='documents'&&transcripts.has(msg.room))return request({action:'documents',room:msg.room,oa:m[1]});
  if(!room||room!==msg.room)return {stale:true};
+ if(msg.action==='hint'){
+  if(!tab.active||(await job()).id===id)return {stale:true};
+  if(msg.target!==room&&!transcripts.has(msg.target))return {stale:true};
+ }
  if(['asset','scan','older','restore','rooms','select'].includes(msg.action))return await chrome.tabs.sendMessage(id,{action:msg.action,room,message:msg.message,mode:msg.mode,key:msg.key,offset:msg.offset,profile:msg.profile},{frameId:0});
  let displayName='';
  const auto=msg.action==='autoCreate';

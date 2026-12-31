@@ -19,3 +19,12 @@ header{position:sticky;top:0;z-index:3}#progress{color:#176448}#history{width:10
 #guidance h2{color:#075a45;margin:0;flex:1}#guidance select{margin:10px 0 6px;background:white}
 #tip{margin:4px 0;color:#34564e;font-size:14px;white-space:pre-wrap}
 #hint:disabled{opacity:.6;cursor:default}
+
+#guidance #tip{font-size:16px;line-height:1.65;color:#123930;overflow-wrap:anywhere;margin:10px 0}
+#sources{font-size:13px}
+#desk-draft{max-height:34vh;overflow:auto}
+#desk-draft #draft{margin:0;display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;padding:10px}
+#desk-draft #guidance{grid-row:1/7;grid-column:1;margin:0}
+#desk-draft #draft>h2{margin:0;font-size:16px}
+#desk-draft textarea{min-height:74px}
+#desk-draft #draft>small{font-size:12px}

@@ -1,4 +1,4 @@
-import {qwen,redact} from './aliyun.js';
+import {replyHint} from './reply-hint.js';
 import {privateDocument} from './document-vision.js';
 import type {Env} from './types.js';
 import {employeeActor,employeeLogin,employeeLogout,canManageStaff} from './employee.js';
@@ -23,12 +23,8 @@ export async function panelRoute(req:Request,env:Env,session=false){
  if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||!/^[UCR][a-f0-9]{32}$/.test(d.room))fail(403,'請選擇台灣創業園聊天室');
  const key=await digest(d.oa+'|'+d.room);
  if(d.action==='hint'){
-  if(!session||!admin)fail(403,'僅限總管理員取得建議');
-  const topics=['借址營登','初次詢價','申請流程','跨縣市遷址','押金管理費','租約與續約','簽約流程','信件轉寄','商業文件核對','據點查詢'];
-  if(typeof d.query!=='string'||!topics.includes(d.query))return fail(400,'請選擇服務主題');
-  const result=await qwen(env,a,'staff_hint','依服務主題給內部專員一項下一步及一項核對重點。不可撰寫對客回覆，不提供費率、法律結論、聯絡資訊或要求客戶提供敏感個資。只輸出 {"hint":"80字內的內部建議"}。',{topic:d.query});
-  if(typeof result.hint!=='string'||!result.hint.trim()||result.hint.length>180)return fail(502,'建議格式錯誤');
-  return json({hint:redact(result.hint.trim())});
+  if(!session)fail(403,'請登入員工後台');
+  return replyHint(env,a,d.entries);
  }
  if(d.action==='documents'||d.action==='vision'){
   if(!session||!admin||(d.action==='vision'&&!upload))fail(403,'僅總管理員可查閱文件');

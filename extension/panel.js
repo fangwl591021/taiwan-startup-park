@@ -254,6 +254,10 @@ function renderList(){
 }
 function renderThread(){
  const t=threads.get(selected),box=$('#timeline');
+ if(full&&view==='monitor'){
+  if(selected!==room)suggest(selected,t?.messages||[]);
+  else if(hintRoom!==room)suggest(room,[...rows.values()]);
+ }
  drawAvatar($('#thread-face'),t);
  $('#thread-name').textContent=t?.name||'選取聊天室';
  $('#thread-id').textContent=t?t.messages.length+' 則訊息 · '+t.uid:'掃描後可檢視對話';
@@ -280,33 +284,51 @@ $('#go-stats').onclick=()=>display('stats');
 $('#go-library').onclick=()=>display('archive');
 
 let room='',generation=0,stamp='',checking=false,request=0;
-const subjects=[
- ['商業文件核對',/營登文件|商業文件|核准函|登記表/],['押金管理費',/押金|管理費/],['租約與續約',/續約|租約|租期|解約/],
- ['跨縣市遷址',/遷址|遷移/],['信件轉寄',/信件|轉寄|包裹/],['簽約流程',/簽約|合約/],
- ['初次詢價',/價格|費用|多少錢|報價|月租/],['據點查詢',/據點|地區|地點/],['申請流程',/申請|流程/],['借址營登',/借址|營登|登記/]
-];
-const subject=$('#subject'),hintButton=$('#hint'),tip=$('#tip');
-for(const [name] of subjects)subject.add(new Option(name,name));
-let hintRev=0,latestQuestion='',manualSubject=false;
-function resetHint(){
- hintRev++;tip.textContent='只將所選主題送至阿里雲，供內部參考。';
- hintButton.disabled=!subject.value||!room;
+const tip=$('#tip'),draft=$('#draft textarea');
+let hintRev=0,hintKey='',hintTimer,autoDraft='',hintRoom='';
+function resetHint(clear=false){
+ clearTimeout(hintTimer);hintRev++;hintKey='';
+ if(clear||draft.value===autoDraft){draft.value='';$('#copied').textContent=$('#warning').textContent='';}
+ autoDraft='';tip.textContent='等待客戶提問';$('#sources').textContent='';
 }
-subject.onchange=()=>{manualSubject=true;resetHint();};
-hintButton.onclick=async()=>{
- if(!subject.value||!room||runner||hintButton.disabled)return;
- const token=++hintRev,uid=room,query=subject.value;
- hintButton.disabled=true;tip.textContent='正在整理處理重點…';
- try{
-  const reply=await send({action:'hint',room:uid,query});
-  const ctx=await send({action:'context'});
-  if(token!==hintRev||ctx?.room!==uid||room!==uid)return;
-  tip.textContent=reply?.hint||reply?.error||'請確認總管理員登入狀態。';
- }catch{if(token===hintRev)tip.textContent='無法取得建議，仍可手動編寫草稿。';}
- finally{if(token===hintRev)hintButton.disabled=false;}
-};
+function suggest(uid,list){
+ if(runner||batch||disposed)return;
+ if(uid!==hintRoom){resetHint(true);hintRoom=uid;}
+ const last=list.at(-1);
+ if(document.hidden)return;
+ if(!uid||!last||last.role!=='customer'||last.media||!last.text?.trim()||last.text==='〔非文字訊息〕'){
+  if(hintKey)resetHint();
+  tip.textContent=last?.role==='customer'?'最新訊息是附件，請核對原件。':last?'客服已回覆，等待客戶新訊息。':'等待客戶提問';
+  return;
+ }
+ const entries=list.slice(-8).filter(m=>!m.media&&['agent','customer'].includes(m.role)&&m.text?.trim()&&m.text!=='〔非文字訊息〕')
+  .map(m=>({role:m.role,text:redact(m.text).slice(0,360)}));
+ const key=JSON.stringify([uid,last.id,last.time,entries.at(-1)]);
+ if(key===hintKey)return;
+ resetHint();hintKey=key;
+ const rev=hintRev,origin=room;
+ const valid=()=>!disposed&&rev===hintRev&&origin===room&&uid===(full&&view==='monitor'?selected:room);
+ tip.textContent='正在比對知識庫並擬定回覆…';
+ hintTimer=setTimeout(async()=>{
+  if(!valid()||document.hidden){if(rev===hintRev)hintKey='';return;}
+  try{
+   const res=await send({action:'hint',room:origin,target:uid,entries});
+   if(!valid())return;
+   const ctx=await send({action:'context'});
+   if(!valid()||ctx?.room!==origin)return;
+   if(!res?.hint){
+    tip.textContent=res?.expired?'請登入員工後台後更新。':res?.error||'未取得建議，可手動回覆。';
+    return;
+   }
+   tip.textContent=res.hint;
+   const sources=[...(res.sources||[]),...(res.examples?['已審核問答 '+res.examples+' 筆']:[])];
+   $('#sources').textContent=sources.length?'參考 · '+sources.join('、'):'未找到直接相關資料，請先向客戶確認。';
+   if(!draft.value){autoDraft=draft.value=res.hint;draft.dispatchEvent(new Event('input'));}
+  }catch{if(valid())tip.textContent='無法取得建議，可手動回覆。';}
+ },650);
+}
 function wipe(){
- subject.value='';manualSubject=false;latestQuestion='';resetHint();
+ resetHint(true);hintRoom='';
  closeMedia();
  generation++;resetScan();request++;pairs=[];$('#signatures').textContent=$('#dialogues').textContent=$('#review-status').textContent=$('#dialog-filter').value='';$('#kb-query').value=$('#kb-category').value='';$('#kb-query').dispatchEvent(new Event('input'));
  $('#find').hidden=true;$('#find').reset();
@@ -351,7 +373,7 @@ async function load(action,extra={}){
   const context=await send({action:'context'});
   if(id!==request||rev!==generation)return;
   if(r.stale||context.room!==active){switchNow();return;}
-  if(r.expired){threads.clear();directory.clear();renderList();renderThread();library=null;drawLibrary();status('請在同一瀏覽器登入員工後台，再按更新。');return;}
+  if(r.expired){resetHint(true);threads.clear();directory.clear();renderList();renderThread();library=null;drawLibrary();status('請在同一瀏覽器登入員工後台，再按更新。');return;}
   status(r.error||'',r.error?'error':'normal');
   if(r.error)return;
   if(action==='create'||action==='link'||action==='unlink')return load('lookup');
@@ -407,8 +429,10 @@ $('#reload').onclick=()=>{
  if((batch||running||$('#draft textarea').value)&&!confirm('重新整理會停止本輪掃描並清除草稿，確定繼續？'))return;
  shutdown(false);location.reload();
 };
-$('#draft textarea').oninput=()=>{$('#copied').textContent='';$('#warning').textContent=/私[人下]|加我|轉帳|匯款|09[\d -]{8,}/.test($('#draft textarea').value)?'請核對聯絡及收款資訊，僅使用公司核准的管道。':'';};
-$('#copy').onclick=async()=>{if(!$('#draft textarea').value)return;try{await navigator.clipboard.writeText($('#draft textarea').value);$('#copied').textContent='已複製，請核對收件人後手動發送。';}catch{$('#draft textarea').select();$('#copied').textContent='請按 Ctrl+C';}};
+$('#draft textarea').oninput=()=>{if(draft.value!==autoDraft)autoDraft='';$('#copied').textContent='';$('#warning').textContent=/私[人下]|加我|轉帳|匯款|09[\d -]{8,}/.test($('#draft textarea').value)?'請核對聯絡及收款資訊，僅使用公司核准的管道。':'';};
+$('#copy').onclick=async()=>{if(!draft.value||hintRoom!==room){$('#copied').textContent='請先切換到對應的 LINE 聊天室。';return;}
+ const rev=generation,ctx=await send({action:'context'}).catch(()=>null);
+ if(rev!==generation||ctx?.room!==room||hintRoom!==room)return;try{await navigator.clipboard.writeText($('#draft textarea').value);$('#copied').textContent='已複製，請核對收件人後手動發送。';}catch{$('#draft textarea').select();$('#copied').textContent='請按 Ctrl+C';}};
 function onRoom(e){if(e.source===parent&&e.origin==='https://chat.line.biz'&&e.data==='room-change'&&live())switchNow();}
 window.addEventListener('message',onRoom);
 window.addEventListener('pagehide',shutdown,{once:true});
@@ -426,7 +450,14 @@ function display(next){
  $('#desk').hidden=!desk;
  $('main').hidden=desk;
  $('nav').hidden=!full||desk;
- if(desk){renderList();renderThread();}
+ const editor=$('#draft');
+ if(desk){
+  $('#desk-draft').append(editor);editor.hidden=false;
+  if(!library)selected=room;
+  renderList();renderThread();
+ }else $('main').insertBefore(editor,$('#crm'));
+ if((desk?selected:room)!==hintRoom){resetHint(true);hintRoom='';}
+ if(!runner&&room&&(!desk||selected===room)){suggest(room,[...rows.values()]);void scan();}
  $('#metrics').hidden=!full||view!=='all';
  $('main').classList.toggle('overview',view==='all');
  for(const s of document.querySelectorAll('main section'))s.hidden=full?view!=='all'&&s.id!==view:['stats','archive'].includes(s.id);
@@ -552,15 +583,8 @@ async function scan(manual=false,inside=false){
   if(rev!==generation)return;
   const changed=profileChanged||list.some(r=>!rows.has(r.id)||rows.get(r.id).name!==r.name);
   collect(list);
-  if(!runner){
-   const last=list.findLast(r=>r.role==='customer');
-   if(last&&last.id!==latestQuestion){
-    latestQuestion=last.id;
-    if(!manualSubject)subject.value=subjects.find(([,re])=>re.test(last.text))?.[0]||'';
-    resetHint();
-   }
-  }
-  if(!library){started=true;threads.clear();directory.clear();renderList();renderThread();organize();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}
+  if(!runner&&(!full||view!=='monitor'||selected===room))suggest(room,list);
+  if(!library){started=true;threads.clear();directory.clear();selected=room;organize();keepThread();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}
   if(!runner){
    if(changed||manual||!started){organize();keepThread();}
    started=true;
