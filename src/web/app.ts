@@ -265,10 +265,24 @@ async function start(){
  try{me=await api('/me');systemView=me.platform_access&&(me.role==='platform_admin'||new URL(location.href).searchParams.get('workspace')==='platform');page=systemView?(['line-login','line-account'].includes(new URL(location.href).searchParams.get('section')||'')?'system-login':'system-overview'):'dashboard';if(me.role==='business_admin')page='platform-workspaces';[staff,workspaceModules]=['platform_admin','business_admin'].includes(me.role)?[[],[]]:await Promise.all([api('/staff'),api('/workspace/modules').then(r=>r.modules)]);const member=location.hash.match(/^#assistant=([a-zA-Z0-9_-]{1,100})$/)?.[1];
  if(member)window.history.replaceState(null,'',location.pathname+location.search);
  const fromAssistant=member&&!systemView&&chatView()&&workspaceModules.some(m=>m.key==='crm'&&m.enabled);
+ const chatLink=location.hash.match(/^#chat(?:-new|=([a-zA-Z0-9_-]{1,100})(?:&cursor=([^&]{0,1000}))?)?$/);
+ const openChat=chatLink&&!systemView&&chatView();
+ const createChat=openChat&&location.hash==='#chat-new'&&seller();
+ if(openChat){
+  resetList('chat');page='chat';selectedChat=chatLink[1]||'';
+  if(chatLink[2]){listIndex.chat=1;listCursors.chat.push(new URLSearchParams(location.hash.slice(1)).get('cursor'));}
+  window.history.replaceState(null,'',location.pathname+location.search);
+ }
  if(fromAssistant)page='crm';
  const setup=(location.hash==='#staff-setup'||new URL(location.href).searchParams.get('setup')==='staff')&&me.manage_staff&&!me.staff_site&&owner();
  if(setup){systemView=false;page='staff';window.history.replaceState(null,'',location.pathname);}
  root.innerHTML='';await refresh();
+ if(openChat&&chatLink[1]&&!locked&&selectedChat!==chatLink[1]){
+  selectedChat='';const content=document.querySelector('#chat-detail');
+  if(content)content.textContent='找不到原對話，請更新側欄後重新選取。';
+  toast('原對話已異動，請重新選取。');
+ }
+ if(createChat&&!locked&&page==='chat')await newOpportunity();
  if(setup&&!locked)credentials(me.id);
  if(fromAssistant&&page==='crm'&&!locked&&root.querySelector('.lw-list')){
   try{await workspaces.showPerson(member!);}catch(err){toast((err as Error).message);}
@@ -331,7 +345,7 @@ function render(loading=false){
  if(page==='operations')loadPanel(renderOperations());
 }
 function headingActions(){
- if(page==='chat'&&chatView()&&!me.sandbox&&workspaceModules.some(m=>m.key==='crm'&&m.enabled))return '<div class="assistant-actions"><button data-action="assistant">開啟客服助手</button>'+(seller()?'<button class="primary" data-action="new">＋ 建立案件</button>':'')+'</div>';
+ if(page==='chat'&&chatView()&&!me.sandbox&&workspaceModules.some(m=>m.key==='crm'&&m.enabled))return '<div class="assistant-actions">'+(me.staff_site?'<a href="/tsp-assistant.zip" download title="首次安裝請解壓縮，在 Chrome 擴充功能載入資料夾">下載 Chrome 擴充功能</a>':'')+'<button data-action="assistant">開啟客服助手</button>'+(seller()?'<button class="primary" data-action="new">＋ 建立案件</button>':'')+'</div>';
  if(seller()&&['dashboard','pipeline','chat'].includes(page))return '<button class="primary" data-action="new">＋ 建立案件</button>';
  if(page==='tenants'&&owner())return '<button class="primary" data-action="new-tenant">＋ 新增租戶</button>';
  if(page==='tenants'&&seller())return '<button class="primary" data-action="new">＋ 建立案件</button>';

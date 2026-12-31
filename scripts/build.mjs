@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 await mkdir('dist/public', {recursive:true});
 await cp('public', 'dist/public', {recursive:true});
 await cp('dist/web/app.js', 'dist/public/app.js');
@@ -33,4 +33,4 @@ const assistant=(await readFile('public/assistant.html','utf8')).replace('__BUIL
 await writeFile('dist/public/assistant.html',assistant);
 await writeFile('dist/public/assistant-version.json',JSON.stringify({revision}));
 
-await unlink('dist/public/tsp-assistant.zip').catch(error=>{if(error.code!=='ENOENT')throw error;});
+await import('./package-assistant.mjs');

@@ -1,9 +1,12 @@
-<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台灣創業園 · 客服助手</title><link rel="stylesheet" href="panel.css">
-<header><strong>園</strong><h1>客服助手<small>台灣創業園</small></h1><button id="close">關閉</button></header>
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台灣創業園 · 工作聊天室</title><link rel="stylesheet" href="panel.css">
+<header><strong>園</strong><h1>工作聊天室<small>台灣創業園</small></h1><button id="close">關閉</button></header>
 <main>
-<section><div id="identity">尚未連線</div><div class="row"><button id="home">開啟工作台</button><button id="connect">重新連線</button></div></section>
+<section><div id="identity">尚未連線</div><div class="row"><button id="home">登入工作台</button><button id="connect">更新</button></div></section>
 <p id="status" role="status"></p>
 <div id="tools" hidden>
+<section id="chat"><div class="row"><h2>工作對話</h2><button id="new" class="primary">＋ 建立案件</button></div>
+<div id="threads"></div><div class="row" id="pager"><button id="prev">上一頁</button><button id="next">下一頁</button></div>
+<div id="detail" hidden><button id="back">← 返回列表</button><h2 id="subject"></h2><div id="messages"></div><button id="reply" class="primary">到工作台回覆</button></div></section>
 <section><h2>查詢會員</h2><form id="lookup"><input aria-label="姓名、公司或電話" placeholder="姓名、公司或電話" autocomplete="off" required minlength="2" maxlength="80"><button class="primary">查詢</button></form>
 <p>請核對公司與電話末碼，再開啟會員及案件。查詢與調閱會留下紀錄。</p>
 <div id="results"></div><button id="clear">清除查詢</button></section>
