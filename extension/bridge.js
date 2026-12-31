@@ -18,16 +18,30 @@
  }
  let last='',open=false,old=[],root,known=[];
  function currentIDs(){return [...document.querySelectorAll('.chatroom .chat-body[data-id]')].map(n=>n.dataset.id);}
+ let stopped=false;
+ function detach(){
+  if(stopped)return;
+  stopped=true;open=false;
+  clearInterval(timer);observer.disconnect();
+  removeEventListener('popstate',check);removeEventListener('message',receive);
+  btn.onclick=null;restore();host.remove();
+ }
+ function active(){
+  if(stopped)return false;
+  try{if(chrome.runtime?.id)return true;}catch{}
+  detach();return false;
+ }
  function draw(){
+  if(!active())return;
   const path=location.pathname;
-  if(!chrome.runtime?.id||!(path===oa||path.startsWith(oa+'/'))){host.remove();last='';open=false;return;}
+  if(!(path===oa||path.startsWith(oa+'/'))){host.remove();last='';open=false;return;}
   if(!host.isConnected)document.documentElement.append(host);
   if(last!==path){
    anchor=null;if(last){old=[...new Set([...old,...known])].slice(-5000);root=true;}
    known=[];
    last=path;frame.contentWindow?.postMessage('room-change','*');
   }
-  if(open&&frame.parentNode!==shadow){frame.src=chrome.runtime.getURL('panel.html');shadow.replaceChildren(frame);}
+  if(open&&frame.parentNode!==shadow){try{frame.src=chrome.runtime.getURL('panel.html');}catch{detach();return;}shadow.replaceChildren(frame);}
   if(!open&&btn.parentNode!==shadow){restore();frame.style.cssText=compact;shadow.replaceChildren(btn);}
  }
  btn.onclick=()=>{open=true;draw();};
@@ -122,7 +136,7 @@
   return {ok:true};
  }
  chrome.runtime.onMessage.addListener((m,s,reply)=>{
-  if(s.id!==chrome.runtime.id)return;
+  if(!active()||s.id!==chrome.runtime.id)return;
   if(m.action==='toggle'){open=!open;draw();reply(true);}
   if(!open||location.pathname!==oa+'/chat/'+m.room||last!==location.pathname)return;
   if(m.action==='rooms')reply(listPage(m.mode,m.offset));
@@ -137,13 +151,16 @@
    el.scrollTop=0;el.dispatchEvent(new Event('scroll'));reply({ok:true});
   }
  });
- window.addEventListener('message',e=>{
-  if(!open||e.source!==frame.contentWindow||e.origin!=='chrome-extension://'+chrome.runtime.id)return;
+ function receive(e){
+  if(!active()||!open||e.source!==frame.contentWindow||e.origin!=='chrome-extension://'+chrome.runtime.id)return;
   if(e.data==='close'){open=false;draw();}
   if(e.data==='compact')frame.style.cssText=compact;
   if(e.data==='full')frame.style.cssText=compact+';inset:0;width:100vw;height:100vh;border-radius:0;';
- });
- const check=()=>{if(last!==location.pathname)draw();else if(last&&!root){const ids=currentIDs();if(ids.length)known=ids;}};
- new MutationObserver(check).observe(document.body,{childList:true,subtree:true});
- addEventListener('popstate',check);setInterval(check,350);draw();check();
+ }
+ window.addEventListener('message',receive);
+ const check=()=>{if(!active())return;if(last!==location.pathname)draw();else if(last&&!root){const ids=currentIDs();if(ids.length)known=ids;}};
+ const observer=new MutationObserver(check);
+ observer.observe(document.body,{childList:true,subtree:true});
+ const timer=setInterval(check,350);
+ addEventListener('popstate',check);draw();check();
 })();

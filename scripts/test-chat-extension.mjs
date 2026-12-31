@@ -30,7 +30,8 @@ try{
  await ctx.addCookies([{name:'staff',value:'fixture',url:'http://127.0.0.1:'+server.address().port+'/',sameSite:'Strict',httpOnly:true}]);
  await ctx.route('https://chat.line.biz/**',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<body><div class="chatroom"><div class="chat-body" data-id="1" data-sender-role="customer"><div class="chat-item">登記流程 0912345678</div></div><div class="chat chat-reverse"><div class="chat-content"><div class="chat-header"><span>測試客服</span></div><div class="chat-body" data-id="2"><div class="chat-item">請核對資料</div></div></div></div></div><script>const room=document.querySelector(".chatroom");room.addEventListener("scroll",()=>{room.insertAdjacentHTML("afterbegin",`<div class="chat-body" data-id="3" data-sender-role="customer"><div class="chat-item">費用？</div></div><div class="chat-body" data-id="4" data-sender-role="agent"><span class="chat-name">測試客服</span><div class="chat-item">依據點</div></div>`)},{once:true})</script></body>'}));
  const page=ctx.pages()[0];
- page.on('pageerror',e=>console.error(e.message));
+ const errors=[];
+ page.on('pageerror',e=>errors.push(e.message));
  await page.goto('https://chat.line.biz/'+oa+'/chat/'+a);
  await page.waitForTimeout(900);
  const before=await page.evaluate(()=>document.body.clientWidth);
@@ -118,6 +119,37 @@ try{
  await el('#back-panel').click();
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(390);
  expect(ctx.pages().length).toBe(1);
+ // Interrupt pending history reads with synchronous and asynchronous invalidation.
+ for(const kind of ['throw','reject']){
+  await frame().evaluate(kind=>{
+   const original=chrome.runtime.sendMessage.bind(chrome.runtime);
+   chrome.runtime.sendMessage=(m,...args)=>{
+    if(m.action!=='context')return original(m,...args);
+    const error=new Error('Extension context invalidated.');
+    if(kind==='throw')throw error;
+    return Promise.reject(error);
+   };
+  },kind);
+  // The next periodic context check runs even during history backfill.
+  await expect.poll(()=>!!frame(),{timeout:6000}).toBe(false);
+  await page.mouse.click(view.width-60,view.height-100);
+  await expect.poll(()=>!!frame()).toBe(true);
+  await expect(el('#history')).toHaveText('停止掃描',{timeout:6000});
+ }
+ page.once('dialog',d=>d.accept());
+ const refreshed=page.waitForEvent('framenavigated',{predicate:f=>f.url().endsWith('/panel.html'),timeout:6500});
+ await el('#reload').click();
+ await refreshed;
+ await expect(el('#kb-count')).toContainText('筆');
+ await expect(el('#history')).toHaveText('停止掃描',{timeout:6000});
+ const current=ctx.serviceWorkers()[0];
+ expect(current).toBeTruthy();
+ await current.evaluate(()=>{setTimeout(()=>chrome.runtime.reload(),100);});
+ await expect.poll(()=>!!frame(),{timeout:8000}).toBe(false);
+ await page.waitForTimeout(1300);
+ expect(errors).toEqual([]);
+ expect(ctx.pages().length).toBe(1);
+ console.log('PASS invalidation during scan, extension reload, fresh panel');
  console.log('PASS automatic all-room scan, roster, original room, no duration-only QA, monitor search and bubbles');
  console.log('PASS floating launch, unchanged width, signature, masking, room switch, delayed response, expand, close, no outbound actions');
 } finally{

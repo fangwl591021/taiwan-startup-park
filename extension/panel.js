@@ -1,4 +1,33 @@
-const $=s=>document.querySelector(s),send=m=>chrome.runtime.sendMessage(m);
+const $=s=>document.querySelector(s);
+let disposed=false,syncTimer,scanTimer;
+const delays=new Map();
+function shutdown(close=true){
+ if(disposed)return;
+ disposed=true;stopBatch=cancelled=true;countdown=false;
+ generation++;request++;room='';
+ clearInterval(syncTimer);clearInterval(scanTimer);
+ for(const [timer,finish] of delays){clearTimeout(timer);finish();}
+ delays.clear();
+ window.removeEventListener('message',onRoom);
+ if(close&&parent!==window)parent.postMessage('close','https://chat.line.biz');
+}
+function live(){
+ if(disposed)return false;
+ try{if(chrome.runtime?.id)return true;}catch{}
+ shutdown();return false;
+}
+async function send(message){
+ if(!live())return {stale:true};
+ try{
+  const result=await chrome.runtime.sendMessage(message);
+  return live()?result:{stale:true};
+ }catch(error){
+  if(!live()||/extension context invalidated/i.test(String(error))){
+   shutdown();return {stale:true};
+  }
+  throw error;
+ }
+}
 let pairs=[];
 let batch=false,stopBatch=false,automatic=false,selected='',filter='all',note='',directory=new Map(),threads=new Map(),visited=new Set(),errors=new Set(),originRoom='',loadingList=false;
 const tell=value=>{note=value;$('#batch-progress').textContent=value;$('#batch-note').textContent=value;};
@@ -57,6 +86,7 @@ function keepThread(){
  renderList();renderThread();
 }
 async function batchRun(manualBatch=false){
+ if(disposed)return;
  if(batch||!library||!room||reading||running)return;
  batch=true;stopBatch=false;originRoom=room;visited.clear();errors.clear();directory.clear();
  $('#batch').textContent=$('#batch-main').textContent='停止掃描';
@@ -80,6 +110,7 @@ async function batchRun(manualBatch=false){
   }
  }catch(e){reason=e.message||'掃描中斷';}
  finally{
+  if(disposed)return;
   let restored=originRoom===room;
   try{
    if(!restored&&!stopBatch)restored=await goTo([...directory.values()].find(d=>d.uid===originRoom),true);
@@ -175,7 +206,7 @@ function switchNow(){
 }
 function line(el,tag,value){const n=document.createElement(tag);n.textContent=value;el.append(n);return n;}
 async function sync(force=false){
- if(checking)return;
+ if(disposed||checking)return;
  checking=true;
  const initial=generation;
  try{
@@ -243,12 +274,18 @@ $('#find').onsubmit=e=>{e.preventDefault();load('search',{query:$('#find input')
 
 $('#refresh').onclick=()=>sync(true);
 $('#close').onclick=()=>{if(parent!==window)parent.postMessage('close','https://chat.line.biz');else window.close();};
-$('#reload').onclick=()=>{if(!$('main section:last-of-type textarea').value||confirm('重新載入將清除草稿，確定繼續？'))chrome.runtime.reload();};
+$('#reload').onclick=()=>{
+ if(!live())return;
+ if((batch||running||$('#draft textarea').value)&&!confirm('重新整理會停止本輪掃描並清除草稿，確定繼續？'))return;
+ shutdown(false);location.reload();
+};
 $('main section:last-of-type textarea').oninput=()=>{$('#copied').textContent='';$('#warning').textContent=/私[人下]|加我|轉帳|匯款|09[\d -]{8,}/.test($('main section:last-of-type textarea').value)?'請核對聯絡及收款資訊，僅使用公司核准的管道。':'';};
 $('#copy').onclick=async()=>{if(!$('main section:last-of-type textarea').value)return;try{await navigator.clipboard.writeText($('main section:last-of-type textarea').value);$('#copied').textContent='已複製，請核對收件人後手動發送。';}catch{$('main section:last-of-type textarea').select();$('#copied').textContent='請按 Ctrl+C';}};
-window.addEventListener('message',e=>{if(e.source===parent&&e.origin==='https://chat.line.biz'&&e.data==='room-change')switchNow();});
+function onRoom(e){if(e.source===parent&&e.origin==='https://chat.line.biz'&&e.data==='room-change'&&live())switchNow();}
+window.addEventListener('message',onRoom);
+window.addEventListener('pagehide',shutdown,{once:true});
 
-sync();setInterval(()=>{if(!document.hidden)sync();},700);
+sync();syncTimer=setInterval(()=>{if(!document.hidden)sync();},700);
 
 function redact(value){
  return value.replace(/(?:我叫|我是|姓名[：:]?)\s*[一-龥]{2,4}|[A-Za-z]+(?=您好|你好)|(?:LINE|電話|手機|地址|統編|戶名|信箱)[:：]\s*[^，。\n]+/gi,'〔已遮蔽〕').replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+|[A-Z][12]\d{8}|\d[\d\s-]{5,}\d|[\u4e00-\u9fff]{2,8}(?:先生|小姐|有限公司)|[\u4e00-\u9fff]+(?:路|街|巷)\S*號/gi,'〔已遮蔽〕');
@@ -357,9 +394,13 @@ async function save(rev,entries){
  if(rev===generation&&!batch)await refreshLibrary(rev);
  return true;
 }
-const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const pause=ms=>new Promise(resolve=>{
+ if(disposed){resolve();return;}
+ const timer=setTimeout(()=>{delays.delete(timer);resolve();},ms);
+ delays.set(timer,resolve);
+});
 async function scan(manual=false,inside=false){
- if(batch&&!inside)return false;
+ if(disposed||batch&&!inside)return false;
  if(reading||running||!room)return;
  const rev=generation,active=room;
  reading=true;
@@ -436,4 +477,4 @@ function renderPairs(){
  }
 }
 $('#dialog-filter').oninput=renderPairs;
-setInterval(()=>{if(room&&!document.hidden&&!$('#dialogues details[open]'))scan();},3000);
+scanTimer=setInterval(()=>{if(room&&!document.hidden&&!$('#dialogues details[open]'))scan();},3000);
