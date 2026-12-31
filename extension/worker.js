@@ -76,8 +76,15 @@ async function handle(msg,id){
 
  if(!room||room!==msg.room)return {stale:true};
  if(['scan','older','restore','rooms','select'].includes(msg.action))return await chrome.tabs.sendMessage(id,{action:msg.action,room,mode:msg.mode,key:msg.key,offset:msg.offset},{frameId:0});
- if(!['lookup','search','link','unlink','case','history','library'].includes(msg.action))return {error:'未開放此功能'};
- const body={action:msg.action,oa:m[1],room,entries:msg.entries,query:msg.query,person:msg.person,answer:msg.answer,speaker:msg.speaker,time:msg.time};
+ let displayName='';
+ if(msg.action==='create'){
+  if(!room.startsWith('U')||(await job()).id===id)return {error:'僅限個人聊天室建檔'};
+  const contact=await chrome.tabs.sendMessage(id,{action:'contact',room},{frameId:0});
+  if(!contact||(await chrome.tabs.get(id)).url!==tab.url)return {stale:true};
+  displayName=contact.displayName||'';
+ }
+ if(!['create','lookup','search','link','unlink','case','history','library'].includes(msg.action))return {error:'未開放此功能'};
+ const body={action:msg.action,oa:m[1],room,displayName:displayName||undefined,entries:msg.entries,query:msg.query,person:msg.person,answer:msg.answer,speaker:msg.speaker,time:msg.time};
  const res=await fetch(site+'/api/staff-panel-session',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify(body),cache:'no-store',credentials:'include',redirect:'error',signal:AbortSignal.timeout(15000)});
  if(res.status===401)return {expired:true};
  const data=await res.json();

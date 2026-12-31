@@ -5,7 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tsp-test-'));
 const oa='U49da51a4939ff030504d002cd688dd0b',a='U'+'1'.repeat(32),b='C'+'2'.repeat(32);
-const events=[],saved=[];
+const events=[],saved=[],creates=[];
 let slow=false,backgroundHTML='';
 const server=http.createServer(async(req,res)=>{
  if(req.method==='GET'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(backgroundHTML);return;}
@@ -13,6 +13,8 @@ const server=http.createServer(async(req,res)=>{
  const d=JSON.parse(raw);
  if(req.headers.cookie!=='staff=fixture'){res.writeHead(401);res.end('{}');return;}
  events.push([req.headers.origin,d.action||'login',req.url]);
+ if(d.action==='create'){creates.push(d);return res.end('{"ok":true}');}
+ if(d.action==='lookup'&&d.room===a&&!creates.length)return res.end('{"available":false,"canLink":true,"canCreate":true}');
  if(d.action==='library')return res.end(JSON.stringify({labels:['測試客服',...Array.from({length:39},(_,i)=>'員工'+i)],cases:[],counts:[],total:0}));
  if(d.action==='history'){saved.push(...d.entries);return res.end('{"ok":true}');}
  if(slow&&d.room===a)await new Promise(resolve=>setTimeout(resolve,1200));
@@ -33,7 +35,7 @@ try{
  }
  ctx=await chromium.launchPersistentContext('',{headless:true,...(process.env.TSP_CHROMIUM?{executablePath:process.env.TSP_CHROMIUM}:{channel:'chromium'}),args:['--disable-extensions-except='+dir,'--load-extension='+dir]});
  await ctx.addCookies([{name:'staff',value:'fixture',url:'http://127.0.0.1:'+server.address().port+'/',sameSite:'Strict',httpOnly:true}]);
- const initial='<body><div class="chatroom"><div class="chat-body" data-id="1" data-sender-role="customer"><div class="chat-item">登記流程 0912345678</div></div><div class="chat chat-reverse"><div class="chat-content"><div class="chat-header"><span>測試客服</span></div><div class="chat-body" data-id="2"><div class="chat-item">請核對資料</div></div></div></div></div><script>const room=document.querySelector(".chatroom");room.addEventListener("scroll",()=>{room.insertAdjacentHTML("afterbegin",`<div class="chat-body" data-id="3" data-sender-role="customer"><div class="chat-item">費用？</div></div><div class="chat-body" data-id="4" data-sender-role="agent"><span class="chat-name">測試客服</span><div class="chat-item">依據點</div></div>`)},{once:true})</script></body>';
+ const initial='<body><a href="/'+oa+'/chat/'+a+'">公司甲</a><div class="chatroom"><div class="chat-body" data-id="1" data-sender-role="customer"><div class="chat-item">登記流程 0912345678</div></div><div class="chat chat-reverse"><div class="chat-content"><div class="chat-header"><span>測試客服</span></div><div class="chat-body" data-id="2"><div class="chat-item">請核對資料</div></div></div></div></div><script>const room=document.querySelector(".chatroom");room.addEventListener("scroll",()=>{room.insertAdjacentHTML("afterbegin",`<div class="chat-body" data-id="3" data-sender-role="customer"><div class="chat-item">費用？</div></div><div class="chat-body" data-id="4" data-sender-role="agent"><span class="chat-name">測試客服</span><div class="chat-item">依據點</div></div>`)},{once:true})</script></body>';
  const page=ctx.pages()[0];
  const errors=[];
  page.on('pageerror',e=>errors.push(e.message));
@@ -51,6 +53,14 @@ try{
  await expect(el('[name=password]')).toHaveCount(0);
  await expect(el('#signatures')).toContainText('測試客服');
  await expect(el('#dialogues')).not.toContainText('0912345678');
+ await expect(el('#status')).toHaveText('新客戶');
+ await expect(el('#status')).toHaveCSS('color','rgb(66, 84, 102)');
+ if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/new241.png'});
+ await el('#create-customer').click();
+ await expect(el('#status')).toHaveText('已建檔');
+ await expect(el('#status')).toHaveCSS('color','rgb(7, 101, 67)');
+ expect(creates.length).toBe(1);expect(creates[0].room).toBe(a);expect(creates[0].oa).toBe(oa);
+ expect(creates[0].displayName).toBe('公司甲');
  await expect(el('#customer')).toContainText('公司甲');
  await el('main section:last-of-type textarea').fill('private');
  expect(saved.length).toBe(0);
@@ -80,7 +90,7 @@ try{
  await expect(el('#customer')).toContainText('公司甲');
  await expect(el('#signatures')).not.toContainText('測試客服');
  expect(ctx.pages().length).toBe(1);
- expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
+ expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
  expect(ctx.pages().length).toBe(1);
  await el('#close').click();
  await expect.poll(()=>!!frame()).toBe(false);
@@ -149,6 +159,8 @@ try{
  await expect.poll(()=>ctx.pages().length).toBe(1);
  await page.waitForTimeout(1300);
  expect(saved.length).toBe(priorCount);
+ expect(creates.length).toBe(1);
+ console.log('PASS one-click personal UID, CRM name, neutral and green badges, no background creation');
  console.log('PASS explicit stop closes only the inactive scan tab');
  // Interrupt pending history reads with synchronous and asynchronous invalidation.
  for(const kind of ['throw','reject']){

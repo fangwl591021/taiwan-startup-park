@@ -143,6 +143,11 @@
   }
   if(m.action==='toggle'){open=!open;draw();reply(true);}
   if(!open||location.pathname!==oa+'/chat/'+m.room||last!==location.pathname)return;
+  if(m.action==='contact'){
+   const entry=candidates().find(r=>r.uid===m.room);
+   const name=entry?.name||'';
+   reply({displayName:name.length<=100&&!/[…。]{1}|\.\.\./.test(name)&&name!==m.room?name:''});return;
+  }
   if(m.action==='rooms')reply(listPage(m.mode,m.offset));
   if(m.action==='select')reply(selectChat(m.key));
   if(m.action==='scan')reply({rows:scan()});

@@ -264,12 +264,13 @@ async function sync(force=false){
   $('#uid').textContent=room;
   if(room&&runner){void runHidden();return;}
   if(room&&!batch){if(changed)selected=room;void scan(force);void load('lookup');}
- }catch{wipe();stamp='';$('#status').textContent='請重新整理 LINE OA 或重新載入擴充功能。';}
+ }catch{wipe();stamp='';$('#status').dataset.tone='error';$('#status').textContent='請重新整理 LINE OA 或重新載入擴充功能。';}
  finally{checking=false;}
 }
 async function load(action,extra={}){
  const id=++request,rev=generation,active=room;
- $('#status').textContent='查詢中…';
+ const status=(message,tone='normal')=>{$('#status').dataset.tone=tone;$('#status').textContent=message;};
+ status(action==='create'?'正在建立 CRM 客戶…':'查詢中…');
  $('#results').replaceChildren();
  if(action!=='search'){$('#customer').replaceChildren();$('#find').hidden=true;}
  try{
@@ -278,10 +279,10 @@ async function load(action,extra={}){
   const context=await send({action:'context'});
   if(id!==request||rev!==generation)return;
   if(r.stale||context.room!==active){switchNow();return;}
-  if(r.expired){threads.clear();directory.clear();renderList();renderThread();library=null;drawLibrary();$('#status').textContent='CRM 未授權。請在同一瀏覽器登入員工後台，再按更新。';return;}
-  $('#status').textContent=r.error||'';
+  if(r.expired){threads.clear();directory.clear();renderList();renderThread();library=null;drawLibrary();status('請在同一瀏覽器登入員工後台，再按更新。');return;}
+  status(r.error||'',r.error?'error':'normal');
   if(r.error)return;
-  if(action==='link'||action==='unlink')return load('lookup');
+  if(action==='create'||action==='link'||action==='unlink')return load('lookup');
   if(action==='search'){
    if(!r.items.length)$('#status').textContent='無符合會員，請核對名稱或電話。';
    for(const p of r.items){
@@ -293,11 +294,23 @@ async function load(action,extra={}){
    return;
   }
   const box=$('#customer');
-  if(r.conflict)$('#status').textContent='手動對應與正式 LINE 資料不一致，已暫停顯示。';
+  if(r.conflict)status('手動對應與正式 LINE 資料不一致，已暫停顯示。','error');
   else if(!r.person){
-   $('#status').textContent=r.canLink?'尚未對應。搜尋既有會員，核對後再連結。':'尚未對應或無查看權限，請聯絡總管理員。';
+   if(r.linked)status('已有對應紀錄，請聯絡管理員確認查看權限或會員狀態。');
+   else if(!active.startsWith('U'))status('群組對話 · 可連結既有會員');
+   else status('新客戶','new');
+   if(r.canCreate){
+    const create=line(box,'button','＋ 一鍵建檔');
+    create.id='create-customer';create.className='primary';
+    create.onclick=()=>{if(!create.disabled&&rev===generation&&room===active){
+     create.disabled=true;void load('create');
+    }};
+    line(box,'small','使用此 LINE UID 建立 CRM 客戶');
+   }
+   if(r.canLink)line(box,'small','已有資料？搜尋並連結既有會員');
    $('#find').hidden=!r.canLink;
   }else{
+   status('已建檔','linked');
    const p=r.person;
    line(box,'h2',p.company_name||p.name);
    line(box,'p',p.name+' · 負責人 '+(p.assigned||'未指派'));
@@ -310,7 +323,7 @@ async function load(action,extra={}){
    for(const c of r.cases)line(box,'p',c.title+' · '+c.owner+' · '+({contact:'接觸',onboarding:'導入',billing:'收費',won:'成交',paused:'暫緩',lost:'未成交'}[c.stage]||c.stage)+'\n'+[c.followup_at,c.next_action].filter(Boolean).join(' '));
   }
   if(r.manual)line(box,'button','解除人工對應').onclick=()=>{if(room===active&&confirm('只解除此聊天室的人工對應？'))load('unlink',{person:r.manual});};
- }catch{if(id===request)$('#status').textContent='查詢失敗，請按更新。';}
+ }catch{if(id===request)status('操作未完成，請按更新確認。','error');}
 }
 
 $('#find').onsubmit=e=>{e.preventDefault();load('search',{query:$('#find input').value});};

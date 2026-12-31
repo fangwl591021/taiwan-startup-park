@@ -22,7 +22,8 @@ async function detail(env:Env,a:Actor,p:Row){
   FROM opportunities o JOIN staff_users u ON u.id=o.owner_id WHERE o.operator_id=? AND o.business_id=?${caseWhere} ORDER BY o.updated_at DESC LIMIT 50`,a.operator_id,p.business_id,...(a.role==='operator_sales'?[a.id]:[])).all()).results:[];
  const events=(await stmt(env,`SELECT ev.id,ev.action,ev.created_at,u.name AS actor_name FROM activity_events ev JOIN staff_users u ON u.id=ev.actor_id
   WHERE ev.operator_id=? AND (json_extract(ev.detail,'$.person_id')=?${p.business_id?' OR (ev.business_id=? AND (ev.opportunity_id IS NULL OR ev.opportunity_id IN(SELECT id FROM opportunities WHERE operator_id=?'+(a.role==='operator_sales'?' AND owner_id=?':'')+')))':''}) ORDER BY ev.created_at DESC,ev.id DESC LIMIT 50`,a.operator_id,p.id,...(p.business_id?[p.business_id,a.operator_id,...(a.role==='operator_sales'?[a.id]:[])]:[])).all()).results;
- return {...projection(p),links,cases,events,identity_note:'LINE 身分以 OA／Provider 為範圍；不依姓名、電話或 Email 自動合併。'};
+ const panelUIDs=(await stmt(env,'SELECT i.line_uid FROM crm_panel_uids i JOIN panel_links l ON l.operator_id=i.operator_id AND l.room_key=i.room_key WHERE l.operator_id=? AND l.person_id=?',a.operator_id,p.id).all()).results;
+ return {...projection(p),panelUIDs,links,cases,events,identity_note:'LINE 身分以 OA／Provider 為範圍；不依姓名、電話或 Email 自動合併。'};
 }
 export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|null>{
  const url=new URL(req.url),path=url.pathname;if(!path.startsWith('/api/crm'))return null;
@@ -48,8 +49,8 @@ export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|nul
  if(path==='/api/crm/people'&&req.method==='GET'){
   const s=scope(a),q=(url.searchParams.get('q')||'').slice(0,100),tag=(url.searchParams.get('tag')||'').slice(0,40),status=url.searchParams.get('status')||'active';
   if(!['active','archived','all'].includes(status))fail(400,'會員狀態格式不正確');
-  const where=s.sql+" AND (p.name LIKE ? OR p.company_name LIKE ? OR p.phone LIKE ?)"+(status==='all'?'':' AND p.status=?')+(tag?" AND EXISTS(SELECT 1 FROM json_each(p.tags) t WHERE t.value=?)":'');
-  const result=await listPage(env,url,{select:`p.*,b.is_tenant,b.name AS business_name,u.name AS assigned_name,(SELECT COUNT(*) FROM crm_line_links l WHERE l.operator_id=p.operator_id AND l.person_id=p.id) AS line_count`,from:'crm_people p LEFT JOIN businesses b ON b.id=p.business_id AND b.operator_id=p.operator_id LEFT JOIN staff_users u ON u.id=p.assigned_id',where,args:[...s.args,'%'+q+'%','%'+q+'%','%'+q+'%',...(status==='all'?[]:[status]),...(tag?[tag]:[])],time:'p.updated_at',id:'p.id',timeKey:'updated_at'});
+  const where=s.sql+" AND (p.name LIKE ? OR p.company_name LIKE ? OR p.phone LIKE ? OR EXISTS(SELECT 1 FROM panel_links pl JOIN crm_panel_uids i ON pl.operator_id=i.operator_id AND pl.room_key=i.room_key WHERE pl.operator_id=p.operator_id AND pl.person_id=p.id AND i.line_uid=?))"+(status==='all'?'':' AND p.status=?')+(tag?" AND EXISTS(SELECT 1 FROM json_each(p.tags) t WHERE t.value=?)":'');
+  const result=await listPage(env,url,{select:`p.*,b.is_tenant,b.name AS business_name,u.name AS assigned_name,(SELECT COUNT(*) FROM crm_line_links l WHERE l.operator_id=p.operator_id AND l.person_id=p.id) AS line_count`,from:'crm_people p LEFT JOIN businesses b ON b.id=p.business_id AND b.operator_id=p.operator_id LEFT JOIN staff_users u ON u.id=p.assigned_id',where,args:[...s.args,'%'+q+'%','%'+q+'%','%'+q+'%',q.trim(),...(status==='all'?[]:[status]),...(tag?[tag]:[])],time:'p.updated_at',id:'p.id',timeKey:'updated_at'});
   return json({...result,items:result.items.map(projection)});
  }
  if(path==='/api/crm/people'&&req.method==='POST'){
