@@ -97,3 +97,24 @@ test('metered costs use snapshots and periods; cached and failed calls never imp
  const u=(await owner('/admin/monitor?tab=usage&days=30')).data;assert.equal(u.total.requests,2);assert.equal(u.total.provider_cost_micros,1900000);assert.equal(u.total.billable_cost_micros,4600000);assert.equal(u.billing_enabled,false);
  assert(db.sqlite.prepare('SELECT * FROM digital_revenue_terms').all().every(r=>r.platform_fee_amount===null));
 });
+
+test('change intake is opt-in, isolated, idempotent and respects unsend',async t=>{
+ const {db,as,webhook,group,enabled}=await fixture(t),owner=await as('owner-a'),b=await as('owner-b'),sales=await as('sales-a1'),gid=await enabled();
+ const send=d=>owner('/changes','POST',d);
+ assert.equal((await sales('/changes')).status,403);
+ await webhook([group('before','#調整 之前')]);
+ assert.equal((await send({action:'enable',id:gid})).status,200);
+ const item=group('request','#調整 合約匯出加上日期');
+ await webhook([group('chat','一般聊天'),item]);await webhook([item]);
+ const list=async()=> (await owner('/changes')).data.items;
+ const rows=await list();assert.equal(rows.length,1);assert.equal(rows[0].content,'合約匯出加上日期');
+ const review={action:'approved',note:'測試',id:rows[0].id,version:1};
+ assert.equal((await b('/changes','POST',review)).status,409);
+ assert.equal((await send(review)).status,200);assert.equal((await send(review)).status,409);
+ await webhook([group('withdraw','',{type:'unsend',unsend:{messageId:'request'}})]);
+ assert.equal((await list())[0].state,'withdrawn');assert.equal((await list())[0].content,'');
+ assert.equal((await send({action:'disable',id:gid})).status,200);
+ await webhook([group('later','#調整 不收件')]);assert.equal((await list()).length,1);
+ assert.equal((await send({action:'add',note:'人工登錄'})).status,200);
+ assert.equal((await list()).length,2);
+});

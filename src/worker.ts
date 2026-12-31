@@ -19,6 +19,7 @@ import {moduleRoute} from './workspace-modules.js';
 import {crmRoute} from './crm.js';
 import {templateRoute} from './workspace-templates.js';
 import {hubRoute} from './line-hub.js';
+import {changes} from './changes.js';
 import {monitorRoute} from './chat-monitor.js';
 import {monitorConsoleRoute} from './monitor-console.js';
 type Context={waitUntil(promise:Promise<unknown>):void};
@@ -143,6 +144,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(path==='/api/logout'&&method==='POST'&&staffSite(req,env))return employeeLogout(req,env);
  const employeePath=path.match(/^\/api\/staff\/([a-zA-Z0-9_-]+)\/password$/);
  if(employeePath&&method==='POST')return setEmployee(req,env,a,employeePath[1]);
+ if(path==='/api/changes')return changes(req,env,a);
  if(path.startsWith('/api/visitors')){const result=await visitorRoute(req,env,a);if(result)return result;}
  if(path.startsWith('/api/review')){const result=await reviewRoute(req,env,a);if(result)return result;}
  const platformWorkspaces=await platformWorkspacesRoute(req,env,a);if(platformWorkspaces)return platformWorkspaces;
