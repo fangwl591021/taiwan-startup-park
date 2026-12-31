@@ -19,6 +19,7 @@ import {moduleRoute} from './workspace-modules.js';
 import {crmRoute} from './crm.js';
 import {templateRoute} from './workspace-templates.js';
 import {hubRoute} from './line-hub.js';
+import {panelRoute} from './panel.js';
 import {websiteKB} from './website-kb.js';
 import {changes} from './changes.js';
 import {monitorRoute} from './chat-monitor.js';
@@ -101,6 +102,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  const url=new URL(req.url);const path=url.pathname;const method=req.method;
  if(staffSite(req,env)){
   if(!employeeEnabled(env))fail(503,'登入暫時無法使用');
+  if(path==='/api/staff-panel'&&method==='POST')return panelRoute(req,env);
   if(path==='/api/bootstrap'&&method==='GET')return json({demo:false,auth:'employee'});
   if(path==='/api/auth/employee'&&method==='POST'){writes(req);return employeeLogin(req,env);}
   if(path.startsWith('/api/auth/')||path.startsWith('/api/line/webhook')||path.startsWith('/api/demo/')||path.startsWith('/api/survey/'))fail(404,'無此入口');

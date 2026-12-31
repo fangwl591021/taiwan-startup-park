@@ -7,9 +7,11 @@ export default {
   const deny=(status=404)=>Response.json({error:'未開放此入口'},{status,headers:{'Cache-Control':'no-store'}});
   if(url.origin!==site||p.includes('\\')||p.includes('//')||/^\/api\/(line\/webhook|demo|survey)(\/|$)/i.test(p))return deny();
   const read=['GET','HEAD'].includes(req.method);
-  if(!read&&(req.headers.get('origin')!==site||req.headers.get('x-requested-with')!=='tsp'))return deny(403);
+  const panel=p==='/api/staff-panel'&&req.method==='POST'&&/^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.get('origin')||'')&&req.headers.get('x-requested-with')==='tsp-panel';
+  if(!read&&!panel&&(req.headers.get('origin')!==site||req.headers.get('x-requested-with')!=='tsp'))return deny(403);
   const headers=new Headers(req.headers);
   for(const key of ['cf-access-jwt-assertion','cf-access-authenticated-user-email','authorization','x-forwarded-host','x-original-url'])headers.delete(key);
+  if(panel)headers.delete('cookie');
   const forward=new Request(req,{headers});
   if(!p.startsWith('/api/')){
    if(!read)return deny(405);

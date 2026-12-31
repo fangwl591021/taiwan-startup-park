@@ -82,3 +82,24 @@ test('employee login is isolated, rate limited, audited and revoked on reset, lo
  const logs=db.sqlite.prepare('SELECT * FROM activity_events').all();
  assert.ok(logs.some(x=>x.action==='employee_sign_in'));assert(!JSON.stringify(logs).includes(password));
 });
+
+test('LINE panel scopes sessions, links, search and logout',async t=>{
+ const {db,env,call,req}=setup(t);
+ await setEmployee(req(root,data),env,actor,actor.id);
+ const post=(body,token,origin='chrome-extension://'+'a'.repeat(32))=>entry.fetch(new Request(staffOrigin+'/api/staff-panel',{method:'POST',headers:{origin,'Content-Type':'application/json','X-Requested-With':'tsp-panel',...(token?{'X-TSP-Panel':token}:{})},body:JSON.stringify(body)}),{WORKSPACE:{fetch:r=>worker.fetch(r,env)}});
+ assert.equal((await post(data,null,'https://chat.line.biz')).status,403);
+ const {token}=await (await post(data)).json();assert.ok(token);
+ db.sqlite.exec("INSERT INTO crm_people(id,operator_id,name,source,created_at,updated_at) VALUES('demo','tsp-primary-operator','測試公司','manual','2026','2026'),('outside','foreign','測試外部','manual','2026','2026')");
+ const room='U'+'1'.repeat(32),oa='U49da51a4939ff030504d002cd688dd0b';
+ const run=async(action,extra={})=>{const r=await post({oa,room,action,...extra},token);const d=await r.json();assert.equal(r.status,200,JSON.stringify(d));return d;};
+ assert.equal((await run('lookup')).canLink,true);
+ assert.equal((await run('search',{query:'測試'})).items.length,1);
+ assert.equal((await run('link',{person:'demo'})).ok,true);
+ assert.equal((await run('lookup')).person.name,'測試公司');
+ assert.equal((await run('lookup',{room:'C'+room.slice(1)})).available,false);
+ assert.ok((await post({action:'lookup',oa:room,room},token)).status>=400);
+ assert.equal((await run('unlink',{person:'demo'})).ok,true);
+ assert.equal((await run('lookup')).available,false);
+ await run('logout');
+ assert.equal((await post({action:'me'},token)).status,401);
+});

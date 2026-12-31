@@ -1,15 +1,11 @@
-<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台灣創業園 · 工作聊天室</title><link rel="stylesheet" href="panel.css">
-<header><strong>園</strong><h1>工作聊天室<small>台灣創業園</small></h1><button id="close">關閉</button></header>
-<main>
-<section><small>人工客服 · AI 回覆關閉</small><div id="identity">尚未連線</div><div class="row"><button id="home">登入工作台</button><button id="connect">更新</button></div></section>
-<section><a href="chat-demo.html" target="_blank" rel="noopener">未綁 LINE OA？試用示範聊天室</a><small>「更新」讀取最新對話。本機程式檔更新後，按下方按鈕，再重新整理工作台分頁。</small><button id="reload">重新載入程式</button></section>
-<p id="status" role="status"></p>
-<div id="tools" hidden>
-<section id="chat"><div class="row"><h2>工作對話</h2><button id="new" class="primary">＋ 建立案件</button></div>
-<div id="threads"></div><div class="row" id="pager"><button id="prev">上一頁</button><button id="next">下一頁</button></div>
-<div id="detail" hidden><button id="back">← 返回列表</button><h2 id="subject"></h2><div id="messages"></div><button id="reply" class="primary">到工作台回覆</button></div></section>
-<section><h2>查詢會員</h2><form id="lookup"><input aria-label="姓名、公司或電話" placeholder="姓名、公司或電話" autocomplete="off" required minlength="2" maxlength="80"><button class="primary">查詢</button></form>
-<p>請核對公司與電話末碼，再開啟會員及案件。查詢與調閱會留下紀錄。</p>
-<div id="results"></div><button id="clear">清除查詢</button></section>
-<section><h2>人工回覆</h2><button id="load">載入工作台範本</button><select hidden aria-label="回覆範本"></select><textarea rows="6" placeholder="撰寫或修改草稿" aria-label="回覆草稿"></textarea><p id="warning"></p><button class="primary" id="copy">複製草稿</button> <button id="reset">清空</button><p id="copied" role="status"></p><p>請回到 LINE 確認收件人、貼上並手動送出。助手不讀取 LINE 訊息。</p></section>
-</div></main><script src="panel.js"></script></html>
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台灣創業園｜人工客服</title><link rel="stylesheet" href="panel.css">
+<header><strong>園</strong><h1>台灣創業園<small>人工客服 · AI 回覆關閉　<span id="version"></span></small></h1><button id="close">關閉</button></header>
+<main><section><div class="row"><b id="room">確認目前對話…</b><button id="refresh">更新</button></div>
+<small id="uid"></small>
+<form id="login" hidden><label>員工帳號<input name="username" required autocomplete="username"></label><label>密碼<input type="password" name="password" required autocomplete="current-password"></label><button class="primary">登入客服</button></form>
+<div id="staff" hidden><span id="identity"></span><button id="logout">登出</button></div>
+<p id="status" role="status"></p><div id="customer"></div>
+<form id="find" hidden><input aria-label="查詢會員" placeholder="會員、公司或電話" minlength="2" required maxlength="80"><button>查詢</button></form><div id="results"></div></section>
+<section><h2>官網知識庫</h2><div class="row"><input id="kb-query" type="search" placeholder="搜尋費用、地區或服務" aria-label="搜尋官網"><button id="kb-clear">清除</button></div><select id="kb-category" aria-label="分類"><option value="">全部分類</option></select><small id="kb-count"></small><div id="kb-results"></div></section>
+<section><h2>人工回覆草稿</h2><textarea rows="4" placeholder="僅供複製，切換對話即清除"></textarea><p id="warning"></p><button id="copy" class="primary">複製草稿</button><small id="copied"></small></section>
+<button id="reload">重新載入程式</button></main><script src="lookup.js"></script><script src="panel.js"></script></html>

@@ -15,15 +15,20 @@ export async function canManageStaff(env:Env,a:Actor){
  if(!employeeEnabled(env)||a.role!=='operator_owner'||a.operator_id!=='tsp-primary-operator'||a.id!=='tsp-primary-owner')return false;
  return !!await stmt(env,"SELECT 1 FROM platform_admin_grants g JOIN staff_users u ON u.id=g.user_id WHERE u.id=? AND u.operator_id=? AND u.role='operator_owner' AND u.active=1 AND g.active=1",a.id,a.operator_id).first();
 }
-async function sessionKey(req:Request){
+async function sessionKey(req:Request,panel=false){
+ if(panel){
+  const token=req.headers.get('x-tsp-panel')||'';
+  if(!/^[a-f0-9-]{72}$/.test(token))fail(401,'請登入');
+  return digest('panel:'+token);
+ }
  const value=req.headers.get('cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith(cookie+'='))?.slice(cookie.length+1);
  if(!value||value.length!==72)fail(401,'請登入工作台');
  return digest(value);
 }
-export async function employeeActor(req:Request,env:Env):Promise<Actor>{
+export async function employeeActor(req:Request,env:Env,panel=false):Promise<Actor>{
  const a=await stmt(env,`SELECT u.id,u.operator_id,u.name,u.role,u.active FROM employee_sessions s
   JOIN employee_credentials c ON c.user_id=s.user_id AND c.revision=s.revision
-  JOIN staff_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1`,await sessionKey(req),now()).first<Actor>();
+  JOIN staff_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1`,await sessionKey(req,panel),now()).first<Actor>();
  if(!a)fail(401,'請重新登入');
  return a;
 }
@@ -44,7 +49,7 @@ const passwordOf=(v:unknown)=>{
  if(typeof v!=='string'||v.length>256||!v.length)fail(400,'請輸入密碼');
  return v;
 };
-export async function employeeLogin(req:Request,env:Env){
+export async function employeeLogin(req:Request,env:Env,panel=false){
  if(!staffSite(req,env)||!employeeEnabled(env))fail(404,'無此入口');
  const d=await body(req,['username','password']);
  const account=canonical(d.username),password=passwordOf(d.password);
@@ -53,17 +58,20 @@ export async function employeeLogin(req:Request,env:Env){
  FROM employee_credentials c JOIN staff_users u ON u.id=c.user_id WHERE c.username=? AND u.active=1`,account).first<Actor&{verifier:string;salt:string;revision:string}>();
  const valid=env.passwordCheck!(password,row?.salt||uid(),row?.verifier||'0'.repeat(64));
  if(!valid||!row)fail(401,'員工帳號或密碼不正確，請重新輸入。');
+ if(panel&&(row.operator_id!=='tsp-primary-operator'||!['operator_owner','operator_sales','operator_service'].includes(row.role)))fail(403,'此帳號無客服權限');
  const token=uid()+uid(),expiry=new Date(Date.now()+28800000).toISOString();
  const result=await env.DB.batch([
-  stmt(env,'INSERT INTO employee_sessions(token_hash,user_id,revision,expires_at) SELECT ?,user_id,revision,? FROM employee_credentials WHERE user_id=? AND revision=?',await digest(token),expiry,row.id,row.revision),
+  stmt(env,'INSERT INTO employee_sessions(token_hash,user_id,revision,expires_at) SELECT ?,user_id,revision,? FROM employee_credentials WHERE user_id=? AND revision=?',await digest(panel?'panel:'+token:token),expiry,row.id,row.revision),
   audit(env,row,null,null,'employee_sign_in',{},true),
   stmt(env,'DELETE FROM employee_login_limits WHERE bucket=?',bucket)
  ]);
  if(!result[0].meta.changes)fail(401,'請重新登入');
+ if(panel)return json({token,expiry,name:row.name});
  return Response.json({ok:true},{headers:{'Set-Cookie':cookie+'='+token+flags+'28800'}});
 }
-export async function employeeLogout(req:Request,env:Env){
- await stmt(env,'DELETE FROM employee_sessions WHERE token_hash=?',await sessionKey(req)).run();
+export async function employeeLogout(req:Request,env:Env,panel=false){
+ await stmt(env,'DELETE FROM employee_sessions WHERE token_hash=?',await sessionKey(req,panel)).run();
+ if(panel)return json({ok:true});
  return Response.json({ok:true},{headers:{'Set-Cookie':cookie+'='+flags+'0'}});
 }
 export async function setEmployee(req:Request,env:Env,a:Actor,id:string){

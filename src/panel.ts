@@ -1,0 +1,55 @@
+import type {Env} from './types.js';
+import {employeeActor,employeeLogin,employeeLogout,canManageStaff} from './employee.js';
+import {scope} from './crm.js';
+import {body,json,text,requireModule} from './workspace-common.js';
+import {digest,audit,stmt,fail,now} from './shared.js';
+type Row=Record<string,any>;
+export async function panelRoute(req:Request,env:Env){
+ if(!/^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.get('origin')||'')||req.headers.get('x-requested-with')!=='tsp-panel')fail(403,'僅供客服外掛');
+ if(!req.headers.has('x-tsp-panel'))return employeeLogin(req,env,true);
+ const a=await employeeActor(req,env,true),op=a.operator_id;
+ const d=await body(req,['action','oa','room','query','person']);
+ if(d.action==='logout')return employeeLogout(req,env,true);
+ if(op!=='tsp-primary-operator')fail(403,'無權限');
+ const s=scope(a);
+ await requireModule(env,a,'crm');
+ const admin=await canManageStaff(env,a);
+ if(d.action==='me')return json({name:a.name,admin});
+ if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||!/^[UCR][a-f0-9]{32}$/.test(d.room))fail(403,'請選擇台灣創業園聊天室');
+ const key=await digest(d.oa+'|'+d.room);
+ const official=d.room.startsWith('U')?await stmt(env,`SELECT l.person_id FROM line_connections n JOIN line_contacts c ON c.connection_id=n.id AND c.operator_id=n.operator_id
+ JOIN crm_line_links l ON l.operator_id=c.operator_id AND l.line_contact_id=c.id
+ WHERE n.operator_id=? AND n.destination=? AND n.enabled=1 AND c.user_id=?`,op,d.oa,d.room).first<Row>():null;
+ const manual=await stmt(env,'SELECT person_id FROM panel_links WHERE operator_id=? AND room_key=?',op,key).first<Row>();
+ const id=official?.person_id||manual?.person_id;
+ if(d.action==='unlink'){
+  if(!admin||!manual||manual.person_id!==d.person)fail(409,'無法解除，請更新');
+  const [r]=await env.DB.batch([stmt(env,'DELETE FROM panel_links WHERE operator_id=? AND room_key=? AND person_id=?',op,key,d.person),audit(env,a,null,null,'panel_unlink',{person_id:d.person,room:key},true)]);
+  if(!r.meta.changes)fail(409,'請更新');
+  return json({ok:true});
+ }
+ if(official&&manual&&official.person_id!==manual.person_id)return json({conflict:true,manual:admin?manual.person_id:null});
+ if(d.action==='search'){
+  if(id||!admin)fail(403,'僅總管理員可對應未綁定聊天室');
+  const q=text(d.query,'會員關鍵字',80);
+  if(q.length<2)fail(400,'請輸入至少兩個字');
+  const items=(await stmt(env,`SELECT p.id,p.name,p.company_name,substr(p.phone,-3) tail FROM crm_people p WHERE p.operator_id=? AND p.status='active' AND (instr(p.name,?) OR instr(p.company_name,?) OR instr(p.phone,?)) ORDER BY p.updated_at DESC LIMIT 8`,op,q,q,q).all()).results;
+  await audit(env,a,null,null,'assistant_search',{room:key,count:items.length}).run();
+  return json({items});
+ }
+ if(d.action==='link'){
+  if(id||!admin)fail(403,'無法對應');
+  const person=text(d.person,'會員',100);
+  const [r]=await env.DB.batch([stmt(env,`INSERT OR IGNORE INTO panel_links SELECT operator_id,?,id,?,? FROM crm_people WHERE operator_id=? AND id=? AND status='active'`,key,a.id,now(),op,person),audit(env,a,null,null,'panel_link',{room:key,person_id:person},true)]);
+  if(!r.meta.changes)fail(409,'資料已變更，請更新');
+  return json({ok:true});
+ }
+ if(d.action!=='lookup')fail(400,'不支援的操作');
+ const person=id?await stmt(env,`SELECT p.id,p.name,p.company_name,p.business_id,p.tags,u.name assigned FROM crm_people p LEFT JOIN staff_users u ON u.operator_id=p.operator_id AND u.id=p.assigned_id WHERE p.id=? AND p.status='active' AND `+s.sql,id,...s.args).first<Row>():null;
+ await audit(env,a,null,null,'panel_read',{room:key,person_id:person?.id||null}).run();
+ if(!person)return json({available:false,canLink:admin&&!id,manual:admin?manual?.person_id:null});
+ const bid=person.business_id;
+ const cases=bid?(await stmt(env,`SELECT o.title,o.stage,o.followup_at,o.next_action,u.name owner FROM opportunities o JOIN staff_users u ON u.operator_id=o.operator_id AND u.id=o.owner_id WHERE o.operator_id=? AND o.business_id=?`+(a.role==='operator_sales'?' AND o.owner_id=?':'')+' ORDER BY o.updated_at DESC LIMIT 8',op,bid,...(a.role==='operator_sales'?[a.id]:[])).all()).results:[];
+ const contracts=bid?(await stmt(env,`SELECT l.name,c.starts_on,c.ends_on,c.status FROM address_contracts c JOIN locations l ON l.operator_id=c.operator_id AND l.id=c.location_id WHERE c.operator_id=? AND c.business_id=? ORDER BY c.ends_on DESC LIMIT 5`,op,bid).all()).results:[];
+ return json({person,cases,contracts,manual:admin?manual?.person_id:null});
+}

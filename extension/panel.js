@@ -1,195 +1,94 @@
-const $=s=>document.querySelector(s);
-const origin='https://taiwan-startup-park-staff.fangwl591021.workers.dev';
-const statusText=s=>$('#status').textContent=s;
-let cursors=[''],thread='',requestId=0;
-function clearChat(){
- requestId++;thread='';$('#threads').replaceChildren();$('#messages').replaceChildren();
- $('#subject').textContent='';$('#detail').hidden=true;$('#pager').hidden=true;
+const $=s=>document.querySelector(s),send=m=>chrome.runtime.sendMessage(m);
+let room='',generation=0,stamp='',checking=false,request=0;
+function wipe(){
+ generation++;request++;$('#kb-clear').click();
+ $('#find').hidden=true;$('#find').reset();
+ $('#customer').replaceChildren();$('#results').replaceChildren();
+ $('#status').textContent='';$('textarea').value='';$('#copied').textContent='';$('#warning').textContent='';
 }
-function note(parent,tag,value){
- const n=document.createElement(tag);n.textContent=value;parent.append(n);return n;
+function switchNow(){
+ wipe();stamp='';room='';$('#uid').textContent='';$('#room').textContent='確認目前對話…';
+ sync();
 }
-async function showChat(id=''){
- clearChat();thread=id;
- const index=requestId;
- const cursor=cursors.at(-1);
- const args={actor:actor.id,operator:actor.operator,cursor,id};
- statusText('讀取對話中…');
+function line(el,tag,value){const n=document.createElement(tag);n.textContent=value;el.append(n);return n;}
+async function sync(force=false){
+ if(checking)return;
+ checking=true;
+ const initial=generation;
  try{
-  const data=await send(id?'messages':'chats',args);
-  if(index!==requestId)return;
-  statusText('');
-  if(id){
-   $('#detail').hidden=false;$('#subject').textContent=subject;
-   const box=$('#messages');
-   if(!data.length)note(box,'p','尚無訊息');
-   for(const m of data){
-    const bubble=note(box,'article','');bubble.className=m.direction==='out'?'out':'in';
-    note(bubble,'small',(m.actor_name||(m.direction==='out'?'專員':'客戶'))+' · '+new Date(m.created_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}));
-    note(bubble,'div',m.body);
+  const c=await send({action:'context'});
+  if(initial!==generation)return;
+  if(c.error)throw Error();
+  const next=JSON.stringify([c.room,c.name]);
+  if(!force&&stamp===next)return;
+  const changed=stamp!==next;
+  if(changed)wipe();
+  stamp=next;room=c.room;
+  $('#room').textContent=!room?'請選取台灣創業園對話':room.startsWith('U')?'個人對話':'群組對話';
+  $('#uid').textContent=room;
+  $('#login').hidden=!!c.name;$('#staff').hidden=!c.name;$('#identity').textContent=c.name;
+  if(c.name&&room)void load('lookup');
+  else if(!c.name)$('#status').textContent='登入即可查閱 CRM。官網知識庫可直接搜尋。';
+ }catch{wipe();stamp='';$('#status').textContent='請重新整理 LINE OA 或重新載入擴充功能。';}
+ finally{checking=false;}
+}
+async function load(action,extra={}){
+ const id=++request,rev=generation,active=room;
+ $('#status').textContent='查詢中…';
+ $('#results').replaceChildren();
+ if(action!=='search'){$('#customer').replaceChildren();$('#find').hidden=true;}
+ try{
+  const r=await send({action,room:active,...extra});
+  if(id!==request||rev!==generation)return;
+  const context=await send({action:'context'});
+  if(id!==request||rev!==generation)return;
+  if(r.stale||r.expired||context.room!==active||!context.name){switchNow();return;}
+  $('#status').textContent=r.error||'';
+  if(r.error)return;
+  if(action==='link'||action==='unlink')return load('lookup');
+  if(action==='search'){
+   if(!r.items.length)$('#status').textContent='無符合會員，請核對名稱或電話。';
+   for(const p of r.items){
+    const label=[p.name,p.company_name,p.tail?'末碼 '+p.tail:''].filter(Boolean).join(' · ');
+    line($('#results'),'button',label+' · 確認對應').onclick=()=>{
+     if(room===active&&confirm('將目前'+(room.startsWith('U')?'個人':'群組')+'對話（末六碼 '+room.slice(-6)+'）對應到 '+label+'？只用於本系統查詢。'))load('link',{person:p.id});
+    };
    }
-   box.scrollTop=box.scrollHeight;return;
-  }
-  if(!data.items.length)note($('#threads'),'p','目前沒有可存取的對話');
-  for(const c of data.items){
-   const button=note($('#threads'),'button',c.business_name);
-   note(button,'small',c.owner_name+' · '+(c.preview||'尚無訊息'));
-   button.onclick=()=>{subject=c.business_name;showChat(c.id);};
-  }
-  $('#pager').hidden=cursors.length===1&&!data.next_cursor;
-  $('#prev').disabled=cursors.length===1;$('#next').disabled=!data.next_cursor;
-  $('#next').onclick=()=>{cursors.push(data.next_cursor);showChat();};
- }catch(err){if(index===requestId)fail(err);}
-}
-let subject='';
-$('#prev').onclick=()=>{if(cursors.length>1)cursors.pop();showChat();};
-$('#back').onclick=()=>showChat();
-$('#new').onclick=()=>openWorkspace('/#chat-new');
-$('#reply').onclick=()=>openWorkspace('/#chat='+encodeURIComponent(thread)+'&cursor='+encodeURIComponent(cursors.at(-1)));
-let tabId,actor,sequence=0,expiry;
-function clearResults(){sequence++;$('#results').replaceChildren();$('input').value='';}
-function resetDraft(){
- $('textarea').value='';$('select').value='';$('#warning').textContent='';$('#copied').textContent='';
-}
-function disconnect(message){
- attempt++;
- clearChat();subject='';cursors=[''];clearTimeout(expiry);actor=null;tabId=null;clearResults();resetDraft();
- $('select').replaceChildren();$('select').hidden=true;$('#tools').hidden=true;
- $('#identity').textContent='尚未連線';statusText(message);
-}
-function renew(){clearTimeout(expiry);expiry=setTimeout(()=>disconnect('閒置五分鐘，請按「更新」。'),300000);}
-async function send(action,data){
- const id=tabId;
- const answer=await chrome.tabs.sendMessage(id,{action,data},{frameId:0});
- if(id!==tabId||!answer)throw Error();
- if(answer.error)throw Error(answer.error);
- renew();return answer.result;
-}
-function fail(e){disconnect(/[\u4e00-\u9fff]/.test(e.message)?e.message:'請先登入台灣創業園工作台，重新整理分頁後按「更新」。');}
-let hostWindow,attempt=0;
-async function windowInfo(){
- if(!hostWindow)hostWindow=await chrome.windows.getCurrent();
- return hostWindow;
-}
-async function workTabs(){
- const win=await windowInfo();
- const tabs=await chrome.tabs.query({url:origin+'/*'});
- return tabs.filter(t=>{
-  if(t.incognito!==win.incognito||!t.url)return false;
-  const u=new URL(t.url);
-  return u.origin===origin&&['/','/index.html'].includes(u.pathname)&&!u.searchParams.has('workspace');
- }).sort((a,b)=>Number(b.windowId===win.id)-Number(a.windowId===win.id));
-}
-async function openWorkspace(path,active=true){
- const win=await windowInfo();
- return chrome.tabs.create({windowId:win.id,active,url:origin+path});
-}
-async function connect(openMissing=false){
- disconnect('正在確認工作台登入狀態…');
- const current=attempt;
- try{
-  const tabs=await workTabs();
-  if(current!==attempt)return;
-  const mode=hostWindow.incognito?'無痕':'一般';
-  if(!tabs.length){
-   statusText('請在'+mode+'視窗登入工作台，登入後會自動連線。');
-   if(openMissing)await openWorkspace('/#chat',false);
    return;
   }
-  let authError='';
-  for(const t of tabs){
-   let res;
-   try{res=await chrome.tabs.sendMessage(t.id,{action:'identity'},{frameId:0});}catch{}
-   if(current!==attempt)return;
-   if(res?.error)authError=res.error;
-   if(!res?.result?.id||!res.result.operator)continue;
-   tabId=t.id;actor=res.result;break;
+  const box=$('#customer');
+  if(r.conflict)$('#status').textContent='手動對應與正式 LINE 資料不一致，已暫停顯示。';
+  else if(!r.person){
+   $('#status').textContent=r.canLink?'尚未對應。搜尋既有會員，核對後再連結。':'尚未對應或無查看權限，請聯絡總管理員。';
+   $('#find').hidden=!r.canLink;
+  }else{
+   const p=r.person;
+   line(box,'h2',p.company_name||p.name);
+   line(box,'p',p.name+' · 負責人 '+(p.assigned||'未指派'));
+   line(box,'small',JSON.parse(p.tags||'[]').join(' · '));
+   line(box,'h3','借址與租約');
+   if(!r.contracts.length)line(box,'small','沒有可檢視的租約');
+   for(const c of r.contracts)line(box,'p',c.name+' · '+({draft:'草稿',active:'有效',ended:'已終止'}[c.status]||c.status)+'\n'+c.starts_on+' 至 '+c.ends_on);
+   line(box,'h3','案件與跟進');
+   if(!r.cases.length)line(box,'small','沒有可檢視的案件');
+   for(const c of r.cases)line(box,'p',c.title+' · '+c.owner+' · '+({contact:'接觸',onboarding:'導入',billing:'收費',won:'成交',paused:'暫緩',lost:'未成交'}[c.stage]||c.stage)+'\n'+[c.followup_at,c.next_action].filter(Boolean).join(' '));
   }
-  if(!actor){
-   statusText(authError?mode+'視窗：'+authError+'登入後會自動連線。':'請按「登入工作台」開啟新版分頁，登入後會自動連線。');
-   return;
-  }
-  renew();
-  $('#identity').textContent=actor.company+' · '+actor.name;
-  $('#tools').hidden=false;statusText('');
-  $('#new').hidden=!['operator_owner','operator_sales'].includes(actor.role);
-  $('#chat').hidden=!['operator_owner','operator_sales','operator_service'].includes(actor.role);
-  if(!$('#chat').hidden)await showChat();
- }catch(e){if(current===attempt)fail(e);}
+  if(r.manual)line(box,'button','解除人工對應').onclick=()=>{if(room===active&&confirm('只解除此聊天室的人工對應？'))load('unlink',{person:r.manual});};
+ }catch{if(id===request)$('#status').textContent='查詢失敗，請按更新。';}
 }
-$('#home').onclick=async()=>{
- try{
-  const tabs=await workTabs();
-  const found=tabs.find(t=>t.windowId===hostWindow.id);
-  if(found){
-   try{
-    const response=await chrome.tabs.sendMessage(found.id,{action:'identity'},{frameId:0});
-    if(response){await chrome.tabs.update(found.id,{active:true});if(!actor)await connect();return;}
-   }catch{}
-  }
-  await openWorkspace('/#chat');
- }catch(e){fail(e);}
+$('#login').onsubmit=async e=>{
+ e.preventDefault();const f=e.target,b=f.querySelector('button');b.disabled=true;
+ const values=Object.fromEntries(new FormData(f));f.elements.password.value='';
+ try{const r=await send({action:'login',...values});if(r.error)$('#status').textContent=r.error;else switchNow();}
+ catch{$('#status').textContent='登入失敗，請重新整理。';}finally{b.disabled=false;}
 };
-$('#reload').onclick=()=>{
- if($('textarea').value&&!confirm('重新載入會清除草稿，確定繼續？'))return;
- chrome.runtime.reload();
-};
-$('#close').onclick=()=>window.close();
-$('#connect').onclick=()=>actor&&!$('#chat').hidden?showChat(thread):connect(true);
-$('#clear').onclick=()=>{clearResults();statusText('');};
-$('#reset').onclick=resetDraft;
-$('input').oninput=()=>{sequence++;$('#results').replaceChildren();statusText('');};
-$('#lookup').onsubmit=async e=>{
- e.preventDefault();const n=++sequence,q=$('input').value.trim();
- if(q.length<2){statusText('請輸入至少兩個字。');return;}
- $('#results').replaceChildren();statusText('查詢中…');
- try{
-  const {items,more}=await send('search',{q,actor:actor.id,operator:actor.operator});
-  if(n!==sequence)return;
-  statusText(!items.length?'查無可查看的會員，請改用公司名稱或電話。':more?'僅列前 8 筆，請縮小查詢範圍。':'');
-  for(const p of items){
-   const b=document.createElement('button');
-   b.textContent=p.name+' · '+(p.company||'公司待補')+'\n'+(p.tail?'末碼 '+p.tail+' · ':'')+(p.assigned||'尚未指派')+'　開啟 ›';
-   b.onclick=async()=>{
-    b.disabled=true;
-    try{
-     const item=await send('open',{id:p.id,actor:actor.id,operator:actor.operator});
-     if(n!==sequence)return;
-     await openWorkspace('/#assistant='+encodeURIComponent(item.id));
-     statusText('已開啟工作台，請核對會員與案件。');
-    }catch(err){fail(err);}finally{b.disabled=false;}
-   };
-   $('#results').append(b);
-  }
- }catch(err){if(n===sequence)fail(err);}
-};
-$('#load').onclick=async()=>{
- try{
-  const t=await send('templates',{actor:actor.id,operator:actor.operator});
-  $('select').replaceChildren(new Option('選擇回覆範本',''),...t.map(x=>new Option(x.name,x.content)));
-  $('select').hidden=false;statusText(t.length?'':'沒有可用的文字範本。');
- }catch(err){fail(err);}
-};
-$('select').onchange=()=>{
- if(!$('select').value)return;
- if($('textarea').value&&!confirm('要以範本取代目前草稿嗎？'))return;
- $('textarea').value=$('select').value;check();
-};
-function check(){
- $('#copied').textContent='';
- $('#warning').textContent=/私[人下]|加我|轉帳|匯款|09[\d -]{8,}/.test($('textarea').value)?'請核對聯絡及收款資訊，僅使用公司核准的管道。':'';
-}
-$('textarea').oninput=check;
-$('#copy').onclick=async()=>{
- const draft=$('textarea').value.trim();if(!draft)return;
- try{await navigator.clipboard.writeText(draft);$('#copied').textContent='已複製，尚未傳送。';}
- catch{$('textarea').select();$('#copied').textContent='請按 Ctrl+C 複製。';}
-};
-chrome.tabs.onRemoved.addListener(id=>{if(id===tabId)connect();});
-chrome.tabs.onUpdated.addListener((id,change)=>{if(id===tabId&&change.status==='loading')disconnect('工作台正在重新載入…');});
-chrome.runtime.onMessage.addListener((m,s)=>{
- if(!hostWindow||s.id!==chrome.runtime.id||!s.tab?.url?.startsWith(origin+'/')||s.tab.incognito!==hostWindow.incognito)return;
- if(m.action==='session-end')disconnect('工作台已登出，請重新登入。');
- if(m.action==='workspace-ready'&&!actor)connect();
-});
-connect(true);
+$('#find').onsubmit=e=>{e.preventDefault();load('search',{query:$('#find input').value});};
+$('#logout').onclick=async()=>{wipe();try{await send({action:'logout'});}finally{switchNow();}};
+$('#refresh').onclick=()=>sync(true);
+$('#close').onclick=()=>{if(parent!==window)parent.postMessage('close','https://chat.line.biz');else window.close();};
+$('#reload').onclick=()=>{if(!$('textarea').value||confirm('重新載入將清除草稿，確定繼續？'))chrome.runtime.reload();};
+$('textarea').oninput=()=>{$('#copied').textContent='';$('#warning').textContent=/私[人下]|加我|轉帳|匯款|09[\d -]{8,}/.test($('textarea').value)?'請核對聯絡及收款資訊，僅使用公司核准的管道。':'';};
+$('#copy').onclick=async()=>{if(!$('textarea').value)return;try{await navigator.clipboard.writeText($('textarea').value);$('#copied').textContent='已複製，請核對收件人後手動發送。';}catch{$('textarea').select();$('#copied').textContent='請按 Ctrl+C';}};
+window.addEventListener('message',e=>{if(e.source===parent&&e.origin==='https://chat.line.biz'&&e.data==='room-change')switchNow();});
+chrome.storage.onChanged.addListener((changes,area)=>{if(area==='session'&&changes[chrome.extension.inIncognitoContext?'privateStaff':'regularStaff'])switchNow();});
+sync();setInterval(()=>{if(!document.hidden)sync();},700);

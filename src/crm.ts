@@ -4,7 +4,7 @@ import {json,body,text,version,role,businessScope,requireModule} from './workspa
 import {listPage} from './paging.js';
 import {processInbox} from './line.js';
 type Row=Record<string,any>;
-function scope(a:Actor){
+export function scope(a:Actor){
  role(a,['operator_owner','operator_sales','operator_service']);
  if(a.role==='operator_owner')return {sql:'p.operator_id=?',args:[a.operator_id]};
  const b=businessScope(a);
