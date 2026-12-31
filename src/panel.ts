@@ -61,23 +61,36 @@ export async function panelRoute(req:Request,env:Env,session=false){
  const personal=d.room.startsWith('U')&&d.room!==d.oa;
  const canCreate=session&&personal&&(admin||a.role==='operator_sales');
  const remember=()=>stmt(env,'INSERT OR IGNORE INTO crm_panel_uids(operator_id,room_key,oa,line_uid) SELECT operator_id,room_key,?,? FROM panel_links WHERE operator_id=? AND room_key=?',d.oa,d.room,op,key);
- if(d.action==='create'){
+ const auto=d.action==='autoCreate';
+ if(auto||d.action==='create'){
+  if(auto&&!admin)fail(403,'僅總管理員可執行背景建檔');
   if(!canCreate)fail(403,'僅限有建檔權限的個人對話');
-  if(id)return json({ok:true,existing:true});
-  const name=text(d.displayName??'','LINE 顯示名稱',100,true).replace(/[\u0000-\u001f\u007f]/g,'').trim()||'LINE 客戶 · '+d.room.slice(-6);
+  const display=text(d.displayName??'','LINE 顯示名稱',100,true).replace(/[\u0000-\u001f\u007f]/g,'').trim();
+  const placeholder='LINE 客戶 · '+d.room.slice(-6);
+  if(id){
+   if(auto&&manual&&(!official||manual.person_id===official.person_id)){
+    await remember().run();
+    if(display)await env.DB.batch([
+     stmt(env,`UPDATE crm_people SET name=?,updated_at=?,version=version+1 WHERE operator_id=? AND id=? AND source='line_panel' AND name=? AND version=1 AND status='active' AND EXISTS(SELECT 1 FROM panel_links WHERE operator_id=? AND room_key=? AND person_id=?)`,display,now(),op,id,placeholder,op,key,id),
+     audit(env,a,null,null,'crm_person_updated',{person_id:id,source:'background_name'},true)
+    ]);
+   }
+   return json({ok:true,existing:true});
+  }
+  const name=display||placeholder;
   const pid=uid(),at=now();
   const [created]=await env.DB.batch([
    stmt(env,`INSERT INTO crm_people(id,operator_id,assigned_id,name,source,created_at,updated_at)
     SELECT ?,?,?,?,'line_panel',?,? WHERE NOT EXISTS(SELECT 1 FROM panel_links WHERE operator_id=? AND room_key=?)
     AND NOT EXISTS(SELECT 1 FROM line_contacts c JOIN line_connections n ON n.operator_id=c.operator_id AND n.id=c.connection_id
      JOIN crm_line_links l ON l.operator_id=c.operator_id AND l.line_contact_id=c.id
-     WHERE n.operator_id=? AND n.destination=? AND c.user_id=?)`,pid,op,a.id,name,at,at,op,key,op,d.oa,d.room),
+     WHERE n.operator_id=? AND n.destination=? AND c.user_id=?)`,pid,op,auto?null:a.id,name,at,at,op,key,op,d.oa,d.room),
    stmt(env,'INSERT INTO panel_links SELECT ?,?,?,?,? WHERE changes()>0',op,key,pid,a.id,at),
-   audit(env,a,null,null,'crm_person_created',{person_id:pid,source:'line_panel',room:key},true),
+   audit(env,a,null,null,'crm_person_created',{person_id:pid,source:'line_panel',background:auto,room:key},true),
    remember()
   ]);
   if(!created.meta.changes&&!await stmt(env,'SELECT 1 FROM panel_links WHERE operator_id=? AND room_key=?',op,key).first())fail(409,'已有 LINE 紀錄，請由管理員確認串接狀態');
-  return json({ok:true,existing:!created.meta.changes});
+  return json({ok:true,existing:!created.meta.changes,needsName:!display&&!!created.meta.changes});
  }
  if(d.action==='unlink'){
   if(!admin||!manual||manual.person_id!==d.person)fail(409,'無法解除，請更新');

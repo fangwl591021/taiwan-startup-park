@@ -5,7 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tsp-test-'));
 const oa='U49da51a4939ff030504d002cd688dd0b',a='U'+'1'.repeat(32),b='C'+'2'.repeat(32);
-const events=[],saved=[],creates=[];
+const events=[],saved=[],creates=[],automatic=[];
 let slow=false,backgroundHTML='';
 const server=http.createServer(async(req,res)=>{
  if(req.method==='GET'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(backgroundHTML);return;}
@@ -13,6 +13,7 @@ const server=http.createServer(async(req,res)=>{
  const d=JSON.parse(raw);
  if(req.headers.cookie!=='staff=fixture'){res.writeHead(401);res.end('{}');return;}
  events.push([req.headers.origin,d.action||'login',req.url]);
+ if(d.action==='autoCreate'){automatic.push(d);return res.end(JSON.stringify({ok:true,existing:d.room===a}));}
  if(d.action==='create'){creates.push(d);return res.end('{"ok":true}');}
  if(d.action==='lookup'&&d.room===a&&!creates.length)return res.end('{"available":false,"canLink":true,"canCreate":true}');
  if(d.action==='library')return res.end(JSON.stringify({labels:['測試客服',...Array.from({length:39},(_,i)=>'員工'+i)],cases:[],counts:[],total:0}));
@@ -137,6 +138,8 @@ try{
  await expect.poll(()=>!!frame()).toBe(true);
  await el('#expand').click();
  await expect(el('#batch-note')).toContainText('已掃描 3 / 3',{timeout:9000});
+ expect(automatic.map(d=>[d.room,d.displayName])).toEqual([[a,'創業公司'],[third,'測試企業']]);
+ await expect(el('#batch-note')).toContainText('CRM 新增 1、已有 1');
  expect(saved.map(v=>v.query)).toEqual(['登記申請 0','登記申請 1','登記申請 2']);
  expect(saved.map(v=>v.answer)).toEqual(['回覆 0','回覆 1','回覆 2']);
  expect(page.url()).toContain('/chat/'+a);
@@ -160,7 +163,7 @@ try{
  await page.waitForTimeout(1300);
  expect(saved.length).toBe(priorCount);
  expect(creates.length).toBe(1);
- console.log('PASS one-click personal UID, CRM name, neutral and green badges, no background creation');
+ console.log('PASS one-click personal UID, CRM name, neutral and green badges, automatic UID + name, group excluded');
  console.log('PASS explicit stop closes only the inactive scan tab');
  // Interrupt pending history reads with synchronous and asynchronous invalidation.
  for(const kind of ['throw','reject']){

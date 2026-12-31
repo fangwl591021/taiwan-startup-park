@@ -69,7 +69,8 @@ async function goTo(entry,restore=false){
   const c=await send({action:'context'});
   if(!c.room||room!==c.room||(entry.uid?room!==entry.uid:room===before))continue;
   const data=await send({action:'scan',room});
-  if(!data?.rows?.length)continue;
+  if(!data?.rows?.length&&i<27)continue;
+  if(!data?.rows||room!==c.room)continue;
   entry.uid=c.room;
   return true;
  }
@@ -90,7 +91,9 @@ async function batchRun(manualBatch=false){
  if(batch||!library||!room||reading||running)return;
  batch=true;stopBatch=false;originRoom=room;visited.clear();errors.clear();directory.clear();
  $('#batch').textContent=$('#batch-main').textContent='停止掃描';
- let reason='';
+ let reason='',added=0,existing=0,missing=0,failed=0;
+ const registered=new Set();
+ const totals=()=> ' · CRM 新增 '+added+'、已有 '+existing+'、待補名稱 '+missing+'、失敗 '+failed;
  try{
   await discover();
   if(!directory.size)throw Error('找不到聊天室清單，請將 LINE OA 切至「全部」');
@@ -104,6 +107,15 @@ async function batchRun(manualBatch=false){
    if(stopBatch)break;
    if(visited.has(room))continue;
    const target=room;
+   if(/^U[a-f0-9]{32}$/.test(target)&&!registered.has(target)){
+    const result=await send({action:'autoCreate',room:target,verifiedRoom:entry.uid,listName:entry.name}).catch(()=>null);
+    if(result?.expired)throw Error('工作階段已失效');
+    if(room!==target||stopBatch){errors.add(entry.key);continue;}
+    registered.add(target);
+    if(!result?.ok)failed++;
+    else if(result.existing)existing++;
+    else {added++;if(result.needsName)missing++;}
+   }
    if(!await scan(true,true)||room!==target){if(!stopBatch)errors.add(entry.key);}
    else visited.add(target);
    if(!library&&!stopBatch&&room===target)throw Error('工作階段已失效');
@@ -118,7 +130,7 @@ async function batchRun(manualBatch=false){
   }catch{}
   batch=false;cancelled=false;
   $('#batch').textContent=$('#batch-main').textContent='重新掃描全部';
-  tell((reason||(stopBatch?'已停止':'本輪結束'))+' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 未完成 '+errors.size);
+  tell((reason||(stopBatch?'已停止':'本輪結束'))+' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 未完成 '+errors.size+totals());
   if(room&&!runner){await refreshLibrary(generation);void load('lookup');if(restored&&!rows.size)void scan();}
   renderList();renderThread();
  }
@@ -146,7 +158,10 @@ async function reportStatus(command='status',manual=false){
    }
    if(rev!==generation)return;
    lastReport=change;renderList();renderThread();
-   if(!remoteRunning)await refreshLibrary(rev);
+   if(!remoteRunning){
+    await refreshLibrary(rev);
+    if(rev===generation&&!$('#find input').value&&!$('#results').childElementCount)void load('lookup');
+   }
   }
  }catch{tell('背景掃描狀態暫時無法取得');}finally{polling=false;}
 }
@@ -169,7 +184,7 @@ async function autoStart(){
  if(state?.run){await reportStatus();return;}
  if(!state||disposed)return;
  countdown=true;
- tell('4 秒後將在背景分頁掃描，LINE 可能標記已讀。');
+ tell('4 秒後背景掃描並依 UID 建檔，群組不建檔。LINE 可能標記已讀。');
  $('#batch').textContent=$('#batch-main').textContent='停止背景掃描';
  await pause(4000);
  if(countdown&&!disposed){countdown=false;await reportStatus('start');}

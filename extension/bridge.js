@@ -99,7 +99,8 @@
    if(url&&(url.origin!==location.origin||!url.pathname.startsWith(oa+'/chat/')))continue;
    const uid=url?.pathname.split('/')[3]||n.dataset.chatId||n.dataset.roomId||'';
    if(uid&&!roomPattern.test(uid))continue;
-   const name=(n.querySelector('.chat-title,.name,[data-name]')?.innerText||n.innerText||'').trim().split('\n')[0].replace(/\s*\d{1,2}:\d\d\s*$/,'').trim().slice(0,84);
+   const label=n.querySelector('.chat-title,.name,[data-name],[data-display-name]');
+   const name=(label?.dataset.displayName||label?.dataset.name||label?.title||label?.innerText||n.innerText||'').trim().split('\n')[0].replace(/\s*\d{1,2}:\d\d\s*$/,'').trim().slice(0,101);
    if(!name&&!uid)continue;
    if(!uid&&(!getBox(n)||n.querySelector('a[href]:not([href="#"])')))continue;
    const key=uid||'row:'+name+'|'+(n.querySelector('img')?.src||'').split('?')[0].slice(-90)+'|'+n.innerText.split('\n').slice(1,3).join('').slice(0,45);
@@ -145,7 +146,8 @@
   if(!open||location.pathname!==oa+'/chat/'+m.room||last!==location.pathname)return;
   if(m.action==='contact'){
    const entry=candidates().find(r=>r.uid===m.room);
-   const name=entry?.name||'';
+   const title=[...document.querySelectorAll('[data-chat-id],[data-room-id]')].find(n=>(n.dataset.chatId||n.dataset.roomId)===m.room&&!n.closest('.chatroom')&&n.getClientRects().length)?.querySelector('.chat-title,[data-display-name]');
+   const name=(title?.dataset.displayName||title?.title||entry?.name||'').trim();
    reply({displayName:name.length<=100&&!/[…。]{1}|\.\.\./.test(name)&&name!==m.room?name:''});return;
   }
   if(m.action==='rooms')reply(listPage(m.mode,m.offset));
