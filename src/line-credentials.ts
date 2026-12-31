@@ -1,6 +1,6 @@
 import type {Env} from './types.js';
 import {stmt,fail} from './shared.js';
-export type LineSecret={channelSecret?:string;channelAccessToken?:string};
+export type LineSecret={channelSecret?:string;channelAccessToken?:string;basicId?:string;loginId?:string;loginSecret?:string};
 const enc=new TextEncoder();
 function keyBytes(env:Env){
  try{const value=env.LINE_CREDENTIALS_KEY||'';if(!/^[A-Za-z0-9+/]{43}=$/.test(value))return null;const raw=Uint8Array.from(atob(value),c=>c.charCodeAt(0));return raw.length===32?raw:null;}catch{return null;}
@@ -25,7 +25,7 @@ export async function lineSecret(env:Env,id:string):Promise<LineSecret>{
    const key=await crypto.subtle.importKey('raw',raw,{name:'AES-GCM'},false,['decrypt']);
    const text=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:context(record.operator_id,id)},key,Uint8Array.from(atob(value.data),c=>c.charCodeAt(0)));
    const data=JSON.parse(new TextDecoder().decode(text));
-   return typeof data.channelSecret==='string'&&typeof data.channelAccessToken==='string'?{channelSecret:data.channelSecret,channelAccessToken:data.channelAccessToken}:{};
+   return typeof data.channelSecret==='string'&&typeof data.channelAccessToken==='string'?{channelSecret:data.channelSecret,channelAccessToken:data.channelAccessToken,basicId:data.basicId||'',loginId:data.loginId||'',loginSecret:data.loginSecret||''}:{};
   }catch{return {};} // Never fall back to a stale plaintext secret after an encrypted record exists.
  }
  try{const raw=JSON.parse(env.LINE_CHANNELS_JSON||'{}'),v=raw[id];return v&&typeof v==='object'?{channelSecret:v.channelSecret,channelAccessToken:v.channelAccessToken}:{};}catch{return {};}

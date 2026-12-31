@@ -32,14 +32,25 @@ async function verifyBot(env:Env,channel:string,token:string){
  if(String(proof.client_id)!==channel)fail(400,'Channel ID 與這組 access token 不一致');
  const bot=await readLine(env,'https://api.line.me/v2/bot/info',{headers:{Authorization:'Bearer '+token}});
  if(typeof bot.userId!=='string'||!/^U[0-9a-f]{32}$/.test(bot.userId))fail(502,'LINE OA 識別資料不完整');
- return {destination:bot.userId,name:typeof bot.displayName==='string'?bot.displayName.slice(0,100):'業者 LINE OA'};
+ return {destination:bot.userId,basic:typeof bot.basicId==='string'?bot.basicId:'',alias:typeof bot.premiumId==='string'?bot.premiumId:'',name:typeof bot.displayName==='string'?bot.displayName.slice(0,100):'業者 LINE OA'};
+}
+function accountFields(d:Row,bot:{basic:string;alias:string},old:Row={}){
+ const basicId=(d.basic_id??old.basicId)||bot.basic;
+ if(typeof basicId!=='string'||(basicId&&!/^@[a-zA-Z0-9._-]{1,64}$/.test(basicId)))fail(400,'LINE Bot @帳號格式不正確');
+ if(basicId&&bot.basic&&basicId!==bot.basic&&basicId!==bot.alias)fail(400,'LINE Bot @帳號與 Token 所屬帳號不符');
+ const loginId=d.login_channel_id===undefined?old.loginId||'':d.login_channel_id;
+ if(typeof loginId!=='string'||!/^([0-9]{1,20})?$/.test(loginId))fail(400,'LINE Login Channel ID 格式不正確');
+ if(old.loginId&&!loginId)fail(400,'請保留既有 LINE Login Channel ID');
+ const loginSecret=d.login_channel_secret?secretField(d.login_channel_secret):loginId===old.loginId?old.loginSecret||'':'';
+ if(!!loginId!==!!loginSecret)fail(400,'新增或更換 LINE Login Channel ID 時請同時提供對應的 Secret');
+ return {basicId,loginId,loginSecret};
 }
 export async function lineSettingsState(req:Request,env:Env,a:Actor){
  owner(a);
  const rows=(await stmt(env,'SELECT id,provider_id,channel_id,name,enabled,version,updated_at,verified_at,last_webhook_at FROM line_connections WHERE operator_id=? ORDER BY name,id LIMIT 50',a.operator_id).all<Row>()).results;
  const connections=await Promise.all(rows.map(async c=>{
   const s=await lineSecret(env,c.id);
-  return {...c,enabled:!!c.enabled,signature_configured:!!s.channelSecret,token_configured:!!s.channelAccessToken,
+  return {...c,basic_id:s.basicId||'',login_channel_id:s.loginId||'',has_login_secret:!!s.loginSecret,enabled:!!c.enabled,signature_configured:!!s.channelSecret,token_configured:!!s.channelAccessToken,
    webhook_url:env.APP_ENV==='sandbox'?null:(env.APP_ORIGIN||new URL(req.url).origin)+'/api/line/webhook/'+c.id};
  }));
  return {storage_ready:ready(env),simulation:env.APP_ENV==='sandbox',connections,push_enabled:false,mail_push_enabled:false,
@@ -52,13 +63,13 @@ export async function lineSettingsRoute(req:Request,env:Env,a:Actor):Promise<Res
  if(method==='GET'||!['POST','PATCH'].includes(method))fail(404,'找不到此設定操作');
  writeReady(env);
  if(!id&&method==='POST'){
-  const d=await body(req,['name','provider_id','channel_id','channel_secret','channel_access_token','reference']);
+  const d=await body(req,['name','provider_id','channel_id','channel_secret','channel_access_token','basic_id','login_channel_id','login_channel_secret','reference']);
   const name=field(d.name,'OA 名稱'),provider=field(d.provider_id,'Provider ID',20),channel=field(d.channel_id,'Channel ID',20),reference=field(d.reference,'設定依據',500);
   if(!/^\d{1,20}$/.test(provider)||!/^\d{1,20}$/.test(channel))fail(400,'Provider ID 與 Channel ID 應為數字');
   const secret=secretField(d.channel_secret),token=tokenField(d.channel_access_token);
   if(await stmt(env,'SELECT id FROM line_connections WHERE channel_id=?',channel).first())fail(409,'此 Channel 已設定，請管理既有連線');
   const bot=await verifyBot(env,channel,token),cid=uid(),time=now();
-  const encrypted=await encryptLineSecret(env,a.operator_id,cid,{channelSecret:secret,channelAccessToken:token});
+  const encrypted=await encryptLineSecret(env,a.operator_id,cid,{channelSecret:secret,channelAccessToken:token,...accountFields(d,bot)});
   const result=await env.DB.batch([
    stmt(env,'INSERT OR IGNORE INTO line_connections(id,operator_id,provider_id,channel_id,destination,enabled,name,updated_at,verified_at) VALUES(?,?,?,?,?,1,?,?,?)',cid,a.operator_id,provider,channel,bot.destination,name,time,time),
    stmt(env,'INSERT INTO line_connection_secrets(connection_id,operator_id,encrypted_value,updated_at) SELECT ?,?,?,? WHERE changes()>0',cid,a.operator_id,encrypted,time),
@@ -86,16 +97,16 @@ export async function lineSettingsRoute(req:Request,env:Env,a:Actor):Promise<Res
   if(!r[0].meta.changes)fail(409,'設定已更新，請重新整理');return json(await lineSettingsState(req,env,a));
  }
  if(!action&&method==='PATCH'){
-  const d=await body(req,['version','name','channel_secret','channel_access_token','reference']),v=ver(d.version),name=field(d.name,'OA 名稱'),reference=field(d.reference,'更新依據',500);
+  const d=await body(req,['version','name','channel_secret','channel_access_token','basic_id','login_channel_id','login_channel_secret','reference']),v=ver(d.version),name=field(d.name,'OA 名稱'),reference=field(d.reference,'更新依據',500);
   if(v!==c.version)fail(409,'設定已更新，請重新整理');
   const old=await lineSecret(env,id),secret=d.channel_secret===undefined?old.channelSecret:secretField(d.channel_secret),token=d.channel_access_token===undefined?old.channelAccessToken:tokenField(d.channel_access_token);
   if(!secret||!token)fail(400,'請補上完整 Channel secret 與 access token');
   const bot=await verifyBot(env,c.channel_id,token);if(bot.destination!==c.destination)fail(409,'OA 身分不一致，請另建正確連線');
-  const time=now(),encrypted=await encryptLineSecret(env,a.operator_id,id,{channelSecret:secret,channelAccessToken:token});
+  const time=now(),encrypted=await encryptLineSecret(env,a.operator_id,id,{channelSecret:secret,channelAccessToken:token,...accountFields(d,bot,old)});
   const r=await env.DB.batch([
    stmt(env,'UPDATE line_connections SET name=?,version=version+1,updated_at=?,verified_at=?,last_webhook_at=CASE WHEN ? THEN NULL ELSE last_webhook_at END WHERE id=? AND operator_id=? AND version=?',name,time,time,d.channel_secret!==undefined?1:0,id,a.operator_id,v),
    stmt(env,'INSERT INTO line_connection_secrets(connection_id,operator_id,encrypted_value,updated_at) SELECT ?,?,?,? WHERE changes()>0 ON CONFLICT(connection_id) DO UPDATE SET encrypted_value=excluded.encrypted_value,updated_at=excluded.updated_at',id,a.operator_id,encrypted,time),
-   audit(env,a,null,null,'line_connection_updated',{connection_id:id,name,reference,credentials_changed:d.channel_secret!==undefined||d.channel_access_token!==undefined,push_enabled:false},true)
+   audit(env,a,null,null,'line_connection_updated',{connection_id:id,name,reference,credentials_changed:!!d.login_channel_secret||d.channel_secret!==undefined||d.channel_access_token!==undefined,push_enabled:false},true)
   ]);
   if(!r[0].meta.changes)fail(409,'設定已更新，請重新整理');return json(await lineSettingsState(req,env,a));
  }

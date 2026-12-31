@@ -391,7 +391,7 @@ async function oaFixture(t){
    assert.equal(init.method,'POST');assert.equal(new URLSearchParams(init.body).get('access_token'),oaToken);
    return Response.json({client_id:oaChannel,expires_in:999999});
   }
-  assert.equal(url,'https://api.line.me/v2/bot/info');assert.equal(init.headers.Authorization,'Bearer '+oaToken);return Response.json({userId:oaBot,displayName:'業者測試 OA'});
+  assert.equal(url,'https://api.line.me/v2/bot/info');assert.equal(init.headers.Authorization,'Bearer '+oaToken);return Response.json({userId:oaBot,basicId:'@fixture',displayName:'業者測試 OA'});
  };
  const a=await f.as('owner-a');
  const data={name:'業者自己的 OA',provider_id:'123456789',channel_id:oaChannel,channel_secret:oaSecret,channel_access_token:oaToken,reference:'業者管理員授權接收（虛構測試）'};
@@ -497,4 +497,22 @@ test('OA resource provisioning preserves the root Access app, limits bypass to s
  assert.equal(eventual.length,17);assert.equal(probes,2);assert.equal(waits,1);
  await assert.rejects(()=>provisionLineSettings(env,{...config,name:'other-worker'},fetcher),/目標/);
  await assert.rejects(()=>verifyLineBoundary(async()=>new Response(null,{status:302,headers:{location:'https://test.cloudflareaccess.com/login'}})),/Webhook/);
+});
+
+test('OA credentials: verify basic ID and keep Login separate and encrypted on edits',async t=>{
+ const f=await oaFixture(t),login='d'.repeat(32);
+ const data={...f.data,login_channel_id:'3456789012',login_channel_secret:login};
+ assert.equal((await f.a('/line/settings','POST',{...data,basic_id:'@other'})).status,400);
+ const r=await f.a('/line/settings','POST',data);
+ assert.equal(r.status,201);
+ const c=r.data.connections.find(x=>x.channel_id===oaChannel);
+ assert.equal(c.basic_id,'@fixture');assert.equal(c.has_login_secret,true);
+ assert(!JSON.stringify(r.data).includes(login));
+ const path='/line/settings/'+c.id,edit={version:c.version,name:'新名稱',reference:'測試'};
+ assert.equal((await f.a(path,'PATCH',{...edit,login_channel_id:'99999999'})).status,400);
+ const updated=await f.a(path,'PATCH',edit);
+ assert.equal(updated.status,200);assert(!JSON.stringify(updated.data).includes(login));
+ const saved=await lineSecret(f.env,c.id);
+ assert.equal(saved.loginId,data.login_channel_id);assert.equal(saved.loginSecret,login);assert.equal(saved.channelSecret,oaSecret);
+ assert(!f.db.sqlite.prepare('SELECT encrypted_value FROM line_connection_secrets WHERE connection_id=?').get(c.id).encrypted_value.includes(login));
 });
