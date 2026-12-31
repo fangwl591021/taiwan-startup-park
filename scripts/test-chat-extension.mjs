@@ -53,7 +53,9 @@ try{
  await el('#expand').click();
  await expect(el('#expand')).toHaveText('縮小');
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(view.width);
- await el('[data-view=stats]').click();
+ await expect(el('#desk')).toBeVisible();
+ await expect(el('#timeline .bubble')).toHaveCount(4);
+ await el('#go-stats').click();
  await expect(el('#totals .row')).toHaveCount(41);
  await el('#expand').click();
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(390);
@@ -77,6 +79,46 @@ try{
  expect(ctx.pages().length).toBe(1);
  await el('#close').click();
  await expect.poll(()=>!!frame()).toBe(false);
+ // The entire list must be visited without any user click on a LINE conversation.
+ const third='U'+'3'.repeat(32);
+ await page.evaluate(({oa,ids})=>{
+  document.body.replaceChildren();
+  const list=document.createElement('div');list.style.cssText='overflow-y:auto;height:110px;width:330px';
+  const chat=document.createElement('div');chat.className='chatroom';
+  document.body.append(list,chat);
+  function show(i){
+   const id=ids[i];
+   history.pushState({},'','/'+oa+'/chat/'+id);
+   chat.innerHTML='<div class="chat-body" data-id="'+i+'00" data-sender-role="customer"><div class="chat-item">0:38</div></div><div class="chat-body" data-id="'+i+'01" data-sender-role="customer"><div class="chat-item">登記申請 '+i+'</div></div><div class="chat chat-reverse"><div class="chat-content"><div class="chat-header"><span>測試客服</span></div><div class="chat-body" data-id="'+i+'02"><div class="chat-item">回覆 '+i+'</div></div></div></div>';
+  }
+  ids.forEach((id,i)=>{
+   const n=document.createElement('a');n.href='/'+oa+'/chat/'+id;n.textContent=['創業公司','顧問群組','測試企業'][i];
+   n.style.cssText='display:block;height:80px;width:240px';
+   n.onclick=e=>{e.preventDefault();show(i);};
+   if(i<2)list.append(n);
+   else list.addEventListener('scroll',()=>{if(list.scrollTop>0&&!n.isConnected)list.append(n);});
+  });show(0);
+ },{oa,ids:[a,b,third]});
+ saved.length=0;
+ await page.mouse.click(view.width-60,view.height-100);
+ await expect.poll(()=>!!frame()).toBe(true);
+ await el('#expand').click();
+ await expect(el('#batch-note')).toContainText('已掃描 3 / 3',{timeout:47000});
+ expect(saved.map(v=>v.query)).toEqual(['登記申請 0','登記申請 1','登記申請 2']);
+ expect(saved.map(v=>v.answer)).toEqual(['回覆 0','回覆 1','回覆 2']);
+ expect(page.url()).toContain('/chat/'+a);
+ await expect(el('#rooms .room-card')).toHaveCount(3);
+ await el('#room-filter').fill('顧問');
+ await expect(el('#rooms .room-card')).toHaveCount(1);
+ await el('#rooms .room-card').click();
+ await expect(el('#timeline')).toContainText('回覆 1');
+ await expect(el('#timeline')).not.toContainText('回覆 0');
+ await el('#room-filter').fill('');
+ if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/monitor23.png'});
+ await el('#back-panel').click();
+ await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(390);
+ expect(ctx.pages().length).toBe(1);
+ console.log('PASS automatic all-room scan, roster, original room, no duration-only QA, monitor search and bubbles');
  console.log('PASS floating launch, unchanged width, signature, masking, room switch, delayed response, expand, close, no outbound actions');
 } finally{
  await ctx?.close();server.close();fs.rmSync(dir,{recursive:true,force:true});

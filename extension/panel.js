@@ -1,5 +1,167 @@
 const $=s=>document.querySelector(s),send=m=>chrome.runtime.sendMessage(m);
 let pairs=[];
+let batch=false,stopBatch=false,automatic=false,selected='',filter='all',note='',directory=new Map(),threads=new Map(),visited=new Set(),errors=new Set(),originRoom='',loadingList=false;
+const tell=value=>{note=value;$('#batch-progress').textContent=value;$('#batch-note').textContent=value;};
+const rooms=async(mode='read',offset=0)=>{
+ const result=await send({action:'rooms',room,mode,offset});
+ if(!result?.items)throw Error('清單無法讀取');
+ if(mode==='read')for(const entry of result.items){
+  const old=directory.get(entry.key);
+  if(!old)directory.set(entry.key,entry);
+  else if(entry.uid)old.uid=entry.uid;
+ }
+ return result;
+};
+async function discover(){
+ await rooms('first');let idle=0,previous=-1;
+ while(!stopBatch){
+  await pause(600);
+  const page=await rooms();
+  renderList();
+  tell('讀取聊天室清單 · 已找到 '+directory.size+' 間');
+  if(page.end&&previous===directory.size)idle++;else idle=0;
+  if(idle>=3)break;
+  previous=directory.size;
+  const next=await rooms('next');
+  if(!page.end&&next.offset===page.offset)throw Error('清單捲動中斷');
+ }
+}
+async function goTo(entry,restore=false){
+ if(!entry)return false;
+ if(entry.uid&&entry.uid===room)return true;
+ await rooms('seek',entry.offset);await pause(380);
+ if(stopBatch&&!restore)return false;
+ const before=room;
+ const action=await send({action:'select',room,key:entry.key});
+ if(!action?.ok)return false;
+ for(let i=0;i<28;i++){
+  await pause(300);
+  if(stopBatch&&!restore)return false;
+  const c=await send({action:'context'});
+  if(!c.room||room!==c.room||(entry.uid?room!==entry.uid:room===before))continue;
+  const data=await send({action:'scan',room});
+  if(!data?.rows?.length)continue;
+  entry.uid=c.room;
+  return true;
+ }
+ return false;
+}
+function keepThread(){
+ if(!room||!rows.size)return;
+ const entry=[...directory.values()].find(d=>d.uid===room);
+ const messages=[...rows.values()].map(r=>({role:r.role,text:redact(r.text)||'〔非文字訊息〕',time:r.time,who:r.role==='agent'?match(r.name):r.role==='auto'?'自動回應':'客戶'}));
+ const last=messages.at(-1);
+ const risk=messages.some(m=>m.role==='agent'&&/私下|私人帳|加我|個人帳戶|轉到我/.test(m.text));
+ threads.set(room,{name:entry?.name||room.slice(-8),uid:room,messages,pending:last.role==='customer',risk});
+ if(!selected||(!batch&&!threads.has(selected)))selected=room;
+ renderList();renderThread();
+}
+async function batchRun(manualBatch=false){
+ if(batch||!library||!room||reading||running)return;
+ batch=true;stopBatch=false;originRoom=room;visited.clear();errors.clear();directory.clear();
+ $('#batch').textContent=$('#batch-main').textContent='停止掃描';
+ let reason='';
+ try{
+  await discover();
+  if(!directory.size)throw Error('找不到聊天室清單，請將 LINE OA 切至「全部」');
+  const first=[...directory.values()].find(d=>d.uid===room);
+  if(first&&threads.has(room)&&!manualBatch){visited.add(room);threads.get(room).name=first.name;}
+  for(const entry of directory.values()){
+   if(stopBatch)break;
+   if(entry.uid&&visited.has(entry.uid))continue;
+   tell('掃描中 · '+visited.size+' / '+directory.size+' 間 · '+(entry.name||'聊天室'));
+   if(!await goTo(entry)){if(!stopBatch)errors.add(entry.key);continue;}
+   if(stopBatch)break;
+   if(visited.has(room))continue;
+   const target=room;
+   if(!await scan(true,true)||room!==target){if(!stopBatch)errors.add(entry.key);}
+   else visited.add(target);
+   if(!library&&!stopBatch&&room===target)throw Error('工作階段已失效');
+  }
+ }catch(e){reason=e.message||'掃描中斷';}
+ finally{
+  let restored=originRoom===room;
+  try{
+   if(!restored&&!stopBatch)restored=await goTo([...directory.values()].find(d=>d.uid===originRoom),true);
+   await rooms('back');
+  }catch{}
+  batch=false;cancelled=false;
+  $('#batch').textContent=$('#batch-main').textContent='重新掃描全部';
+  tell((reason||(stopBatch?'已停止':'本輪結束'))+' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 未完成 '+errors.size+(restored?'':' · 目前停在最後讀取的聊天室'));
+  if(room){await refreshLibrary(generation);void load('lookup');if(restored&&!rows.size)void scan();}
+  renderList();renderThread();
+ }
+}
+function toggleBatch(){
+ if(countdown){countdown=false;tell('已取消自動掃描');$('#batch').textContent=$('#batch-main').textContent='掃描全部聊天室';return;}
+ if(batch){stopBatch=true;cancelled=true;tell('正在停止…');return;}
+ if(!library){tell('請先以總管理員登入後台，再更新');return;}
+ if(reading||running){tell('請等目前聊天室完成同步');return;}
+ automatic=true;void batchRun(true);
+}
+$('#batch').onclick=$('#batch-main').onclick=toggleBatch;
+async function autoStart(){
+ if(automatic||!room||!library||batch||loadingList)return;
+ loadingList=true;
+ try{
+  const list=await rooms();
+  if(!list.items.length){tell('未偵測到清單，請在 LINE OA 顯示「全部」後重掃。');return;}
+  automatic=true;
+  keepThread();
+  tell('即將自動掃描清單，可能標記已讀。按停止可取消。');
+  $('#batch').textContent=$('#batch-main').textContent='停止掃描';
+  countdown=true;
+  await pause(4000);
+  while(countdown&&(running||reading))await pause(350);
+  if(countdown){countdown=false;await batchRun();}
+ }catch{tell('請展開 LINE OA 的全部聊天室清單');}
+ finally{loadingList=false;}
+}
+let countdown=false;
+function renderList(){
+ const box=$('#rooms'),search=$('#room-filter').value.trim().toLowerCase();
+ const all=new Map(threads);
+ for(const d of directory.values())if(!all.has(d.uid||d.key))all.set(d.uid||d.key,{...d,messages:[]});
+ box.replaceChildren();
+ for(const [id,t] of all){
+  if(filter==='pending'&&!t.pending||filter==='risk'&&!t.risk)continue;
+  if(search&&![t.name,t.uid,...t.messages.map(m=>m.who+m.text)].join(' ').toLowerCase().includes(search))continue;
+  const b=line(box,'button','');b.className='room-card'+(selected===id?' picked':'');
+  const icon=line(b,'i',(t.name||'客').slice(0,1));icon.className='face';
+  const body=line(b,'div','');line(body,'b',t.name||'待掃描');line(body,'small',t.messages.at(-1)?.time||'');
+  line(body,'p',t.messages.at(-1)?.text||'尚未載入');
+  line(body,'span',t.messages.length?(t.pending?'待回覆':'已回覆')+' · '+t.messages.length+' 則':'待掃描');
+  if(t.risk)line(body,'em','高風險詞');
+  b.onclick=()=>{selected=id;$('#message-filter').value='';renderList();renderThread();};
+ }
+ if(!box.childElementCount)line(box,'p','沒有符合的聊天室');
+}
+function renderThread(){
+ const t=threads.get(selected),box=$('#timeline');
+ $('#thread-name').textContent=t?.name||'選取聊天室';
+ $('#thread-id').textContent=t?t.messages.length+' 則訊息 · '+t.uid:'掃描後可檢視對話';
+ $('#thread-state').textContent=t?(t.pending?'待回覆':'已回覆'):'待掃描';
+ const search=$('#message-filter').value.trim();
+ box.replaceChildren();
+ for(const m of t?.messages||[]){
+  if(search&&!(m.who+m.text).includes(search))continue;
+  const row=line(box,'div','');row.className='bubble '+m.role;
+  line(row,'p',m.text);line(row,'small',[m.who,m.time].filter(Boolean).join(' · '));
+ }
+ if(!box.childElementCount)line(box,'p',t?'沒有符合的訊息':'等待掃描此聊天室');
+ box.scrollTop=box.scrollHeight;
+}
+$('#room-filter').oninput=renderList;$('#message-filter').oninput=renderThread;
+for(const b of document.querySelectorAll('[data-filter]'))b.onclick=()=>{
+ filter=b.dataset.filter;
+ for(const a of document.querySelectorAll('[data-filter]'))a.classList.toggle('active',a===b);
+ renderList();
+};
+$('#home').onclick=()=>display('all');
+$('#back-panel').onclick=()=>$('#expand').click();
+$('#go-stats').onclick=()=>display('stats');
+$('#go-library').onclick=()=>display('archive');
+
 let room='',generation=0,stamp='',checking=false,request=0;
 function wipe(){
  generation++;resetScan();request++;pairs=[];$('#signatures').textContent=$('#dialogues').textContent=$('#review-status').textContent=$('#dialog-filter').value='';$('#kb-query').value=$('#kb-category').value='';$('#kb-query').dispatchEvent(new Event('input'));
@@ -27,7 +189,7 @@ async function sync(force=false){
   stamp=next;room=c.room;
   $('#room').textContent=!room?'請選取台灣創業園對話':room.startsWith('U')?'個人對話':'群組對話';
   $('#uid').textContent=room;
-  if(room){void scan(force);void load('lookup');}
+  if(room&&!batch){if(changed)selected=room;void scan(force);void load('lookup');}
  }catch{wipe();stamp='';$('#status').textContent='請重新整理 LINE OA 或重新載入擴充功能。';}
  finally{checking=false;}
 }
@@ -42,7 +204,7 @@ async function load(action,extra={}){
   const context=await send({action:'context'});
   if(id!==request||rev!==generation)return;
   if(r.stale||context.room!==active){switchNow();return;}
-  if(r.expired){library=null;drawLibrary();$('#status').textContent='CRM 未授權。請在同一瀏覽器登入員工後台，再按更新。';return;}
+  if(r.expired){threads.clear();directory.clear();renderList();renderThread();library=null;drawLibrary();$('#status').textContent='CRM 未授權。請在同一瀏覽器登入員工後台，再按更新。';return;}
   $('#status').textContent=r.error||'';
   if(r.error)return;
   if(action==='link'||action==='unlink')return load('lookup');
@@ -95,7 +257,11 @@ let full=false,view='all',running=false,cancelled=false,library=null,rows=new Ma
 function display(next){
  view=next;
  document.body.classList.toggle('full',full);
- $('nav').hidden=!full;
+ const desk=full&&view==='monitor';
+ $('#desk').hidden=!desk;
+ $('main').hidden=desk;
+ $('nav').hidden=!full||desk;
+ if(desk){renderList();renderThread();}
  $('#metrics').hidden=!full||view!=='all';
  $('main').classList.toggle('overview',view==='all');
  for(const s of document.querySelectorAll('main section'))s.hidden=full?view!=='all'&&s.id!==view:['stats','archive'].includes(s.id);
@@ -104,7 +270,7 @@ function display(next){
  window.scrollTo(0,0);
 }
 $('#expand').onclick=()=>{
- full=!full;parent.postMessage(full?'full':'compact','https://chat.line.biz');display('all');
+ full=!full;parent.postMessage(full?'full':'compact','https://chat.line.biz');display(full?'monitor':'all');
  if(full&&room)refreshLibrary(generation);
 };
 for(const b of document.querySelectorAll('nav button'))b.onclick=()=>display(b.dataset.view);
@@ -158,6 +324,7 @@ function organize(){
   if(date)day=date;
   if(r.role==='auto')continue;
   if(r.role==='customer'){
+   if(!r.text){questions=[];answered=false;continue;}
    if(answered){questions=[];answered=false;}
    if(r.text)questions.push(redact(r.text));
    continue;
@@ -165,7 +332,7 @@ function organize(){
   const speaker=match(r.name);
   counts.set(speaker,(counts.get(speaker)||0)+1);
   const entry={id:r.id,speaker,time:r.time};
-  if(questions.length&&r.text){
+  if(questions.length&&r.text&&!/^(您好|你好)[，！! ]*我是.*(?:歡迎|感謝)/.test(r.text)){
    const query=questions.join('\n'),answer=redact(r.text);
    pairs.push({speaker,time:r.time,query,answer});answered=true;
    if(query.length<=600&&answer.length<=800&&!/密碼|驗證碼|帳號|身分證|https?:|@|\d{6}/i.test(query+answer))Object.assign(entry,{query,answer});
@@ -187,11 +354,12 @@ async function save(rev,entries){
   if(rev!==generation||!result?.ok)return false;
   for(const e of batch)uploads.add(e.id+'|'+!!e.query);
  }
- if(rev===generation)await refreshLibrary(rev);
+ if(rev===generation&&!batch)await refreshLibrary(rev);
  return true;
 }
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-async function scan(manual=false){
+async function scan(manual=false,inside=false){
+ if(batch&&!inside)return false;
  if(reading||running||!room)return;
  const rev=generation,active=room;
  reading=true;
@@ -203,16 +371,16 @@ async function scan(manual=false){
   if(rev!==generation)return;
   const changed=list.some(r=>!rows.has(r.id)||rows.get(r.id).name!==r.name);
   collect(list);
-  if(!library){started=true;organize();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}
-  if(!list.length){$('#progress').textContent='等待 LINE OA 載入對話…';return;}
+  if(!library){started=true;threads.clear();directory.clear();renderList();renderThread();organize();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}
+  if(!list.length){if(!inside)void autoStart();$('#progress').textContent='等待 LINE OA 載入對話…';return;}
   if(started&&!manual&&!changed)return;
   const backfill=manual||!started;
   started=true;running=true;cancelled=false;
   $('#history').textContent='停止掃描';
   let idle=0,steps=0;
   if(backfill){
-   organize();
-   while(rev===generation&&!cancelled&&idle<3&&steps<150){
+   organize();keepThread();
+   while(rev===generation&&!cancelled&&idle<3&&steps<10000){
     $('#progress').textContent='回溯中 · 已讀 '+rows.size+' 則，完成後會返回原位置';
     const result=await send({action:'older',room:active});
     if(!result?.ok)throw Error();
@@ -227,10 +395,12 @@ async function scan(manual=false){
    await send({action:'restore',room:active});
   }
   if(rev!==generation||cancelled)return;
-  const entries=organize();
+  const entries=organize();keepThread();
   $('#progress').textContent='正在比對署名及儲存候選問答…';
   const ok=await save(rev,entries);
-  if(rev===generation)$('#progress').textContent=ok?(steps>=150?'本輪達上限':'已掃描可載入內容')+' · '+rows.size+' 則訊息 · '+pairs.length+' 組問答，敏感或過長內容略過':'同步未完成，請重新掃描';
+  if(rev===generation)$('#progress').textContent=ok?(steps>=10000?'本輪達上限':'已掃描可載入內容')+' · '+rows.size+' 則訊息 · '+pairs.length+' 組問答，敏感或過長內容略過':'同步未完成，請重新掃描';
+  if(ok&&rev===generation&&!inside)void autoStart();
+  return ok&&rev===generation&&steps<10000&&!cancelled;
  }catch{if(rev===generation)$('#progress').textContent='讀取中斷，請重新掃描';}
  finally{
   if(rev===generation){

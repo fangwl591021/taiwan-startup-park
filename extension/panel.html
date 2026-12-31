@@ -1,11 +1,20 @@
 <!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台灣創業園｜人工客服</title><link rel="stylesheet" href="panel.css">
 <header><strong>園</strong><h1>台灣創業園<small>人工客服 · AI 回覆關閉　<span id="version"></span></small></h1><button id="expand">放大</button><button id="close">收合</button></header>
-<nav hidden><b>服務中心</b><button data-view="all">工作總覽</button><button data-view="monitor">聊天室監控</button><button data-view="crm">客戶 CRM</button><b>資料中心</b><button data-view="archive">對話知識庫</button><button data-view="stats">客服回覆統計</button><button data-view="web">官網知識庫</button><button data-view="draft">人工草稿</button></nav>
+<nav hidden><b>服務中心</b><button data-view="all">工作總覽</button><button data-view="monitor">AI 聊天室監控</button><button data-view="crm">客戶 CRM</button><b>資料中心</b><button data-view="archive">對話知識庫</button><button data-view="stats">客服回覆統計</button><button data-view="web">官網知識庫</button><button data-view="draft">人工草稿</button></nav>
+<div id="desk" hidden>
+<aside><div class="row"><button id="back-panel">← 返回聊天室</button><button id="home">主控台</button></div>
+<h2>台灣創業園客服</h2><small>人工服務 · AI 自動回覆關閉</small>
+<div class="row tools"><button id="go-stats">客服統計</button><button id="go-library">對話知識庫</button></div>
+<label>聊天室搜尋<input id="room-filter" type="search" placeholder="搜尋客戶、ID、訊息或客服"></label>
+<div class="filters"><button class="active" data-filter="all">全部</button><button data-filter="pending">待回覆</button><button data-filter="risk">高風險詞</button></div><div id="rooms"></div></aside>
+<div id="reader"><div class="reader-head"><div><h2 id="thread-name">選取聊天室</h2><small id="thread-id"></small></div><b id="thread-state"></b><input type="search" id="message-filter" placeholder="搜尋本對話"></div>
+<div class="scan-strip"><span id="batch-note"></span><button id="batch-main">掃描全部聊天室</button></div>
+<div class="notice">人工客服模式　·　只讀監控，署名依名單比對，風險詞需人工確認</div><div id="timeline"></div></div></div>
 <main><div id="metrics" hidden></div><section id="crm"><div class="row"><b id="room">確認目前對話…</b><button id="refresh">更新</button></div>
 <small id="uid"></small>
 <p id="status" role="status"></p><div id="customer"></div>
 <form id="find" hidden><input aria-label="查詢會員" placeholder="會員、公司或電話" minlength="2" required maxlength="80"><button>查詢</button></form><div id="results"></div></section>
-<section id="monitor"><h2>聊天室監控</h2><small>開啟後回溯本聊天室，依訊息署名比對。自動回應不列入統計。</small><p id="progress" role="status"></p><button id="history">掃描歷史對話</button><div id="signatures"></div><input type="search" id="dialog-filter" placeholder="搜尋問題、回答或署名"><div id="dialogues"></div><p id="review-status"></p></section><section id="archive" hidden><h2>對話知識庫</h2><small>最近 200 筆 · 自動整理為待審核，不會發送給客戶</small><input id="search-library" type="search" placeholder="搜尋問題、回答或客服"><div id="cases"></div></section>
+<section id="monitor"><h2>AI 聊天室監控</h2><small>請將 LINE OA 清單設為「全部」。自動逐間載入可能標記已讀，未開放 AI 回覆。</small><p id="batch-progress" role="status"></p><button id="batch" class="primary">掃描全部聊天室</button><p id="progress" role="status"></p><button id="history">掃描歷史對話</button><div id="signatures"></div><input type="search" id="dialog-filter" placeholder="搜尋問題、回答或署名"><div id="dialogues"></div><p id="review-status"></p></section><section id="archive" hidden><h2>對話知識庫</h2><small>最近 200 筆 · 自動整理為待審核，不會發送給客戶</small><input id="search-library" type="search" placeholder="搜尋問題、回答或客服"><div id="cases"></div></section>
 <section id="stats" hidden><h2>客服回覆統計</h2><small>已掃描的聊天室 · 每則回覆只計一次 · 署名不代表授權身分</small><div id="totals"></div></section>
 <section id="web"><h2>官網知識庫</h2><div class="row"><input id="kb-query" type="search" placeholder="搜尋費用、地區或服務" aria-label="搜尋官網"><button id="kb-clear">清除</button></div><select id="kb-category" aria-label="分類"><option value="">全部分類</option></select><small id="kb-count"></small><div id="kb-results"></div></section>
 <section id="draft"><h2>人工回覆草稿</h2><textarea rows="4" placeholder="僅供複製，切換對話即清除"></textarea><p id="warning"></p><button id="copy" class="primary">複製草稿</button><small id="copied"></small></section>

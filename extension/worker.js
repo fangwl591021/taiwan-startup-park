@@ -10,7 +10,7 @@ async function handle(msg,id){
  if(msg.action==='context')return {room};
 
  if(!room||room!==msg.room)return {stale:true};
- if(['scan','older','restore'].includes(msg.action))return await chrome.tabs.sendMessage(id,{action:msg.action,room},{frameId:0});
+ if(['scan','older','restore','rooms','select'].includes(msg.action))return await chrome.tabs.sendMessage(id,{action:msg.action,room,mode:msg.mode,key:msg.key,offset:msg.offset},{frameId:0});
  if(!['lookup','search','link','unlink','case','history','library'].includes(msg.action))return {error:'未開放此功能'};
  const body={action:msg.action,oa:m[1],room,entries:msg.entries,query:msg.query,person:msg.person,answer:msg.answer,speaker:msg.speaker,time:msg.time};
  const res=await fetch(site+'/api/staff-panel-session',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify(body),cache:'no-store',credentials:'include',redirect:'error',signal:AbortSignal.timeout(15000)});
