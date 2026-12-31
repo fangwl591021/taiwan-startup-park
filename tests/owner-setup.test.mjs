@@ -125,7 +125,8 @@ test('only an existing authenticated owner may provision their own employee cred
  Object.assign(env,{APP_ORIGIN:'https://taiwan-startup-park.fangwl591021.workers.dev',passwordHash,passwordCheck});
  await call();
  const login=await call({implementation:worker,path:'/api/auth/access'});
- const data={username:'owner.test',password:crypto.randomUUID()};
+ env.DB.sqlite.exec("INSERT OR IGNORE INTO platform_admin_grants(user_id,reference,created_at) VALUES('tsp-primary-owner','fixture','2026-01-01')");
+ const data={username:'super',password:crypto.randomUUID()};
  const path='/api/staff/tsp-primary-owner/password';
  assert.equal((await call({implementation:worker,path,data})).status,401);
  const cookie=login.cookie.split(';')[0];

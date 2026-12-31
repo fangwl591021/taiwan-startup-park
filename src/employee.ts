@@ -11,6 +11,10 @@ export function staffSite(req:Request,env:Env){
 export function employeeEnabled(env:Env){
  return env.APP_ENV==='production'&&env.DEMO_MODE==='off'&&env.APP_ORIGIN===root&&!!env.passwordHash;
 }
+export async function canManageStaff(env:Env,a:Actor){
+ if(!employeeEnabled(env)||a.role!=='operator_owner'||a.operator_id!=='tsp-primary-operator'||a.id!=='tsp-primary-owner')return false;
+ return !!await stmt(env,"SELECT 1 FROM platform_admin_grants g JOIN staff_users u ON u.id=g.user_id WHERE u.id=? AND u.operator_id=? AND u.role='operator_owner' AND u.active=1 AND g.active=1",a.id,a.operator_id).first();
+}
 async function sessionKey(req:Request){
  const value=req.headers.get('cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith(cookie+'='))?.slice(cookie.length+1);
  if(!value||value.length!==72)fail(401,'請登入工作台');
@@ -63,20 +67,23 @@ export async function employeeLogout(req:Request,env:Env){
  return Response.json({ok:true},{headers:{'Set-Cookie':cookie+'='+flags+'0'}});
 }
 export async function setEmployee(req:Request,env:Env,a:Actor,id:string){
- if(!employeeEnabled(env)||a.role!=='operator_owner'||a.operator_id!=='tsp-primary-operator')fail(403,'僅限本公司管理員');
+ if(!await canManageStaff(env,a))fail(403,'僅限總管理員設定帳密');
  const own=id===a.id;
- if(own&&staffSite(req,env))fail(403,'管理員帳密僅能在原身分驗證入口設定');
+
  const user=await stmt(env,'SELECT id,role FROM staff_users WHERE operator_id=? AND id=?',a.operator_id,id).first();
  if(!user||(!own&&!['operator_sales','operator_service','operator_finance'].includes(String(user.role))))fail(404,'找不到可管理的人員');
  const d=await body(req,['username','password','current']);
  const username=canonical(d.username),password=passwordOf(d.password);
+ if(own&&username!=='super')fail(400,'總管理員帳號固定為 super');
+ if(!own&&username==='super')fail(403,'此帳號保留給總管理員');
  if(!allowed.test(username))fail(400,'帳號請輸入 3 至 64 個英文字母、數字或 . _ @ -，以英數開頭。');
  if([...password].length<15||password.trim().length<15||new Set(password).size<5||password.toLowerCase().includes(username))fail(400,'請使用至少 15 字的獨立密碼，避免重複字元或包含帳號。');
  if(staffSite(req,env)){
   const cred=await stmt(env,'SELECT salt,verifier FROM employee_credentials WHERE user_id=?',a.id).first<{salt:string;verifier:string}>();
   if(!cred)fail(403,'請重新登入');
   const bucket=await throttle(env,req,'change:'+a.id);
-  if(!env.passwordCheck!(passwordOf(d.current),cred.salt,cred.verifier))fail(403,'管理員密碼不正確');
+  if(typeof d.current!=='string'||!env.passwordCheck!(passwordOf(d.current),cred.salt,cred.verifier))fail(403,'管理員密碼不正確');
+  if(own&&password===d.current)fail(400,'請使用不同的新密碼。');
   await stmt(env,'DELETE FROM employee_login_limits WHERE bucket=?',bucket).run();
  }
  const salt=uid(),verifier=env.passwordHash!(password,salt);
