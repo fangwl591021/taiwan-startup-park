@@ -30,7 +30,7 @@ async function send(message){
 }
 let pairs=[];
 let batch=false,stopBatch=false,automatic=false,selected='',filter='all',note='',directory=new Map(),threads=new Map(),visited=new Set(),errors=new Set(),originRoom='',loadingList=false;
-const tell=value=>{note=value;$('#batch-progress').textContent=value;$('#batch-note').textContent=value;};
+const tell=value=>{note=value;if(runner)void send({action:'report',note:value}).catch(()=>{});$('#batch-progress').textContent=value;$('#batch-note').textContent=value;};
 const rooms=async(mode='read',offset=0)=>{
  const result=await send({action:'rooms',room,mode,offset});
  if(!result?.items)throw Error('清單無法讀取');
@@ -113,42 +113,83 @@ async function batchRun(manualBatch=false){
   if(disposed)return;
   let restored=originRoom===room;
   try{
-   if(!restored&&!stopBatch)restored=await goTo([...directory.values()].find(d=>d.uid===originRoom),true);
-   await rooms('back');
+   if(!runner&&!restored&&!stopBatch)restored=await goTo([...directory.values()].find(d=>d.uid===originRoom),true);
+   if(!runner)await rooms('back');
   }catch{}
   batch=false;cancelled=false;
   $('#batch').textContent=$('#batch-main').textContent='重新掃描全部';
-  tell((reason||(stopBatch?'已停止':'本輪結束'))+' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 未完成 '+errors.size+(restored?'':' · 目前停在最後讀取的聊天室'));
-  if(room){await refreshLibrary(generation);void load('lookup');if(restored&&!rows.size)void scan();}
+  tell((reason||(stopBatch?'已停止':'本輪結束'))+' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 未完成 '+errors.size);
+  if(room&&!runner){await refreshLibrary(generation);void load('lookup');if(restored&&!rows.size)void scan();}
   renderList();renderThread();
  }
 }
-function toggleBatch(){
- if(countdown){countdown=false;tell('已取消自動掃描');$('#batch').textContent=$('#batch-main').textContent='掃描全部聊天室';return;}
- if(batch){stopBatch=true;cancelled=true;tell('正在停止…');return;}
+let runner=false,remoteRunning=false,startedRunner=false,lastReport='',polling=false;
+async function reportStatus(command='status',manual=false){
+ if(disposed||runner||!room||!library||polling)return;
+ polling=true;
+ const rev=generation;
+ try{
+  const info=await send({action:command,room,manual});
+  if(disposed||rev!==generation||!info)return;
+  remoteRunning=!!info.running;
+  tell(info.note||'背景掃描尚未啟動');
+  $('#batch').textContent=$('#batch-main').textContent=remoteRunning?'停止背景掃描':'重新背景掃描';
+  const change=info.run+'|'+info.note;
+  if(info.run&&change!==lastReport&&(!remoteRunning||full)){
+   let offset=0;
+   while(rev===generation&&!disposed){
+    const res=await send({action:'transcripts',room,offset});
+    if(!res?.items||rev!==generation)break;
+    for(const item of res.items)threads.set(item.uid,item);
+    if(res.items.length<10)break;
+    offset+=10;
+   }
+   if(rev!==generation)return;
+   lastReport=change;renderList();renderThread();
+   if(!remoteRunning)await refreshLibrary(rev);
+  }
+ }catch{tell('背景掃描狀態暫時無法取得');}finally{polling=false;}
+}
+async function toggleBatch(){
  if(!library){tell('請先以總管理員登入後台，再更新');return;}
- if(reading||running){tell('請等目前聊天室完成同步');return;}
- automatic=true;void batchRun(true);
+ if(countdown){countdown=false;automatic=true;tell('已取消背景掃描');$('#batch').textContent=$('#batch-main').textContent='開始背景掃描';return;}
+ if(!runner&&remoteRunning){
+  const result=await send({action:'stop',room}).catch(()=>null);
+  if(result&&!result.error){remoteRunning=false;tell(result.note||'已停止');$('#batch').textContent=$('#batch-main').textContent='重新背景掃描';}
+  return;
+ }
+ if(!runner)await reportStatus('start',true);
 }
 $('#batch').onclick=$('#batch-main').onclick=toggleBatch;
-async function autoStart(){
- if(automatic||!room||!library||batch||loadingList)return;
- loadingList=true;
- try{
-  const list=await rooms();
-  if(!list.items.length){tell('未偵測到清單，請在 LINE OA 顯示「全部」後重掃。');return;}
-  automatic=true;
-  keepThread();
-  tell('即將自動掃描清單，可能標記已讀。按停止可取消。');
-  $('#batch').textContent=$('#batch-main').textContent='停止掃描';
-  countdown=true;
-  await pause(4000);
-  while(countdown&&(running||reading))await pause(350);
-  if(countdown){countdown=false;await batchRun();}
- }catch{tell('請展開 LINE OA 的全部聊天室清單');}
- finally{loadingList=false;}
-}
 let countdown=false;
+async function autoStart(){
+ if(automatic||!room||!library||runner||disposed)return;
+ automatic=true;
+ const state=await send({action:'status',room}).catch(()=>null);
+ if(state?.run){await reportStatus();return;}
+ if(!state||disposed)return;
+ countdown=true;
+ tell('4 秒後將在背景分頁掃描，LINE 可能標記已讀。');
+ $('#batch').textContent=$('#batch-main').textContent='停止背景掃描';
+ await pause(4000);
+ if(countdown&&!disposed){countdown=false;await reportStatus('start');}
+}
+async function runHidden(){
+ if(startedRunner)return;
+ startedRunner=true;
+ try{
+  await refreshLibrary(generation);
+  if(!library){tell('請重新登入總管理員後再掃描');return;}
+  for(let i=0;i<20&&!disposed;i++){
+   const list=await rooms();
+   if(list.items.length)break;
+   await pause(750);
+  }
+  if(!disposed)await batchRun(true);
+ }catch{tell('背景掃描中斷，請重新啟動');}
+ finally{if(!disposed)await send({action:'report',done:true,note:note||'背景掃描結束'}).catch(()=>{});}
+}
+
 function renderList(){
  const box=$('#rooms'),search=$('#room-filter').value.trim().toLowerCase();
  const all=new Map(threads);
@@ -213,13 +254,15 @@ async function sync(force=false){
   const c=await send({action:'context'});
   if(initial!==generation)return;
   if(c.error)throw Error();
-  const next=JSON.stringify([c.room,c.name]);
+  if(runner&&!c.runner){shutdown();return;}
+  runner=!!c.runner;const next=JSON.stringify([c.room,runner]);
   if(!force&&stamp===next)return;
   const changed=stamp!==next;
   if(changed)wipe();
   stamp=next;room=c.room;
   $('#room').textContent=!room?'請選取台灣創業園對話':room.startsWith('U')?'個人對話':'群組對話';
   $('#uid').textContent=room;
+  if(room&&runner){void runHidden();return;}
   if(room&&!batch){if(changed)selected=room;void scan(force);void load('lookup');}
  }catch{wipe();stamp='';$('#status').textContent='請重新整理 LINE OA 或重新載入擴充功能。';}
  finally{checking=false;}
@@ -285,7 +328,7 @@ function onRoom(e){if(e.source===parent&&e.origin==='https://chat.line.biz'&&e.d
 window.addEventListener('message',onRoom);
 window.addEventListener('pagehide',shutdown,{once:true});
 
-sync();syncTimer=setInterval(()=>{if(!document.hidden)sync();},700);
+sync();syncTimer=setInterval(()=>{if(runner||!document.hidden)sync();},700);
 
 function redact(value){
  return value.replace(/(?:我叫|我是|姓名[：:]?)\s*[一-龥]{2,4}|[A-Za-z]+(?=您好|你好)|(?:LINE|電話|手機|地址|統編|戶名|信箱)[:：]\s*[^，。\n]+/gi,'〔已遮蔽〕').replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+|[A-Z][12]\d{8}|\d[\d\s-]{5,}\d|[\u4e00-\u9fff]{2,8}(?:先生|小姐|有限公司)|[\u4e00-\u9fff]+(?:路|街|巷)\S*號/gi,'〔已遮蔽〕');
@@ -413,6 +456,12 @@ async function scan(manual=false,inside=false){
   const changed=list.some(r=>!rows.has(r.id)||rows.get(r.id).name!==r.name);
   collect(list);
   if(!library){started=true;threads.clear();directory.clear();renderList();renderThread();organize();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}
+  if(!runner){
+   if(changed||manual||!started){organize();keepThread();}
+   started=true;
+   $('#progress').textContent='目前聊天室 · '+rows.size+' 則訊息';
+   void autoStart();return;
+  }
   if(!list.length){if(!inside)void autoStart();$('#progress').textContent='等待 LINE OA 載入對話…';return;}
   if(started&&!manual&&!changed)return;
   const backfill=manual||!started;
@@ -439,6 +488,10 @@ async function scan(manual=false,inside=false){
   const entries=organize();keepThread();
   $('#progress').textContent='正在比對署名及儲存候選問答…';
   const ok=await save(rev,entries);
+  if(ok&&runner&&rev===generation){
+   const t=threads.get(active);
+   if(t)await send({action:'report',thread:{...t,messages:t.messages.slice(-200)}});
+  }
   if(rev===generation)$('#progress').textContent=ok?(steps>=10000?'本輪達上限':'已掃描可載入內容')+' · '+rows.size+' 則訊息 · '+pairs.length+' 組問答，敏感或過長內容略過':'同步未完成，請重新掃描';
   if(ok&&rev===generation&&!inside)void autoStart();
   return ok&&rev===generation&&steps<10000&&!cancelled;
@@ -453,7 +506,7 @@ async function scan(manual=false,inside=false){
   }
  }
 }
-$('#history').onclick=()=>{if(running)cancelled=true;else scan(true);};
+$('#history').hidden=true;
 function renderPairs(){
  const box=$('#dialogues');box.replaceChildren();
  for(const pair of pairs.slice().reverse()){
@@ -477,4 +530,4 @@ function renderPairs(){
  }
 }
 $('#dialog-filter').oninput=renderPairs;
-scanTimer=setInterval(()=>{if(room&&!document.hidden&&!$('#dialogues details[open]'))scan();},3000);
+scanTimer=setInterval(()=>{if(room&&!runner&&!document.hidden){if(!countdown)void reportStatus();if(!$('#dialogues details[open]'))scan();}},3000);

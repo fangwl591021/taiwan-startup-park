@@ -137,6 +137,10 @@
  }
  chrome.runtime.onMessage.addListener((m,s,reply)=>{
   if(!active()||s.id!==chrome.runtime.id)return;
+  if(m.action==='runner'&&location.pathname.startsWith(oa+'/chat/')){
+   if(!open){open=true;draw();frame.style.cssText=compact+';right:4px;bottom:4px;height:110px;pointer-events:none;';}
+   reply(true);return;
+  }
   if(m.action==='toggle'){open=!open;draw();reply(true);}
   if(!open||location.pathname!==oa+'/chat/'+m.room||last!==location.pathname)return;
   if(m.action==='rooms')reply(listPage(m.mode,m.offset));

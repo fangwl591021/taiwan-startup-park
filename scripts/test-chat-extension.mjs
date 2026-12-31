@@ -6,9 +6,9 @@ import http from 'node:http';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tsp-test-'));
 const oa='U49da51a4939ff030504d002cd688dd0b',a='U'+'1'.repeat(32),b='C'+'2'.repeat(32);
 const events=[],saved=[];
-let slow=false;
+let slow=false,backgroundHTML='';
 const server=http.createServer(async(req,res)=>{
- if(req.method==='GET'){res.end('staff');return;}
+ if(req.method==='GET'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(backgroundHTML);return;}
  let raw='';for await(const chunk of req)raw+=chunk;
  const d=JSON.parse(raw);
  if(req.headers.cookie!=='staff=fixture'){res.writeHead(401);res.end('{}');return;}
@@ -23,16 +23,21 @@ let ctx;
 try{
  fs.cpSync(process.env.TSP_EXTENSION||'extension',dir,{recursive:true});
  const manifest=JSON.parse(fs.readFileSync(dir+'/manifest.json'));
- manifest.host_permissions.push('http://127.0.0.1/*');
+ manifest.host_permissions.push('http://127.0.0.1/*');manifest.content_scripts[0].matches.push('http://127.0.0.1/*');manifest.web_accessible_resources[0].matches.push('http://127.0.0.1/*');
  fs.writeFileSync(dir+'/manifest.json',JSON.stringify(manifest));
  fs.writeFileSync(dir+'/worker.js',fs.readFileSync(dir+'/worker.js','utf8').replace('https://taiwan-startup-park-staff.fangwl591021.workers.dev','http://127.0.0.1:'+server.address().port));
+ const local='http://127.0.0.1:'+server.address().port;
+ for(const file of ['worker.js','bridge.js','panel.js']){
+  const path=dir+'/'+file;
+  fs.writeFileSync(path,fs.readFileSync(path,'utf8').replaceAll('https://chat.line.biz',local).replace('/^https:' + String.raw`\/\/chat\.line\.biz\/`,'/^http:'+String.raw`\/\/127\.0\.0\.1:`+server.address().port+String.raw`\/`));
+ }
  ctx=await chromium.launchPersistentContext('',{headless:true,...(process.env.TSP_CHROMIUM?{executablePath:process.env.TSP_CHROMIUM}:{channel:'chromium'}),args:['--disable-extensions-except='+dir,'--load-extension='+dir]});
  await ctx.addCookies([{name:'staff',value:'fixture',url:'http://127.0.0.1:'+server.address().port+'/',sameSite:'Strict',httpOnly:true}]);
- await ctx.route('https://chat.line.biz/**',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<body><div class="chatroom"><div class="chat-body" data-id="1" data-sender-role="customer"><div class="chat-item">登記流程 0912345678</div></div><div class="chat chat-reverse"><div class="chat-content"><div class="chat-header"><span>測試客服</span></div><div class="chat-body" data-id="2"><div class="chat-item">請核對資料</div></div></div></div></div><script>const room=document.querySelector(".chatroom");room.addEventListener("scroll",()=>{room.insertAdjacentHTML("afterbegin",`<div class="chat-body" data-id="3" data-sender-role="customer"><div class="chat-item">費用？</div></div><div class="chat-body" data-id="4" data-sender-role="agent"><span class="chat-name">測試客服</span><div class="chat-item">依據點</div></div>`)},{once:true})</script></body>'}));
+ const initial='<body><div class="chatroom"><div class="chat-body" data-id="1" data-sender-role="customer"><div class="chat-item">登記流程 0912345678</div></div><div class="chat chat-reverse"><div class="chat-content"><div class="chat-header"><span>測試客服</span></div><div class="chat-body" data-id="2"><div class="chat-item">請核對資料</div></div></div></div></div><script>const room=document.querySelector(".chatroom");room.addEventListener("scroll",()=>{room.insertAdjacentHTML("afterbegin",`<div class="chat-body" data-id="3" data-sender-role="customer"><div class="chat-item">費用？</div></div><div class="chat-body" data-id="4" data-sender-role="agent"><span class="chat-name">測試客服</span><div class="chat-item">依據點</div></div>`)},{once:true})</script></body>';
  const page=ctx.pages()[0];
  const errors=[];
  page.on('pageerror',e=>errors.push(e.message));
- await page.goto('https://chat.line.biz/'+oa+'/chat/'+a);
+ backgroundHTML=initial;await page.goto(local+'/'+oa+'/chat/'+a);
  await page.waitForTimeout(900);
  const before=await page.evaluate(()=>document.body.clientWidth);
  expect(page.frames().length).toBe(1);
@@ -48,14 +53,13 @@ try{
  await expect(el('#dialogues')).not.toContainText('0912345678');
  await expect(el('#customer')).toContainText('公司甲');
  await el('main section:last-of-type textarea').fill('private');
- await expect.poll(()=>saved.length,{timeout:12000}).toBe(2);
- expect(saved.map(e=>e.speaker)).toEqual(['測試客服','測試客服']);
- expect(JSON.stringify(saved)).not.toContain('0912345678');
+ expect(saved.length).toBe(0);
+ await el('#batch').click();
  await el('#expand').click();
  await expect(el('#expand')).toHaveText('縮小');
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(view.width);
  await expect(el('#desk')).toBeVisible();
- await expect(el('#timeline .bubble')).toHaveCount(4);
+ await expect(el('#timeline .bubble')).toHaveCount(2);
  await el('#go-stats').click();
  await expect(el('#totals .row')).toHaveCount(41);
  await el('#expand').click();
@@ -82,7 +86,7 @@ try{
  await expect.poll(()=>!!frame()).toBe(false);
  // The entire list must be visited without any user click on a LINE conversation.
  const third='U'+'3'.repeat(32);
- await page.evaluate(({oa,ids})=>{
+ const fixture=({oa,ids})=>{
   document.body.replaceChildren();
   const list=document.createElement('div');list.style.cssText='overflow-y:auto;height:110px;width:330px';
   const chat=document.createElement('div');chat.className='chatroom';
@@ -99,12 +103,30 @@ try{
    if(i<2)list.append(n);
    else list.addEventListener('scroll',()=>{if(list.scrollTop>0&&!n.isConnected)list.append(n);});
   });show(0);
- },{oa,ids:[a,b,third]});
+ };
+ const args={oa,ids:[a,b,third]};
+ await page.evaluate(fixture,args);
+ backgroundHTML='<body><script>('+fixture.toString()+')('+JSON.stringify(args)+')</script></body>';
+ await page.evaluate(()=>{window.foregroundClicks=0;document.body.addEventListener('click',()=>window.foregroundClicks++);});
+
  saved.length=0;
  await page.mouse.click(view.width-60,view.height-100);
  await expect.poll(()=>!!frame()).toBe(true);
  await el('#expand').click();
- await expect(el('#batch-note')).toContainText('已掃描 3 / 3',{timeout:47000});
+ await expect.poll(()=>ctx.pages().length,{timeout:12000}).toBe(2);
+ const bg=ctx.pages().find(p=>p!==page);
+ bg.on('pageerror',e=>errors.push(e.message));
+ await page.waitForTimeout(1000);
+
+ await expect.poll(()=>saved.length,{timeout:35000}).toBeGreaterThan(0);
+ await el('#close').click();
+ await expect.poll(()=>!!frame()).toBe(false);
+ await expect.poll(()=>ctx.pages().length,{timeout:55000}).toBe(1);
+ expect(await page.evaluate(()=>[window.foregroundClicks,document.body.firstChild.scrollTop])).toEqual([0,0]);
+ await page.mouse.click(view.width-60,view.height-100);
+ await expect.poll(()=>!!frame()).toBe(true);
+ await el('#expand').click();
+ await expect(el('#batch-note')).toContainText('已掃描 3 / 3',{timeout:9000});
  expect(saved.map(v=>v.query)).toEqual(['登記申請 0','登記申請 1','登記申請 2']);
  expect(saved.map(v=>v.answer)).toEqual(['回覆 0','回覆 1','回覆 2']);
  expect(page.url()).toContain('/chat/'+a);
@@ -119,6 +141,15 @@ try{
  await el('#back-panel').click();
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(390);
  expect(ctx.pages().length).toBe(1);
+ const priorCount=saved.length;
+ await el('#batch').click();
+ await expect.poll(()=>ctx.pages().length,{timeout:5000}).toBe(2);
+ await expect(el('#batch')).toHaveText('停止背景掃描');
+ await el('#batch').click();
+ await expect.poll(()=>ctx.pages().length).toBe(1);
+ await page.waitForTimeout(1300);
+ expect(saved.length).toBe(priorCount);
+ console.log('PASS explicit stop closes only the inactive scan tab');
  // Interrupt pending history reads with synchronous and asynchronous invalidation.
  for(const kind of ['throw','reject']){
   await frame().evaluate(kind=>{
@@ -134,14 +165,14 @@ try{
   await expect.poll(()=>!!frame(),{timeout:6000}).toBe(false);
   await page.mouse.click(view.width-60,view.height-100);
   await expect.poll(()=>!!frame()).toBe(true);
-  await expect(el('#history')).toHaveText('停止掃描',{timeout:6000});
+  await expect(el('#kb-count')).toContainText('筆');
  }
  page.once('dialog',d=>d.accept());
  const refreshed=page.waitForEvent('framenavigated',{predicate:f=>f.url().endsWith('/panel.html'),timeout:6500});
  await el('#reload').click();
  await refreshed;
  await expect(el('#kb-count')).toContainText('筆');
- await expect(el('#history')).toHaveText('停止掃描',{timeout:6000});
+ await expect(el('#kb-count')).toContainText('筆');
  const current=ctx.serviceWorkers()[0];
  expect(current).toBeTruthy();
  await current.evaluate(()=>{setTimeout(()=>chrome.runtime.reload(),100);});
@@ -150,7 +181,7 @@ try{
  expect(errors).toEqual([]);
  expect(ctx.pages().length).toBe(1);
  console.log('PASS invalidation during scan, extension reload, fresh panel');
- console.log('PASS automatic all-room scan, roster, original room, no duration-only QA, monitor search and bubbles');
+ console.log('PASS background after close and automatic all-room scan, roster, original room, no duration-only QA, monitor search and bubbles');
  console.log('PASS floating launch, unchanged width, signature, masking, room switch, delayed response, expand, close, no outbound actions');
 } finally{
  await ctx?.close();server.close();fs.rmSync(dir,{recursive:true,force:true});

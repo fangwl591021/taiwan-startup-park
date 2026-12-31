@@ -1,4 +1,62 @@
 const site='https://taiwan-startup-park-staff.fangwl591021.workers.dev';
+const slot=chrome.extension.inIncognitoContext?'privateJob':'regularJob';
+const job=async()=> (await chrome.storage.session.get(slot))[slot]||{};
+const storeJob=j=>chrome.storage.session.set({[slot]:j});
+let lock=Promise.resolve(),transcripts=new Map();
+function serial(fn){
+ const pending=lock.then(fn,fn);lock=pending.catch(()=>{});return pending;
+}
+async function finish(j,note){
+ const id=j.id;
+ await storeJob({note,running:false,run:j.run});
+ if(id){
+  const tab=await chrome.tabs.get(id).catch(()=>null);
+  if(tab&&!tab.active&&tab.url?.startsWith('https://chat.line.biz/U49da51a4939ff030504d002cd688dd0b/chat/'))await chrome.tabs.remove(id).catch(()=>{});
+ }
+}
+chrome.tabs.onRemoved.addListener(id=>serial(async()=>{
+ const j=await job();
+ if(j.id===id)await storeJob({running:false,run:j.run,note:'背景分頁已關閉，掃描停止'});
+}));
+chrome.tabs.onActivated.addListener(({tabId})=>serial(async()=>{
+ const j=await job();
+ if(j.id===tabId)await finish(j,'已切到掃描分頁，背景作業停止');
+}));
+chrome.tabs.onUpdated.addListener((id,change)=>{if(change.status==='complete')serial(async()=>{
+ const j=await job();
+ if(j.id!==id)return;
+ const ok=await chrome.tabs.sendMessage(id,{action:'runner'},{frameId:0}).catch(()=>false);
+ if(!ok)await finish(j,'背景分頁未能連接 LINE OA，請檢查登入狀態');
+});});
+async function control(msg,tab,room){
+ const j=await job();
+ if(msg.action==='start'){
+  if(j.running||(!msg.manual&&j.run))return j;
+  if(!room||msg.room!==room)return {stale:true};
+  const check=await handle({action:'library',room},tab.id);
+  if(!check?.labels)return {note:'總管理員登入失效'};
+  const url=new URL(tab.url);
+  url.hash='';url.search='';
+  const bg=await chrome.tabs.create({windowId:tab.windowId,active:false,url:url.href});
+  const state={id:bg.id,run:Date.now(),running:true,note:'正在載入背景聊天室…'};
+  transcripts.clear();await storeJob(state);
+  await chrome.tabs.sendMessage(bg.id,{action:'runner'},{frameId:0}).catch(()=>{});
+  return state;
+ }
+ if(msg.action==='stop'&&j.id&&j.id!==tab.id){
+  await finish(j,'背景掃描已停止');return job();
+ }
+ if(msg.action==='report'&&j.id===tab.id){
+  if(msg.thread?.uid===room&&room){
+   transcripts.set(room,msg.thread);
+   if(transcripts.size>500)transcripts.delete(transcripts.keys().next().value);
+  }
+  if(msg.done)await finish(j,msg.note);
+  else if(msg.note)await storeJob({...j,note:msg.note});
+  return {ok:true};
+ }
+ return {...j,runner:j.id===tab.id};
+}
 chrome.action.onClicked.addListener(tab=>chrome.tabs.sendMessage(tab.id,{action:'toggle'}).catch(()=>{}));
 chrome.runtime.onMessage.addListener((msg,s,reply)=>{
  if(s.id!==chrome.runtime.id||s.url!==chrome.runtime.getURL('panel.html')||!s.tab)return;
@@ -7,7 +65,14 @@ chrome.runtime.onMessage.addListener((msg,s,reply)=>{
 async function handle(msg,id){
  const tab=await chrome.tabs.get(id),m=tab.url?.match(/^https:\/\/chat\.line\.biz\/(U49da51a4939ff030504d002cd688dd0b)\/chat\/([UCR][a-f0-9]{32})(?:[/?#]|$)/);
  const room=m?.[2]||'';
- if(msg.action==='context')return {room};
+ if(msg.action==='context')return {room,runner:(await job()).id===id};
+ if(['start','stop','report','status'].includes(msg.action))return serial(()=>control(msg,tab,room));
+ if(['rooms','older','select','restore','history'].includes(msg.action)&&(tab.active||(await job()).id!==id))return {error:'僅供背景掃描'};
+ if(msg.action==='transcripts'&&room){
+  const check=await handle({action:'library',room},id);
+  if(!check?.labels)return {expired:true};
+  return {items:[...transcripts.values()].slice(msg.offset||0,(msg.offset||0)+10)};
+ }
 
  if(!room||room!==msg.room)return {stale:true};
  if(['scan','older','restore','rooms','select'].includes(msg.action))return await chrome.tabs.sendMessage(id,{action:msg.action,room,mode:msg.mode,key:msg.key,offset:msg.offset},{frameId:0});
