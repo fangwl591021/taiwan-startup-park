@@ -121,6 +121,17 @@ test('floating assistant reuses a staff session and separates case review from p
  assert.equal((await call('dialogues',{id:cases[0].id,approved:true},cookie)).status,200);
  assert.equal((await read()).cases[0].approved_by,actor.id);
  assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM staff_users').get().n,3);
+ db.sqlite.exec("INSERT INTO oa_roster VALUES('tsp-primary-operator','測試客服','restricted')");
+ const history={action:'history',entries:[{id:'1',speaker:'測試客服',query:'流程',answer:'核對文件'},{id:'2',speaker:'冒名',query:'密碼',answer:'機密'}]};
+ for(let i=0;i<2;i++)assert.equal((await (await post(history)).json()).skipped,1);
+ const result=await (await post({action:'library'})).json();
+ assert.equal(result.total,2);assert.equal(result.counts.length,2);
+ assert.ok(result.counts.every(v=>v.n===1));
+ assert.ok(result.counts.some(v=>v.speaker==='署名未確認'));
+ assert.equal(result.cases.find(v=>v.question==='流程').approved,0);
+ db.sqlite.exec('UPDATE platform_admin_grants SET active=0');
+ assert.equal((await post(history)).status,403);
+ assert.equal((await post({action:'library'})).status,403);
  await call('logout',{},cookie);
  assert.equal((await post()).status,401);
 });

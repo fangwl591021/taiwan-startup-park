@@ -8,7 +8,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
  if(!/^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.get('origin')||'')||req.headers.get('x-requested-with')!=='tsp-panel')fail(403,'僅供客服外掛');
  if(!session&&!req.headers.has('x-tsp-panel'))return employeeLogin(req,env,true);
  const a=await employeeActor(req,env,!session),op=a.operator_id;
- const d=await body(req,['action','oa','room','query','person','answer','speaker','time']);
+ const d=await body(req,['action','oa','room','query','person','answer','speaker','time','entries']);
  if(!session&&d.action==='logout')return employeeLogout(req,env,true);
  if(op!=='tsp-primary-operator')fail(403,'無權限');
  const s=scope(a);
@@ -17,6 +17,33 @@ export async function panelRoute(req:Request,env:Env,session=false){
  if(d.action==='me')return json({name:a.name,admin});
  if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||!/^[UCR][a-f0-9]{32}$/.test(d.room))fail(403,'請選擇台灣創業園聊天室');
  const key=await digest(d.oa+'|'+d.room);
+ if(d.action==='library'||d.action==='history'){
+  if(!session||!admin)fail(403,'僅總管理員可匯入及核對歷史紀錄');
+  const roster=(await stmt(env,'SELECT label FROM oa_roster WHERE operator_id=? ORDER BY label',op).all<{label:string}>()).results;
+  if(d.action==='library'){
+   const counts=(await stmt(env,'SELECT speaker,COUNT(*) n,COUNT(DISTINCT room_key) rooms FROM dialogue_replies WHERE operator_id=? GROUP BY speaker',op).all()).results;
+   const cases=(await stmt(env,'SELECT question,answer,speaker,label_time,approved_by IS NOT NULL AS approved FROM dialogue_cases WHERE operator_id=? ORDER BY created_at DESC LIMIT 200',op).all()).results;
+   const total=await stmt(env,'SELECT COUNT(*) n FROM dialogue_cases WHERE operator_id=?',op).first<Row>();
+   return json({labels:roster.map(r=>r.label),counts,cases,total:total?.n||0});
+  }
+  if(!Array.isArray(d.entries)||!d.entries.length||d.entries.length>20)fail(400,'批次格式錯誤');
+  const batch=[],ids=new Set<string>();
+  let skipped=0;
+  for(const v of d.entries as Row[]){
+   if(!v||typeof v.id!=='string'||!/^[\w-]{1,180}$/.test(v.id)||ids.has(v.id))fail(400,'請核對訊息識別碼');
+   ids.add(v.id);
+   const speaker=roster.find(r=>r.label===v.speaker)?.label||'署名未確認';
+   const tm=typeof v.time==='string'&&/^[0-9T:.+ Z-]{0,36}$/.test(v.time)?v.time:'';
+   const mid=await digest(key+'|'+v.id);
+   batch.push(stmt(env,'INSERT OR IGNORE INTO dialogue_replies VALUES(?,?,?,?,?,?)',op,key,mid,speaker,tm,now()));
+   if(!v.query&&!v.answer)continue;
+   if(typeof v.query!=='string'||typeof v.answer!=='string'||!v.query.trim()||!v.answer.trim()||v.query.length>600||v.answer.length>800||/https?:|@|\d{6}|[身統分證帳]號|密碼|驗證碼|[A-Za-z][12]\d{8}/i.test(v.query+v.answer)){skipped++;continue;}
+   batch.push(stmt(env,'INSERT OR IGNORE INTO dialogue_cases VALUES(?,?,?,?,?,?,?,?,?,NULL)',await digest('case|'+mid),op,key,v.query,v.answer,speaker,tm,a.id,now()));
+  }
+  batch.push(audit(env,a,null,null,'dialogue_import',{room:key,replies:ids.size,skipped},true));
+  await env.DB.batch(batch);
+  return json({ok:true,skipped});
+ }
  if(d.action==='case'){
   if(!session)fail(403,'請使用新版客服');
   const q=text(d.query,'問題',600),answer=text(d.answer,'回答',800);

@@ -5,7 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tsp-test-'));
 const oa='U49da51a4939ff030504d002cd688dd0b',a='U'+'1'.repeat(32),b='C'+'2'.repeat(32);
-const events=[];
+const events=[],saved=[];
 let slow=false;
 const server=http.createServer(async(req,res)=>{
  if(req.method==='GET'){res.end('staff');return;}
@@ -13,6 +13,8 @@ const server=http.createServer(async(req,res)=>{
  const d=JSON.parse(raw);
  if(req.headers.cookie!=='staff=fixture'){res.writeHead(401);res.end('{}');return;}
  events.push([req.headers.origin,d.action||'login',req.url]);
+ if(d.action==='library')return res.end(JSON.stringify({labels:['測試客服',...Array.from({length:39},(_,i)=>'員工'+i)],cases:[],counts:[],total:0}));
+ if(d.action==='history'){saved.push(...d.entries);return res.end('{"ok":true}');}
  if(slow&&d.room===a)await new Promise(resolve=>setTimeout(resolve,1200));
  res.end(JSON.stringify(d.action?{person:{name:d.room===a?'公司甲':'群組乙'},contracts:[],cases:[]}:{token:'fixture',name:'測試人員'}));
 });
@@ -26,7 +28,7 @@ try{
  fs.writeFileSync(dir+'/worker.js',fs.readFileSync(dir+'/worker.js','utf8').replace('https://taiwan-startup-park-staff.fangwl591021.workers.dev','http://127.0.0.1:'+server.address().port));
  ctx=await chromium.launchPersistentContext('',{headless:true,...(process.env.TSP_CHROMIUM?{executablePath:process.env.TSP_CHROMIUM}:{channel:'chromium'}),args:['--disable-extensions-except='+dir,'--load-extension='+dir]});
  await ctx.addCookies([{name:'staff',value:'fixture',url:'http://127.0.0.1:'+server.address().port+'/',sameSite:'Strict',httpOnly:true}]);
- await ctx.route('https://chat.line.biz/**',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<body><div class="chatroom"><div class="chat-body" data-id="1" data-sender-role="customer"><div class="chat-item">登記流程 0912345678</div></div><div class="chat-body" data-id="2" data-sender-role="agent"><span class="chat-name">測試客服</span><div class="chat-item">請核對資料</div></div></div></body>'}));
+ await ctx.route('https://chat.line.biz/**',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<body><div class="chatroom"><div class="chat-body" data-id="1" data-sender-role="customer"><div class="chat-item">登記流程 0912345678</div></div><div class="chat chat-reverse"><div class="chat-content"><div class="chat-header"><span>測試客服</span></div><div class="chat-body" data-id="2"><div class="chat-item">請核對資料</div></div></div></div></div><script>const room=document.querySelector(".chatroom");room.addEventListener("scroll",()=>{room.insertAdjacentHTML("afterbegin",`<div class="chat-body" data-id="3" data-sender-role="customer"><div class="chat-item">費用？</div></div><div class="chat-body" data-id="4" data-sender-role="agent"><span class="chat-name">測試客服</span><div class="chat-item">依據點</div></div>`)},{once:true})</script></body>'}));
  const page=ctx.pages()[0];
  page.on('pageerror',e=>console.error(e.message));
  await page.goto('https://chat.line.biz/'+oa+'/chat/'+a);
@@ -45,6 +47,17 @@ try{
  await expect(el('#dialogues')).not.toContainText('0912345678');
  await expect(el('#customer')).toContainText('公司甲');
  await el('main section:last-of-type textarea').fill('private');
+ await expect.poll(()=>saved.length,{timeout:12000}).toBe(2);
+ expect(saved.map(e=>e.speaker)).toEqual(['測試客服','測試客服']);
+ expect(JSON.stringify(saved)).not.toContain('0912345678');
+ await el('#expand').click();
+ await expect(el('#expand')).toHaveText('縮小');
+ await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(view.width);
+ await el('[data-view=stats]').click();
+ await expect(el('#totals .row')).toHaveCount(41);
+ await el('#expand').click();
+ await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(390);
+ await expect(el('#draft textarea')).toHaveValue('private');
  slow=true;
  const count=events.length;
  await el('#refresh').click();
@@ -60,14 +73,8 @@ try{
  await expect(el('#customer')).toContainText('公司甲');
  await expect(el('#signatures')).not.toContainText('測試客服');
  expect(ctx.pages().length).toBe(1);
- expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
- await ctx.route('https://taiwan-startup-park-staff.fangwl591021.workers.dev/**',r=>r.fulfill({body:'測試後台'}));
- const newTab=ctx.waitForEvent('page',{timeout:5000});
- await el('#expand').click();
- const full=await newTab;
- await full.waitForLoadState();
- expect(full.url()).toBe('http://127.0.0.1:'+server.address().port+'/');
- await full.close();
+ expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
+ expect(ctx.pages().length).toBe(1);
  await el('#close').click();
  await expect.poll(()=>!!frame()).toBe(false);
  console.log('PASS floating launch, unchanged width, signature, masking, room switch, delayed response, expand, close, no outbound actions');
