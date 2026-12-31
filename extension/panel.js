@@ -44,14 +44,15 @@ async function showChat(id=''){
 let subject='';
 $('#prev').onclick=()=>{if(cursors.length>1)cursors.pop();showChat();};
 $('#back').onclick=()=>showChat();
-$('#new').onclick=()=>chrome.tabs.create({url:origin+'/#chat-new'});
-$('#reply').onclick=()=>chrome.tabs.create({url:origin+'/#chat='+encodeURIComponent(thread)+'&cursor='+encodeURIComponent(cursors.at(-1))});
+$('#new').onclick=()=>openWorkspace('/#chat-new');
+$('#reply').onclick=()=>openWorkspace('/#chat='+encodeURIComponent(thread)+'&cursor='+encodeURIComponent(cursors.at(-1)));
 let tabId,actor,sequence=0,expiry;
 function clearResults(){sequence++;$('#results').replaceChildren();$('input').value='';}
 function resetDraft(){
  $('textarea').value='';$('select').value='';$('#warning').textContent='';$('#copied').textContent='';
 }
 function disconnect(message){
+ attempt++;
  clearChat();subject='';cursors=[''];clearTimeout(expiry);actor=null;tabId=null;clearResults();resetDraft();
  $('select').replaceChildren();$('select').hidden=true;$('#tools').hidden=true;
  $('#identity').textContent='尚未連線';statusText(message);
@@ -65,26 +66,76 @@ async function send(action,data){
  renew();return answer.result;
 }
 function fail(e){disconnect(/[\u4e00-\u9fff]/.test(e.message)?e.message:'請先登入台灣創業園工作台，重新整理分頁後按「更新」。');}
-async function connect(){
- disconnect('連線中…');
+let hostWindow,attempt=0;
+async function windowInfo(){
+ if(!hostWindow)hostWindow=await chrome.windows.getCurrent();
+ return hostWindow;
+}
+async function workTabs(){
+ const win=await windowInfo();
+ const tabs=await chrome.tabs.query({url:origin+'/*'});
+ return tabs.filter(t=>{
+  if(t.incognito!==win.incognito||!t.url)return false;
+  const u=new URL(t.url);
+  return u.origin===origin&&['/','/index.html'].includes(u.pathname)&&!u.searchParams.has('workspace');
+ }).sort((a,b)=>Number(b.windowId===win.id)-Number(a.windowId===win.id));
+}
+async function openWorkspace(path,active=true){
+ const win=await windowInfo();
+ return chrome.tabs.create({windowId:win.id,active,url:origin+path});
+}
+async function connect(openMissing=false){
+ disconnect('正在確認工作台登入狀態…');
+ const current=attempt;
  try{
-  const tabs=(await chrome.tabs.query({url:origin+'/*',currentWindow:true})).filter(t=>new URL(t.url).pathname==='/'&&!new URL(t.url).searchParams.has('workspace'));
-  if(!tabs.length)throw Error('請在同一個 Chrome 視窗開啟並登入業者工作台，然後按「更新」。');
-  tabId=tabs[0].id;actor=await send('identity');
+  const tabs=await workTabs();
+  if(current!==attempt)return;
+  const mode=hostWindow.incognito?'無痕':'一般';
+  if(!tabs.length){
+   statusText('請在'+mode+'視窗登入工作台，登入後會自動連線。');
+   if(openMissing)await openWorkspace('/#chat',false);
+   return;
+  }
+  let authError='';
+  for(const t of tabs){
+   let res;
+   try{res=await chrome.tabs.sendMessage(t.id,{action:'identity'},{frameId:0});}catch{}
+   if(current!==attempt)return;
+   if(res?.error)authError=res.error;
+   if(!res?.result?.id||!res.result.operator)continue;
+   tabId=t.id;actor=res.result;break;
+  }
+  if(!actor){
+   statusText(authError?mode+'視窗：'+authError+'登入後會自動連線。':'請按「登入工作台」開啟新版分頁，登入後會自動連線。');
+   return;
+  }
+  renew();
   $('#identity').textContent=actor.company+' · '+actor.name;
   $('#tools').hidden=false;statusText('');
   $('#new').hidden=!['operator_owner','operator_sales'].includes(actor.role);
   $('#chat').hidden=!['operator_owner','operator_sales','operator_service'].includes(actor.role);
   if(!$('#chat').hidden)await showChat();
- }catch(e){fail(e);}
+ }catch(e){if(current===attempt)fail(e);}
 }
-$('#home').onclick=()=>chrome.tabs.create({url:origin+'/#chat'});
+$('#home').onclick=async()=>{
+ try{
+  const tabs=await workTabs();
+  const found=tabs.find(t=>t.windowId===hostWindow.id);
+  if(found){
+   try{
+    const response=await chrome.tabs.sendMessage(found.id,{action:'identity'},{frameId:0});
+    if(response){await chrome.tabs.update(found.id,{active:true});if(!actor)await connect();return;}
+   }catch{}
+  }
+  await openWorkspace('/#chat');
+ }catch(e){fail(e);}
+};
 $('#reload').onclick=()=>{
  if($('textarea').value&&!confirm('重新載入會清除草稿，確定繼續？'))return;
  chrome.runtime.reload();
 };
 $('#close').onclick=()=>window.close();
-$('#connect').onclick=()=>actor&&!$('#chat').hidden?showChat(thread):connect();
+$('#connect').onclick=()=>actor&&!$('#chat').hidden?showChat(thread):connect(true);
 $('#clear').onclick=()=>{clearResults();statusText('');};
 $('#reset').onclick=resetDraft;
 $('input').oninput=()=>{sequence++;$('#results').replaceChildren();statusText('');};
@@ -104,7 +155,7 @@ $('#lookup').onsubmit=async e=>{
     try{
      const item=await send('open',{id:p.id,actor:actor.id,operator:actor.operator});
      if(n!==sequence)return;
-     await chrome.tabs.create({url:origin+'/#assistant='+encodeURIComponent(item.id)});
+     await openWorkspace('/#assistant='+encodeURIComponent(item.id));
      statusText('已開啟工作台，請核對會員與案件。');
     }catch(err){fail(err);}finally{b.disabled=false;}
    };
@@ -134,7 +185,11 @@ $('#copy').onclick=async()=>{
  try{await navigator.clipboard.writeText(draft);$('#copied').textContent='已複製，尚未傳送。';}
  catch{$('textarea').select();$('#copied').textContent='請按 Ctrl+C 複製。';}
 };
-chrome.tabs.onRemoved.addListener(id=>{if(id===tabId)disconnect('工作台已關閉。');});
-chrome.tabs.onUpdated.addListener((id,change)=>{if(id===tabId&&change.status==='loading')disconnect('工作台已重新載入，請按「更新」。');});
-chrome.runtime.onMessage.addListener((m,s)=>{if(m.action==='session-end'&&s.tab?.url?.startsWith(origin+'/'))disconnect('登入狀態已變更，請按「更新」。');});
-connect();
+chrome.tabs.onRemoved.addListener(id=>{if(id===tabId)connect();});
+chrome.tabs.onUpdated.addListener((id,change)=>{if(id===tabId&&change.status==='loading')disconnect('工作台正在重新載入…');});
+chrome.runtime.onMessage.addListener((m,s)=>{
+ if(!hostWindow||s.id!==chrome.runtime.id||!s.tab?.url?.startsWith(origin+'/')||s.tab.incognito!==hostWindow.incognito)return;
+ if(m.action==='session-end')disconnect('工作台已登出，請重新登入。');
+ if(m.action==='workspace-ready'&&!actor)connect();
+});
+connect(true);

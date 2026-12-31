@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "台灣創業園｜工作聊天室",
-  "version": "1.2.0",
+  "version": "1.3.0",
+  "incognito": "split",
   "description": "在 LINE OA 旁使用已登入的台灣創業園工作台，查看工作對話、查會員、開案件、複製回覆草稿。",
   "permissions": [
     "sidePanel"

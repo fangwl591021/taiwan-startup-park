@@ -1,6 +1,6 @@
 // Isolated content script, accessible only from this extension. No page message relay.
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
- if(sender.id!==chrome.runtime.id||sender.url!==chrome.runtime.getURL('panel.html')||location.pathname!=='/'||window.top!==window)return;
+ if(sender.id!==chrome.runtime.id||sender.url!==chrome.runtime.getURL('panel.html')||!['/','/index.html'].includes(location.pathname)||window.top!==window)return;
  const routes={identity:'/api/me',search:'/api/crm/assistant/search',open:'/api/crm/assistant/open',templates:'/api/templates'};
  if(msg.action==='chats')routes.chats='/api/conversations?paged=1&limit=50&cursor='+encodeURIComponent(msg.data.cursor||'');
  if(msg.action==='messages'&&/^[a-zA-Z0-9_-]{1,100}$/.test(msg.data.id))routes.messages='/api/conversations/'+msg.data.id+'/messages';
@@ -35,3 +35,14 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
 });
 
 document.addEventListener('tsp-session-end',()=>chrome.runtime.sendMessage({action:'session-end'}).catch(()=>{}));
+
+if(window.top===window&&['/','/index.html'].includes(location.pathname)&&!new URL(location.href).searchParams.has('workspace')){
+ const ready=()=>chrome.runtime.sendMessage({action:'workspace-ready'}).catch(()=>{});
+ ready();
+ let signedIn=!!document.querySelector('.shell .sidebar');
+ new MutationObserver(()=>{
+  const next=!!document.querySelector('.shell .sidebar');
+  if(next&&!signedIn)ready();
+  signedIn=next;
+ }).observe(document.body,{childList:true,subtree:true});
+}
