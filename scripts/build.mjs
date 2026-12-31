@@ -23,3 +23,4 @@ for(const name of ['index.html',...modules.map(name=>name+'.js')]){
   :source.replace(/(from ['"]\.\/[\w-]+\.js)(['"])/g,'$1?v='+version+'$2');
  await writeFile(file,updated);
 }
+await import('./package-assistant.mjs');

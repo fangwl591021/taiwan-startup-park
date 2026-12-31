@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "台灣創業園｜人工客服助手",
+  "version": "1.0.0",
+  "description": "在 LINE OA 旁使用已登入的台灣創業園工作台，查會員、開案件、複製回覆草稿。",
+  "permissions": [
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "https://taiwan-startup-park.fangwl591021.workers.dev/*"
+  ],
+  "action": {
+    "default_title": "開啟客服助手"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://taiwan-startup-park.fangwl591021.workers.dev/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

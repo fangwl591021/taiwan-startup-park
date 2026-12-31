@@ -72,5 +72,5 @@ export function lineWorkspace(d:Dependencies){
   close();await d.refresh();d.toast('設定已保存；實際操作人員已記錄');return true;
  }
  document.addEventListener('change',ev=>{const t=ev.target as HTMLSelectElement;if(t.id==='lw-template-kind'){document.querySelector<HTMLElement>('#lw-message-fields')!.hidden=t.value!=='message';document.querySelector<HTMLElement>('#lw-menu-fields')!.hidden=t.value!=='rich_menu';}});
- return{pages,path,render,click,submit,reset};
+ return{pages,path,render,click,submit,reset,showPerson};
 }

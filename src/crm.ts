@@ -27,6 +27,24 @@ async function detail(env:Env,a:Actor,p:Row){
 export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|null>{
  const url=new URL(req.url),path=url.pathname;if(!path.startsWith('/api/crm'))return null;
  await requireModule(env,a,'crm');scope(a);
+ if(req.method==='POST'&&(path==='/api/crm/assistant/search'||path==='/api/crm/assistant/open')){
+  const search=path.endsWith('/search');
+  const d=await body(req,[search?'q':'id','actor','operator']);
+  if(d.actor!==a.id||d.operator!==a.operator_id)fail(403,'登入身分已變更');
+  if(!search){
+   const p=await person(env,a,text(d.id,'會員',100));
+   if(p.status!=='active')fail(404,'會員已封存');
+   await audit(env,a,null,null,'assistant_open',{person_id:p.id}).run();
+   return json({id:p.id});
+  }
+  const q=text(d.q,'關鍵字',80);
+  if(q.length<2)fail(400,'請輸入至少兩個字');
+  const s=scope(a);
+  const rows=(await stmt(env,"SELECT p.id,p.name,p.company_name AS company,CASE WHEN length(p.phone)>=7 THEN substr(p.phone,-3) ELSE '' END AS tail,u.name AS assigned FROM crm_people p LEFT JOIN staff_users u ON u.id=p.assigned_id AND u.operator_id=p.operator_id WHERE "+s.sql+" AND p.status='active' AND (instr(lower(p.name),lower(?))>0 OR instr(lower(p.company_name),lower(?))>0 OR instr(p.phone,?)>0) ORDER BY p.updated_at DESC,p.id LIMIT 9",...s.args,q,q,q).all()).results;
+  const items=rows.slice(0,8);
+  await audit(env,a,null,null,'assistant_search',{count:items.length,member_ids:items.map(p=>p.id)}).run();
+  return json({items,more:rows.length>8});
+ }
  if(path==='/api/crm/people'&&req.method==='GET'){
   const s=scope(a),q=(url.searchParams.get('q')||'').slice(0,100),tag=(url.searchParams.get('tag')||'').slice(0,40),status=url.searchParams.get('status')||'active';
   if(!['active','archived','all'].includes(status))fail(400,'會員狀態格式不正確');
