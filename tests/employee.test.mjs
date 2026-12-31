@@ -209,6 +209,16 @@ test('floating assistant reuses a staff session and separates case review from p
  assert.equal(analyses,1);
  const flow=(await read()).cases.find(c=>c.id.startsWith('flow-'));
  assert.equal(flow.approved_by,null);
+ const other={...learn,room:'U'+'d'.repeat(32)};
+ assert.equal((await (await post(other)).json()).cached,true);
+ assert.equal(analyses,1);
+ const similar={...other,entries:[{role:'customer',text:'請問一下借址登記申請流程'},...learn.entries.slice(1,3),{...learn.entries[3],id:'msg5'}]};
+ assert.equal((await (await post(similar)).json()).cached,true);
+ assert.equal(analyses,2);
+ const combined=(await read()).cases.find(c=>c.id===flow.id);
+ assert.equal(combined.occurrences,3);
+ assert.equal(combined.speaker,'客服（已遮蔽）');
+ assert.equal(combined.category,'借址與工商登記');
  assert.deepEqual((await (await call('dialogues?flows=1',undefined,cookie)).json()).cases.map(c=>c.id),[flow.id]);
  let adopted=false;
  const hint={action:'hint',room,entries:[{role:'agent',text:'請問服務需求？'},{role:'customer',text:'借址登記申請流程 0912345678'}]};

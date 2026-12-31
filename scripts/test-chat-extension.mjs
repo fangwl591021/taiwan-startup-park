@@ -151,6 +151,13 @@ try{
    const id=ids[i];
    history.pushState({},'','/'+oa+'/chat/'+id);
    chat.innerHTML='<div class="chat-body" data-id="'+i+'00" data-sender-role="customer"><div class="chat-item">0:38</div></div><div class="chat-body" data-id="'+i+'01" data-sender-role="customer"><div class="chat-item">登記申請 '+i+'</div></div><div class="chat chat-reverse"><div class="chat-content"><div class="chat-header"><span>測試客服</span></div><div class="chat-body" data-id="'+i+'02"><div class="chat-item">回覆 '+i+'</div></div></div></div>';
+   if(i===1){
+    chat.addEventListener('scroll',()=>{
+     if(location.pathname.endsWith(id)&&!chat.querySelector('[data-id="old02"]')){
+      chat.insertAdjacentHTML('afterbegin','<div class="chat-body" data-id="old01" data-sender-role="customer"><div class="chat-item">公司名稱：範例企業社，想續租 test@example.com</div></div><div class="chat-body" data-id="old02" data-sender-role="agent"><div class="chat-item">確認租期</div></div><div class="chat-body" data-id="old03" data-sender-role="customer"><div class="chat-item">另外發票怎麼開？</div></div><div class="chat-body" data-id="old04" data-sender-role="agent"><div class="chat-item">核對發票抬頭</div></div>');
+     }
+    },{once:true});
+   }
    if(i===0){
     const url=document.createElement('canvas').toDataURL();
     let pdf='%PDF-1.4\n',xref='0000000000 65535 f \n';
@@ -205,8 +212,11 @@ try{
  expect(new Set(learned.map(x=>x.room)).size).toBe(3);
  expect(automatic.map(d=>[d.room,d.displayName])).toEqual([[a,'創業公司'],[third,'測試企業']]);
  await expect(el('#batch-note')).toContainText('CRM 新增 1、已有 1');
- expect(saved.map(v=>v.query)).toEqual(['登記申請 0','登記申請 1','登記申請 2']);
- expect(saved.map(v=>v.answer)).toEqual(['回覆 0','回覆 1','回覆 2']);
+ expect(saved.every(x=>!x.query&&!x.answer)).toBe(true);
+ expect(saved.map(x=>x.id)).toContain('old02');
+ expect(learned.filter(x=>x.room===b).map(x=>x.entries.at(-1).id)).toEqual(expect.arrayContaining(['old02','old04','102']));
+ expect(JSON.stringify(learned)).not.toMatch(/範例企業社|test@example|0912345678/);
+ await expect(el('#batch-note')).toContainText('案例新增 5');
  expect(page.url()).toContain('/chat/'+a);
  await expect(el('#rooms .room-card')).toHaveCount(3);
  const photos=el('#rooms .face img');

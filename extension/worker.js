@@ -49,6 +49,8 @@ async function control(msg,tab,room){
  if(msg.action==='report'&&j.id===tab.id){
   if(msg.thread?.uid===room&&room){
    transcripts.set(room,msg.thread);
+   j.completed=(j.completed||0)+1;
+   await storeJob(j);
    if(transcripts.size>500)transcripts.delete(transcripts.keys().next().value);
   }
   if(msg.done)await finish(j,msg.note);

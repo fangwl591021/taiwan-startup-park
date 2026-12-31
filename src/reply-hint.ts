@@ -5,7 +5,7 @@ import {fail,stmt} from './shared.js';
 import {json} from './workspace-common.js';
 
 export function clean(text:string){
- return redact(text.replace(/(?:我是|我叫|姓名|負責人|聯絡人|戶名|地址|統編|統一編號|身分證|帳號|生日|密碼|驗證碼)[：:\s]*[^，。！？\n]+|[\u4e00-\u9fff]{2,10}(?:先生|小姐|有限公司)|[\u4e00-\u9fff]+(?:路|街|巷)[^\s，。]*號/g,'〔已遮蔽〕')).slice(0,350);
+ return redact(text.normalize('NFKC').replace(/(?:聯絡人|姓名|負責人|收件人|聯絡電話|手機|信箱|電郵|戶名|帳戶|公司名稱|抬頭|住址|統一編號|LINE\s*ID)\s*[:是為]?\s*[^,，。!！?？\n]+|[\w.+-]+@[\w.-]+|(?:\+?886[\s-]?|0)\d[\d()\s.-]{6,}\d|[A-Za-z][12]\d{8}|[\u4e00-\u9fff]{2,18}(?:有限公司|企業社|事務所)|[\u4e00-\u9fff]{2,4}(?:先生|小姐|女士)|(?:[A-Za-z]+\s+){1,2}[A-Za-z]+(?=\s*(?:您好|你好))/gi,'〔已遮蔽〕').replace(/(?:我是|我叫|姓名|負責人|聯絡人|戶名|地址|統編|統一編號|身分證|帳號|生日|密碼|驗證碼)[：:\s]*[^，。！？\n]+|[\u4e00-\u9fff]{2,10}(?:先生|小姐|有限公司)|[\u4e00-\u9fff]+(?:路|街|巷)[^\s，。]*號/g,'〔已遮蔽〕')).slice(0,350);
 }
 const normalize=(s:string)=>s.toLowerCase().replace(/臺/g,'台').replace(/營登/g,'營業登記').replace(/(?:價錢|費用|多少錢|收費|報價)/g,'詢價').replace(/(?:請問|您好|謝謝|如何|可以|需要|什麼|是否|一個|已遮蔽)/g,' ');
 function matchTerms(text:string){

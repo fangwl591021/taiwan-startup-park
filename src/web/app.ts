@@ -516,15 +516,15 @@ async function dialogueReview(panel:HTMLElement,flows=false,offset=0){
   const {roster,cases,more}=await api('/dialogues?flows='+(flows?1:0)+'&offset='+offset);
   const norm=(s:string)=>s.normalize('NFKC').replace(/\s/g,'');
   const levels:Record<string,string>={admin:'管理員',operator:'操作人員',restricted:'操作人員（無分析權限）'};
-  panel.innerHTML='<h2>LINE OA 成員核對</h2><details><summary>名單 '+roster.length+' 筆 · 僅供比對，未綁定身分不授權</summary>'+roster.map((r:Row)=>'<p>'+e(r.label)+' · '+levels[r.level]+'</p>').join('')+'</details><h2>對話知識庫</h2><p>每頁最多 200 筆。請比對原對話，採用後才會供 AI 擬稿參考。署名來自畫面，請另外確認實際人員。法規及費用需核對後才可採用。</p><button data-flow-filter>'+(flows?'全部案例':'只看 AI 流程案例')+'</button> <button data-prev '+(offset?'':'disabled')+'>上一頁</button> 第 '+(offset/200+1)+' 頁 <button data-next '+(more?'':'disabled')+'>下一頁</button><input type="search" placeholder="搜尋本頁問題、回答或署名"><div></div>';
+  panel.innerHTML='<h2>LINE OA 成員核對</h2><details><summary>名單 '+roster.length+' 筆 · 僅供比對，未綁定身分不授權</summary>'+roster.map((r:Row)=>'<p>'+e(r.label)+' · '+levels[r.level]+'</p>').join('')+'</details><h2>對話知識庫</h2><p>每頁最多 200 筆。請比對原對話，採用後才會供 AI 擬稿參考。署名來自畫面，請另外確認實際人員。法規及費用需核對後才可採用。</p><button data-flow-filter>'+(flows?'全部案例':'只看 AI 流程案例')+'</button> <button data-prev '+(offset?'':'disabled')+'>上一頁</button> 第 '+(offset/200+1)+' 頁 <button data-next '+(more?'':'disabled')+'>下一頁</button><input type="search" placeholder="搜尋分類、問題、回答或署名"><div></div>';
   panel.querySelector<HTMLButtonElement>('[data-flow-filter]')!.onclick=()=>dialogueReview(panel,!flows);
   panel.querySelector<HTMLButtonElement>('[data-prev]')!.onclick=()=>dialogueReview(panel,flows,offset-200);
   panel.querySelector<HTMLButtonElement>('[data-next]')!.onclick=()=>dialogueReview(panel,flows,offset+200);
   const input=panel.querySelector('input')!,box=panel.querySelector('div')!;
   const draw=()=>{
-   box.innerHTML=cases.filter((c:Row)=>[c.question,c.answer,c.speaker].join(' ').includes(input.value.trim())).map((c:Row)=>{
+   box.innerHTML=cases.filter((c:Row)=>[c.category,c.question,c.answer,c.speaker].join(' ').includes(input.value.trim())).map((c:Row)=>{
     const matches=roster.filter((r:Row)=>norm(r.label)===norm(c.speaker));
-    return '<article><h3>'+e(c.question)+'</h3><p style="white-space:pre-line">'+e(c.answer)+'</p><small>'+e(c.speaker)+' · '+e(c.label_time)+' · '+(matches.length===1?levels[matches[0].level]:'待核對')+' · '+(c.approved_by?'已審核':'待審核')+'</small><button data-review-case="'+e(c.id)+'">'+(c.approved_by?'撤回採用':'核對後採用')+'</button></article>';
+    return '<article>'+(c.category?'<small>'+e(c.category)+' · 來源 '+e(c.occurrences)+' 筆</small>':'')+'<h3>'+e(c.question)+'</h3><p style="white-space:pre-line">'+e(c.answer)+'</p><small>'+e(c.speaker)+' · '+e(c.label_time)+' · '+(c.category?'流程案例':matches.length===1?levels[matches[0].level]:'待核對')+' · '+(c.approved_by?'已審核':'待審核')+'</small><button data-review-case="'+e(c.id)+'">'+(c.approved_by?'撤回採用':'核對後採用')+'</button></article>';
    }).join('')||'<p>沒有符合的案例</p>';
    box.querySelectorAll<HTMLButtonElement>('button').forEach(b=>b.onclick=async()=>{
     const c=cases.find((v:Row)=>v.id===b.dataset.reviewCase);

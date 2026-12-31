@@ -238,7 +238,7 @@
   if(m.action==='rooms')reply(listPage(m.mode,m.offset));
   if(m.action==='select')reply(selectChat(m.key));
   if(m.action==='asset'){
-   Promise.race([asset(m),new Promise(ok=>setTimeout(()=>ok({}),15000))]).then(v=>reply(last===location.pathname&&last===oa+'/chat/'+m.room?v:{}),()=>reply({}));return true;
+   Promise.race([asset(m),new Promise(ok=>setTimeout(()=>ok({}),15000))]).then(v=>{if(active())reply(last===location.pathname&&last===oa+'/chat/'+m.room?v:{});},()=>{if(active())reply({});}).catch(()=>{if(!active())detach();});return true;
   }
   if(m.action==='scan')reply({rows:scan(),profile:m.profile?profile(m.room):null});
   if(m.action==='restore'){restore();reply({ok:true});}

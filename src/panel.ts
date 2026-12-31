@@ -40,7 +40,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
   const roster=(await stmt(env,'SELECT label FROM oa_roster WHERE operator_id=? ORDER BY label',op).all<{label:string}>()).results;
   if(d.action==='library'){
    const counts=(await stmt(env,'SELECT speaker,COUNT(*) n,COUNT(DISTINCT room_key) rooms FROM dialogue_replies WHERE operator_id=? GROUP BY speaker',op).all()).results;
-   const cases=(await stmt(env,'SELECT question,answer,speaker,label_time,approved_by IS NOT NULL AS approved FROM dialogue_cases WHERE operator_id=? ORDER BY created_at DESC LIMIT 200',op).all()).results;
+   const cases=(await stmt(env,'SELECT (SELECT category FROM dialogue_flow_index x WHERE x.operator_id=c.operator_id AND x.canonical_id=c.id LIMIT 1) AS category,question,answer,speaker,label_time,approved_by IS NOT NULL AS approved FROM dialogue_cases c WHERE operator_id=? ORDER BY created_at DESC LIMIT 200',op).all()).results;
    const total=await stmt(env,'SELECT COUNT(*) n FROM dialogue_cases WHERE operator_id=?',op).first<Row>();
    return json({labels:roster.map(r=>r.label),counts,cases,total:total?.n||0});
   }

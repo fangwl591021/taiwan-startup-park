@@ -5,6 +5,7 @@ function shutdown(close=true){
  if(disposed)return;
  disposed=true;stopBatch=cancelled=true;countdown=false;
  generation++;request++;room='';
+ clearTimeout(hintTimer);clearTimeout(analysisTimer);hintRev++;analysisRev++;
  clearInterval(syncTimer);clearInterval(scanTimer);
  for(const [timer,finish] of delays){clearTimeout(timer);finish();}
  delays.clear();
@@ -25,9 +26,13 @@ async function send(message){
   if(!live()||/extension context invalidated/i.test(String(error))){
    shutdown();return {stale:true};
   }
+  if(/message port closed|receiving end does not exist|message channel closed/i.test(String(error)))return {error:'擴充程式連線中斷，請重新整理 LINE OA。'};
   throw error;
  }
 }
+window.addEventListener('unhandledrejection',event=>{
+ if(/extension context invalidated/i.test(String(event.reason))){event.preventDefault();shutdown();}
+});
 let pairs=[];
 let batch=false,stopBatch=false,automatic=false,selected='',filter='all',note='',directory=new Map(),threads=new Map(),visited=new Set(),errors=new Set(),originRoom='',loadingList=false;
 const tell=value=>{note=value;if(runner)void send({action:'report',note:value}).catch(()=>{});$('#batch-progress').textContent=value;$('#batch-note').textContent=value;};
@@ -108,6 +113,7 @@ function keepThread(){
 async function batchRun(manualBatch=false){
  if(disposed)return;
  if(batch||!library||!room||reading||running)return;
+ historyCounts={created:0,duplicate:0,skip:0,failed:0};
  batch=true;stopBatch=false;originRoom=room;visited.clear();errors.clear();directory.clear();
  $('#batch').textContent=$('#batch-main').textContent='停止掃描';
  let reason='',added=0,existing=0,missing=0,failed=0;
@@ -149,7 +155,7 @@ async function batchRun(manualBatch=false){
   }catch{}
   batch=false;cancelled=false;
   $('#batch').textContent=$('#batch-main').textContent='重新掃描全部';
-  tell((reason||(stopBatch?'已停止':'本輪結束'))+' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 未完成 '+errors.size+totals());
+  tell((reason||(stopBatch?'已停止':'本輪結束'))+' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 未完成 '+errors.size+totals()+historySummary());
   if(room&&!runner){await refreshLibrary(generation);void load('lookup');if(restored&&!rows.size)void scan();}
   renderList();renderThread();
  }
@@ -165,7 +171,7 @@ async function reportStatus(command='status',manual=false){
   remoteRunning=!!info.running;
   tell(info.note||'背景掃描尚未啟動');
   $('#batch').textContent=$('#batch-main').textContent=remoteRunning?'停止背景掃描':'重新背景掃描';
-  const change=info.run+'|'+info.note;
+  const change=info.run+'|'+info.running+'|'+(info.completed||0);
   if(info.run&&change!==lastReport&&(!remoteRunning||full)){
    let offset=0;
    while(rev===generation&&!disposed){
@@ -297,21 +303,70 @@ function clearAnalysis(){
  clearTimeout(analysisTimer);analysisRev++;analysisKey='';
  analysisBox.textContent='等待完整的客戶提問與客服回覆。';
 }
-function caseTurns(list){
- const end=list.findLastIndex(m=>m.role==='agent'&&!m.media&&m.text&&m.text!=='〔非文字訊息〕');
- if(end<1||!list[end].id)return [];
- const day=list[end].time?.match(/^\d{4}-\d\d-\d\d/)?.[0];
- const turns=[];
- for(let i=end;i>=0&&turns.length<16;i--){
-  const m=list[i];
-  if(m.role==='auto'||m.media||!m.text||m.text==='〔非文字訊息〕'||(day&&m.time&&!m.time.startsWith(day)))break;
-  if(!['agent','customer'].includes(m.role)||/密碼|驗證碼|統一編號|身分證|銀行帳號|登記地址/.test(m.text))break;
-  turns.unshift({role:m.role,text:redact(m.text).slice(0,350)});
+function* historyCases(list){
+ // Retain follow-up context; start a new unit for each completed customer/agent exchange.
+ let context=[],turn=[],day='',answered=false,previous;
+ const finish=()=>{
+  if(!answered||!previous?.id)return null;
+  const packet=[...context,...turn].slice(-16);
+  while(packet.length&&packet[0].role!=='customer')packet.shift();
+  if(packet.length<2)return null;
+  const entries=packet.map(({role,text})=>({role,text}));
+  Object.assign(entries.at(-1),{id:previous.id,time:previous.time,speaker:previous.who||match(previous.name||'')});
+  return entries;
+ };
+ for(const m of list){
+  const date=m.time?.match(/^\d{4}-\d\d-\d\d/)?.[0];
+  const boundary=m.media||!['customer','agent'].includes(m.role)||!m.text?.trim()||m.text==='〔非文字訊息〕'||/密碼|驗證碼|銀行帳號|身分證/.test(m.text);
+  const split=boundary||(date&&day&&date!==day);
+  if(split||(answered&&m.role==='customer')){
+   const packet=finish();if(packet)yield packet;
+   context=split||/另外|其他問題|再請問|新問題/.test(m.text)?[]:[...context,...turn].slice(-8);
+   turn=[];answered=false;
+  }
+  if(date)day=date;
+  if(boundary)continue;
+  if(!turn.length&&m.role!=='customer')continue;
+  const text=redact(m.text).slice(0,350);
+  if(!text.trim())continue;
+  if(turn.length>=16){
+   if(answered){
+    const packet=finish();if(packet)yield packet;
+    turn=[turn.find(v=>v.role==='customer')];context=[];
+   }else turn.splice(1,1);
+  }
+  turn.push({role:m.role,text});previous=m;answered=m.role==='agent';
  }
- while(turns.length&&turns[0].role!=='customer')turns.shift();
- if(turns.length<2)return [];
- Object.assign(turns.at(-1),{id:list[end].id,time:list[end].time,speaker:list[end].who||match(list[end].name||'')});
- return turns;
+ const packet=finish();if(packet)yield packet;
+}
+function caseTurns(list){
+ let last=[];
+ for(const entries of historyCases(list))last=entries;
+ return last;
+}
+let historyCounts={};
+function historySummary(){
+ const c=historyCounts;
+ return ' · 案例新增 '+c.created+'、重複 '+c.duplicate+'、略過 '+c.skip+'、未完成 '+c.failed;
+}
+async function learnHistory(active,rev){
+ let done=0,failed=false;
+ const cases=[...historyCases(rows.values())];
+ for(const entries of cases){
+  if(rev!==generation||disposed||cancelled||stopBatch||active!==room||!live())return false;
+  tell('歷史分析 · 聊天室 '+(visited.size+1)+' / '+directory.size+' · 案例 '+(++done)+' / '+cases.length+historySummary());
+  let result=await send({action:'learn',room:active,target:active,entries}).catch(()=>null);
+  for(let i=0;result?.state==='pending'&&i<5&&!disposed&&!stopBatch&&rev===generation;i++){
+   await pause(4100);
+   if(!live()||stopBatch||rev!==generation)return false;
+   result=await send({action:'learn',room:active,target:active,entries}).catch(()=>null);
+  }
+  if(result?.expired){library=null;return false;}
+  if(result?.state==='ready')historyCounts[result.cached?'duplicate':'created']++;
+  else if(result?.state==='skip')historyCounts.skip++;
+  else {historyCounts.failed++;failed=true;}
+ }
+ return !failed;
 }
 function analyze(uid,list){
  const entries=caseTurns(list);
@@ -330,7 +385,7 @@ function analyze(uid,list){
    if(result?.state==='pending'){await pause(4300);continue;}
    if(result?.state==='ready'){
     analysisBox.replaceChildren();
-    line(analysisBox,'strong','客戶需求');
+    line(analysisBox,'strong',result.category?result.category+' · 客戶需求':'客戶需求');
     line(analysisBox,'p',result.question.replace(/^【流程案例】/,''));
     const [steps,check]=result.answer.split('\n待核對：');
     line(analysisBox,'strong','客服處理流程');line(analysisBox,'p',steps);
@@ -417,7 +472,7 @@ async function sync(force=false){
   stamp=next;room=c.room;
   $('#room').textContent=!room?'請選取台灣創業園對話':room.startsWith('U')?'個人對話':'群組對話';
   $('#uid').textContent=room;
-  if(room&&runner){void runHidden();return;}
+  if(room&&runner){void runHidden().catch(()=>{if(live())tell('背景作業中斷，請重新掃描');});return;}
   if(room&&!batch){if(changed)selected=room;void scan(force);void load('lookup');}
  }catch{wipe();stamp='';$('#status').dataset.tone='error';$('#status').textContent='請重新整理 LINE OA 或重新載入擴充功能。';}
  finally{checking=false;}
@@ -501,7 +556,7 @@ window.addEventListener('pagehide',shutdown,{once:true});
 sync();syncTimer=setInterval(()=>{if(runner||!document.hidden)sync();},700);
 
 function redact(value){
- return value.replace(/(?:我叫|我是|姓名[：:]?)\s*[一-龥]{2,4}|[A-Za-z]+(?=您好|你好)|(?:LINE|電話|手機|地址|統編|戶名|信箱)[:：]\s*[^，。\n]+/gi,'〔已遮蔽〕').replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+|[A-Z][12]\d{8}|\d[\d\s-]{5,}\d|[\u4e00-\u9fff]{2,8}(?:先生|小姐|有限公司)|[\u4e00-\u9fff]+(?:路|街|巷)\S*號/gi,'〔已遮蔽〕');
+ return value.replace(/(?:聯絡人|姓名|負責人|收件人|聯絡電話|手機|信箱|電郵|戶名|帳戶|公司名稱|抬頭|住址|統一編號|LINE\s*ID)\s*[:：是為]?\s*[^,，。!！?？\n]+|[\u4e00-\u9fff]{2,18}(?:有限公司|企業社|事務所)|[\u4e00-\u9fff]{2,4}(?:先生|小姐|女士)/gi,'〔已遮蔽〕').replace(/(?:我叫|我是|姓名[：:]?)\s*[一-龥]{2,4}|[A-Za-z]+(?=您好|你好)|(?:LINE|電話|手機|地址|統編|戶名|信箱)[:：]\s*[^，。\n]+/gi,'〔已遮蔽〕').replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+|[A-Z][12]\d{8}|\d[\d\s-]{5,}\d|[\u4e00-\u9fff]{2,8}(?:先生|小姐|有限公司)|[\u4e00-\u9fff]+(?:路|街|巷)\S*號/gi,'〔已遮蔽〕');
 }
 let full=false,view='all',running=false,cancelled=false,library=null,rows=new Map(),uploads=new Set(),reading=false,started=false;
 function display(next){
@@ -549,8 +604,8 @@ function drawLibrary(){
   const item=line(totals,'div','');item.className='row';line(item,'span',label);line(item,'b',(count?.n||0)+' 則 · '+(count?.rooms||0)+' 間');
  }
  for(const c of library.cases){
-  if(![c.question,c.answer,c.speaker].join(' ').includes($('#search-library').value.trim()))continue;
-  const el=line(cases,'details','');line(el,'summary',c.question);
+  if(![c.category,c.question,c.answer,c.speaker].join(' ').includes($('#search-library').value.trim()))continue;
+  const el=line(cases,'details','');line(el,'summary',(c.category?c.category+' · ':'')+c.question);
   line(el,'p',c.answer).style.whiteSpace='pre-line';line(el,'small',[c.speaker,c.label_time,c.approved?'已審核':'待審核'].join(' · '));
  }
  if(!cases.childElementCount)cases.textContent='沒有符合的問答';
@@ -681,11 +736,9 @@ async function scan(manual=false,inside=false){
   }
   const entries=organize();keepThread();
   $('#progress').textContent='正在比對署名及儲存候選問答…';
-  const ok=await save(rev,entries);
-  if(ok&&runner&&library&&rev===generation&&!cancelled&&!stopBatch){
-   const turns=caseTurns([...rows.values()]);
-   if(turns.length)await send({action:'learn',room:active,target:active,entries:turns}).catch(()=>null);
-  }
+  // Preserve staff counters only. Knowledge comes from redacted procedure summaries.
+  let ok=await save(rev,entries.map(({id,speaker,time})=>({id,speaker,time})));
+  if(ok&&runner&&library&&rev===generation&&!cancelled&&!stopBatch)ok=await learnHistory(active,rev);
   if(ok&&runner&&rev===generation){
    const t=threads.get(active);
    if(t)await send({action:'report',thread:{...t,messages:t.messages.slice(-200)}});
