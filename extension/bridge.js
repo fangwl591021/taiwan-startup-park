@@ -112,6 +112,42 @@
   for(let el=n?.parentElement;el&&el!==document.body;el=el.parentElement)
    if(/auto|scroll/.test(getComputedStyle(el).overflowY)&&el.clientHeight>0)return el;
  }
+ const thumbnails=new WeakMap();
+ function avatar(node){
+  if(!node)return '';
+  const img=node.querySelector('img.avatar,.avatar img,[class*="avatar"] img,img');
+  const src=img?.currentSrc||img?.getAttribute('src')||img?.dataset.src||'';
+  if(img?.complete&&img.naturalWidth&&img.naturalHeight&&src){
+   const cached=thumbnails.get(img);
+   if(cached?.src===src)return cached.data;
+   try{
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=96;
+    const side=Math.min(img.naturalWidth,img.naturalHeight);
+    canvas.getContext('2d').drawImage(img,(img.naturalWidth-side)/2,(img.naturalHeight-side)/2,side,side,0,0,96,96);
+    const data=canvas.toDataURL('image/webp',.84);
+    thumbnails.set(img,{src,data});return data;
+   }catch{/* Cross-origin images may only be displayed from the original LINE CDN. */}
+  }
+  const icon=node.querySelector('.avatar,[class*="avatar"],[style*="background-image"]');
+  const bg=icon?getComputedStyle(icon).backgroundImage.match(/^url\(["']?([^"')]+)["']?\)$/)?.[1]:'';
+  for(const raw of [src,img?.dataset.src,bg]){
+   if(!raw)continue;
+   if(/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(raw)&&raw.length<64000)return raw;
+   try{
+    const u=new URL(raw,location.href);
+    if(u.protocol==='https:'&&!u.username&&!u.password&&/(^|\.)(?:line-scdn\.net|line\.biz|line-apps\.com|line\.me|line-cdn\.net)$/i.test(u.hostname))return u.href;
+   }catch{}
+  }
+  return '';
+ }
+ function profile(uid){
+  const list=candidates();
+  const entry=list.find(r=>r.uid===uid)||list.find(r=>!r.uid&&r.node.matches('.active,.selected,[aria-selected="true"],[aria-current="page"]'));
+  const header=[...document.querySelectorAll('[data-chat-id],[data-room-id]')].find(n=>(n.dataset.chatId||n.dataset.roomId)===uid&&!n.closest('.chatroom')&&n.getClientRects().length);
+  const title=header?.querySelector('.chat-title,[data-display-name]');
+  const name=(title?.dataset.displayName||title?.title||entry?.name||'').trim();
+  return {displayName:name.length<=100&&!/[…。]|\.\.\./.test(name)&&name!==uid?name:'',avatar:avatar(entry?.node)||avatar(header)};
+ }
  function listPage(mode,top){
   const rows=candidates();
   if(mode==='first'){listBox=getBox(rows[0]?.node);initialTop=listBox?.scrollTop||0;}
@@ -123,7 +159,7 @@
   const offset=listBox?.scrollTop||0;
   const items=rows.map(({node,key,name,uid})=>{
    const active=node.matches('.active,.selected,[aria-selected="true"],[aria-current="page"]')||node.parentElement?.matches('li.active,li.selected');
-   return {key,name,uid:uid||(active?location.pathname.split('/')[3]:''),offset};
+   return {key,name,avatar:mode==='read'?avatar(node):'',uid:uid||(active?location.pathname.split('/')[3]:''),offset};
   });
   return {items,offset,end:!listBox||offset+listBox.clientHeight>=listBox.scrollHeight-3};
  }
@@ -144,15 +180,10 @@
   }
   if(m.action==='toggle'){open=!open;draw();reply(true);}
   if(!open||location.pathname!==oa+'/chat/'+m.room||last!==location.pathname)return;
-  if(m.action==='contact'){
-   const entry=candidates().find(r=>r.uid===m.room);
-   const title=[...document.querySelectorAll('[data-chat-id],[data-room-id]')].find(n=>(n.dataset.chatId||n.dataset.roomId)===m.room&&!n.closest('.chatroom')&&n.getClientRects().length)?.querySelector('.chat-title,[data-display-name]');
-   const name=(title?.dataset.displayName||title?.title||entry?.name||'').trim();
-   reply({displayName:name.length<=100&&!/[…。]{1}|\.\.\./.test(name)&&name!==m.room?name:''});return;
-  }
+  if(m.action==='contact'){reply(profile(m.room));return;}
   if(m.action==='rooms')reply(listPage(m.mode,m.offset));
   if(m.action==='select')reply(selectChat(m.key));
-  if(m.action==='scan')reply({rows:scan()});
+  if(m.action==='scan')reply({rows:scan(),profile:m.profile?profile(m.room):null});
   if(m.action==='restore'){restore();reply({ok:true});}
   if(m.action==='older'){
    const areas=[...document.querySelectorAll('.chatroom')].filter(n=>n.getClientRects().length);

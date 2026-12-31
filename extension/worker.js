@@ -75,7 +75,7 @@ async function handle(msg,id){
  }
 
  if(!room||room!==msg.room)return {stale:true};
- if(['scan','older','restore','rooms','select'].includes(msg.action))return await chrome.tabs.sendMessage(id,{action:msg.action,room,mode:msg.mode,key:msg.key,offset:msg.offset},{frameId:0});
+ if(['scan','older','restore','rooms','select'].includes(msg.action))return await chrome.tabs.sendMessage(id,{action:msg.action,room,mode:msg.mode,key:msg.key,offset:msg.offset,profile:msg.profile},{frameId:0});
  let displayName='';
  const auto=msg.action==='autoCreate';
  if(auto||msg.action==='create'){

@@ -37,7 +37,11 @@ const rooms=async(mode='read',offset=0)=>{
  if(mode==='read')for(const entry of result.items){
   const old=directory.get(entry.key);
   if(!old)directory.set(entry.key,entry);
-  else if(entry.uid)old.uid=entry.uid;
+  else {
+   if(entry.uid)old.uid=entry.uid;
+   if(entry.avatar)old.avatar=entry.avatar;
+   if(entry.name)old.name=entry.name;
+  }
  }
  return result;
 };
@@ -76,13 +80,20 @@ async function goTo(entry,restore=false){
  }
  return false;
 }
+let currentProfile={};
+function rememberThread(t){
+ const previous=threads.get(t.uid);
+ t.avatar=t.avatar||previous?.avatar||'';
+ if(!t.name||t.name===t.uid.slice(-8)||t.name===t.uid)t.name=previous?.name||'LINE 客戶';
+ threads.set(t.uid,t);
+}
 function keepThread(){
  if(!room||!rows.size)return;
  const entry=[...directory.values()].find(d=>d.uid===room);
  const messages=[...rows.values()].map(r=>({role:r.role,text:redact(r.text)||'〔非文字訊息〕',time:r.time,who:r.role==='agent'?match(r.name):r.role==='auto'?'自動回應':'客戶'}));
  const last=messages.at(-1);
  const risk=messages.some(m=>m.role==='agent'&&/私下|私人帳|加我|個人帳戶|轉到我/.test(m.text));
- threads.set(room,{name:entry?.name||room.slice(-8),uid:room,messages,pending:last.role==='customer',risk});
+ rememberThread({name:currentProfile.displayName||entry?.name,avatar:currentProfile.avatar||entry?.avatar,uid:room,messages,pending:last.role==='customer',risk});
  if(!selected||(!batch&&!threads.has(selected)))selected=room;
  renderList();renderThread();
 }
@@ -152,7 +163,7 @@ async function reportStatus(command='status',manual=false){
    while(rev===generation&&!disposed){
     const res=await send({action:'transcripts',room,offset});
     if(!res?.items||rev!==generation)break;
-    for(const item of res.items)threads.set(item.uid,item);
+    for(const item of res.items)rememberThread(item);
     if(res.items.length<10)break;
     offset+=10;
    }
@@ -205,6 +216,16 @@ async function runHidden(){
  finally{if(!disposed)await send({action:'report',done:true,note:note||'背景掃描結束'}).catch(()=>{});}
 }
 
+function drawAvatar(icon,t){
+ icon.replaceChildren();icon.hidden=!t;
+ if(!t)return;
+ icon.textContent=Array.from(t.name||'客')[0];
+ if(!t.avatar)return;
+ const img=document.createElement('img');
+ img.alt='';img.referrerPolicy='no-referrer';img.decoding='async';
+ img.onerror=()=>img.remove();
+ img.src=t.avatar;icon.append(img);
+}
 function renderList(){
  const box=$('#rooms'),search=$('#room-filter').value.trim().toLowerCase();
  const all=new Map(threads);
@@ -214,7 +235,7 @@ function renderList(){
   if(filter==='pending'&&!t.pending||filter==='risk'&&!t.risk)continue;
   if(search&&![t.name,t.uid,...t.messages.map(m=>m.who+m.text)].join(' ').toLowerCase().includes(search))continue;
   const b=line(box,'button','');b.className='room-card'+(selected===id?' picked':'');
-  const icon=line(b,'i',(t.name||'客').slice(0,1));icon.className='face';
+  const icon=line(b,'i','');icon.className='face';drawAvatar(icon,t);
   const body=line(b,'div','');line(body,'b',t.name||'待掃描');line(body,'small',t.messages.at(-1)?.time||'');
   line(body,'p',t.messages.at(-1)?.text||'尚未載入');
   line(body,'span',t.messages.length?(t.pending?'待回覆':'已回覆')+' · '+t.messages.length+' 則':'待掃描');
@@ -225,6 +246,7 @@ function renderList(){
 }
 function renderThread(){
  const t=threads.get(selected),box=$('#timeline');
+ drawAvatar($('#thread-face'),t);
  $('#thread-name').textContent=t?.name||'選取聊天室';
  $('#thread-id').textContent=t?t.messages.length+' 則訊息 · '+t.uid:'掃描後可檢視對話';
  $('#thread-state').textContent=t?(t.pending?'待回覆':'已回覆'):'待掃描';
@@ -383,6 +405,7 @@ $('#expand').onclick=()=>{
 };
 for(const b of document.querySelectorAll('nav button'))b.onclick=()=>display(b.dataset.view);
 function resetScan(){
+ currentProfile={};
  rows=new Map();uploads=new Set();running=false;cancelled=false;reading=false;started=false;library=null;
  $('#history').textContent='掃描歷史對話';$('#progress').textContent='';$('#search-library').value='';
  drawLibrary();
@@ -475,13 +498,23 @@ async function scan(manual=false,inside=false){
  if(reading||running||!room)return;
  const rev=generation,active=room;
  reading=true;
- const read=async()=>{const res=await send({action:'scan',room:active});if(!res?.rows)throw Error();return res.rows;};
+ let profileChanged=false;
+ const read=async(profile=false)=>{
+  const res=await send({action:'scan',room:active,profile});
+  if(!res?.rows)throw Error();
+  if(rev===generation&&profile&&res.profile){
+   for(const key of ['displayName','avatar'])if(res.profile[key]&&currentProfile[key]!==res.profile[key]){
+    currentProfile[key]=res.profile[key];profileChanged=true;
+   }
+  }
+  return res.rows;
+ };
  try{
   if(!started||manual)await refreshLibrary(rev);
   if(rev!==generation)return;
-  const list=await read();
+  const list=await read(true);
   if(rev!==generation)return;
-  const changed=list.some(r=>!rows.has(r.id)||rows.get(r.id).name!==r.name);
+  const changed=profileChanged||list.some(r=>!rows.has(r.id)||rows.get(r.id).name!==r.name);
   collect(list);
   if(!library){started=true;threads.clear();directory.clear();renderList();renderThread();organize();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}
   if(!runner){
@@ -513,6 +546,10 @@ async function scan(manual=false,inside=false){
    await send({action:'restore',room:active});
   }
   if(rev!==generation||cancelled)return;
+  if(!currentProfile.avatar){
+   await read(true);
+   if(rev!==generation||cancelled)return;
+  }
   const entries=organize();keepThread();
   $('#progress').textContent='正在比對署名及儲存候選問答…';
   const ok=await save(rev,entries);

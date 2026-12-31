@@ -109,6 +109,16 @@ try{
   }
   ids.forEach((id,i)=>{
    const n=document.createElement('a');n.href='/'+oa+'/chat/'+id;n.textContent=['創業公司','顧問群組','測試企業'][i];
+   if(i<2){
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=64;
+    const paint=canvas.getContext('2d');
+    paint.fillStyle=i?'#7052bd':'#077860';paint.fillRect(0,0,64,64);
+    paint.fillStyle='#fff';paint.beginPath();paint.arc(32,24,12,0,Math.PI*2);paint.fill();
+    paint.beginPath();paint.arc(32,62,22,0,Math.PI*2);paint.fill();
+    const photo=document.createElement('img');photo.className='avatar';
+    photo.src=i?URL.createObjectURL(new Blob([Uint8Array.from(atob(canvas.toDataURL().split(',')[1]),c=>c.charCodeAt(0))],{type:'image/png'})):canvas.toDataURL();
+    n.prepend(photo);
+   }
    n.style.cssText='display:block;height:80px;width:240px';
    n.onclick=e=>{e.preventDefault();show(i);};
    if(i<2)list.append(n);
@@ -144,13 +154,24 @@ try{
  expect(saved.map(v=>v.answer)).toEqual(['回覆 0','回覆 1','回覆 2']);
  expect(page.url()).toContain('/chat/'+a);
  await expect(el('#rooms .room-card')).toHaveCount(3);
+ const photos=el('#rooms .face img');
+ await expect(photos).toHaveCount(2);
+ await expect.poll(()=>photos.evaluateAll(nodes=>nodes.every(n=>n.complete&&n.naturalWidth>0))).toBe(true);
+ await expect(el('#rooms .room-card').last().locator('.face')).toHaveText('測');
+ await expect(el('#thread-name')).toHaveText('創業公司');
+ const firstPhoto=await el('#thread-face img').getAttribute('src');
+ expect(firstPhoto.startsWith('data:image/')).toBe(true);
  await el('#room-filter').fill('顧問');
  await expect(el('#rooms .room-card')).toHaveCount(1);
  await el('#rooms .room-card').click();
+ await expect(el('#thread-face img')).toHaveCount(1);
+ await expect.poll(()=>el('#thread-face img').evaluate(n=>n.naturalWidth)).toBe(96);
+ expect(await el('#thread-face img').getAttribute('src')).not.toEqual(firstPhoto);
  await expect(el('#timeline')).toContainText('回覆 1');
  await expect(el('#timeline')).not.toContainText('回覆 0');
  await el('#room-filter').fill('');
- if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/monitor23.png'});
+ if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/avatar251.png'});
+ console.log('PASS foreground and background LINE avatars, blob thumbnail after tab close, missing avatar fallback and header switch');
  await el('#back-panel').click();
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(390);
  expect(ctx.pages().length).toBe(1);
