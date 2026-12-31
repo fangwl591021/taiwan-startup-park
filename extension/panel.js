@@ -83,6 +83,10 @@ async function goTo(entry,restore=false){
 let currentProfile={};
 function rememberThread(t){
  const previous=threads.get(t.uid);
+ if(previous)for(const m of t.messages)if(m.media&&!m.media.checked){
+  const earlier=previous.messages.find(x=>x.media?.id===m.media.id);
+  if(earlier)m.media=earlier.media;
+ }
  t.avatar=t.avatar||previous?.avatar||'';
  if(!t.name||t.name===t.uid.slice(-8)||t.name===t.uid)t.name=previous?.name||'LINE 客戶';
  threads.set(t.uid,t);
@@ -90,7 +94,11 @@ function rememberThread(t){
 function keepThread(){
  if(!room||!rows.size)return;
  const entry=[...directory.values()].find(d=>d.uid===room);
- const messages=[...rows.values()].map(r=>({role:r.role,text:redact(r.text)||'〔非文字訊息〕',time:r.time,who:r.role==='agent'?match(r.name):r.role==='auto'?'自動回應':'客戶'}));
+ let remaining=220000;
+ const messages=[...rows.values()].reverse().map(r=>{
+  const media=r.media&&{...r.media,id:r.id};
+  if(media?.thumb){if(media.thumb.length>remaining)delete media.thumb;else remaining-=media.thumb.length;}
+  return {role:r.role,media,text:media?mediaLabel(media):redact(r.text)||'〔非文字訊息〕',time:r.time,who:r.role==='agent'?match(r.name):r.role==='auto'?'自動回應':'客戶'};}).reverse();
  const last=messages.at(-1);
  const risk=messages.some(m=>m.role==='agent'&&/私下|私人帳|加我|個人帳戶|轉到我/.test(m.text));
  rememberThread({name:currentProfile.displayName||entry?.name,avatar:currentProfile.avatar||entry?.avatar,uid:room,messages,pending:last.role==='customer',risk});
@@ -255,7 +263,7 @@ function renderThread(){
  for(const m of t?.messages||[]){
   if(search&&!(m.who+m.text).includes(search))continue;
   const row=line(box,'div','');row.className='bubble '+m.role;
-  line(row,'p',m.text);line(row,'small',[m.who,m.time].filter(Boolean).join(' · '));
+  line(row,'p',m.text);if(m.media)showMedia(row,m,t.uid);line(row,'small',[m.who,m.time].filter(Boolean).join(' · '));
  }
  if(!box.childElementCount)line(box,'p',t?'沒有符合的訊息':'等待掃描此聊天室');
  box.scrollTop=box.scrollHeight;
@@ -273,6 +281,7 @@ $('#go-library').onclick=()=>display('archive');
 
 let room='',generation=0,stamp='',checking=false,request=0;
 function wipe(){
+ closeMedia();
  generation++;resetScan();request++;pairs=[];$('#signatures').textContent=$('#dialogues').textContent=$('#review-status').textContent=$('#dialog-filter').value='';$('#kb-query').value=$('#kb-category').value='';$('#kb-query').dispatchEvent(new Event('input'));
  $('#find').hidden=true;$('#find').reset();
  $('#customer').replaceChildren();$('#results').replaceChildren();
@@ -451,7 +460,7 @@ function organize(){
  const counts=new Map(),entries=[];pairs=[];let questions=[],answered=false,day='';
  for(const r of rows.values()){
   const date=r.time.match(/^\d{4}-\d\d-\d\d/)?.[0];
-  if(r.role==='auto'||(day&&date&&day!==date)){questions=[];answered=false;}
+  if(r.media||r.role==='auto'||(day&&date&&day!==date)){questions=[];answered=false;}
   if(date)day=date;
   if(r.role==='auto')continue;
   if(r.role==='customer'){
@@ -507,6 +516,7 @@ async function scan(manual=false,inside=false){
     currentProfile[key]=res.profile[key];profileChanged=true;
    }
   }
+  if(rev===generation&&runner&&library)await readAttachments(res.rows,active,rev);
   return res.rows;
  };
  try{

@@ -73,6 +73,7 @@ export function database(path=':memory:'){
  sqlite.exec(readFileSync(new URL('../migrations/0021_dialogue.sql',import.meta.url),'utf8'));
  sqlite.exec(readFileSync(new URL('../migrations/0022_reply_index.sql',import.meta.url),'utf8'));
  sqlite.exec(readFileSync(new URL('../migrations/0023_crm_panel_uids.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0024_private_documents.sql',import.meta.url),'utf8'));
  function prepare(sql,values=[]){
   const execute=()=>{const st=sqlite.prepare(sql);if(st.columns().length)return {results:st.all(...values),meta:{changes:0}};
    const r=st.run(...values);return {results:[],meta:{changes:Number(r.changes)}};};

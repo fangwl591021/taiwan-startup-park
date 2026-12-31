@@ -5,7 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tsp-test-'));
 const oa='U49da51a4939ff030504d002cd688dd0b',a='U'+'1'.repeat(32),b='C'+'2'.repeat(32);
-const events=[],saved=[],creates=[],automatic=[];
+const vision=[],events=[],saved=[],creates=[],automatic=[];
 let slow=false,backgroundHTML='';
 const server=http.createServer(async(req,res)=>{
  if(req.method==='GET'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(backgroundHTML);return;}
@@ -13,6 +13,11 @@ const server=http.createServer(async(req,res)=>{
  const d=JSON.parse(raw);
  if(req.headers.cookie!=='staff=fixture'){res.writeHead(401);res.end('{}');return;}
  events.push([req.headers.origin,d.action||'login',req.url]);
+ if(d.action==='documents'){
+  const hash=async s=>Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))).toString('hex');
+  return res.end(JSON.stringify({items:[{message_key:await hash(await hash(oa+'|'+a)+'|img0'),page:1,state:'ready',fields:{'統一編號':'01234567'}}]}));
+ }
+ if(d.action==='vision'){vision.push([d.message,d.page,d.image.startsWith('data:image/jpeg;base64,'),req.headers['x-tsp-document']]);return res.end('{"state":"ready"}');}
  if(d.action==='autoCreate'){automatic.push(d);return res.end(JSON.stringify({ok:true,existing:d.room===a}));}
  if(d.action==='create'){creates.push(d);return res.end('{"ok":true}');}
  if(d.action==='lookup'&&d.room===a&&!creates.length)return res.end('{"available":false,"canLink":true,"canCreate":true}');
@@ -106,6 +111,15 @@ try{
    const id=ids[i];
    history.pushState({},'','/'+oa+'/chat/'+id);
    chat.innerHTML='<div class="chat-body" data-id="'+i+'00" data-sender-role="customer"><div class="chat-item">0:38</div></div><div class="chat-body" data-id="'+i+'01" data-sender-role="customer"><div class="chat-item">登記申請 '+i+'</div></div><div class="chat chat-reverse"><div class="chat-content"><div class="chat-header"><span>測試客服</span></div><div class="chat-body" data-id="'+i+'02"><div class="chat-item">回覆 '+i+'</div></div></div></div>';
+   if(i===0){
+    const url=document.createElement('canvas').toDataURL();
+    let pdf='%PDF-1.4\n',xref='0000000000 65535 f \n';
+    ['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Resources << >> >>'].forEach((o,j)=>{
+     xref+=String(pdf.length).padStart(10,'0')+' 00000 n \n';pdf+=(j+1)+' 0 obj\n'+o+'\nendobj\n';
+    });
+    pdf+='xref\n0 4\n'+xref+'trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n'+pdf.length+'\n%%EOF';
+    ['<img src="'+url+'">','<img alt="貼圖" src="'+url+'">','<video poster="'+url+'"></video>','<a download="營登.pdf" href="data:application/pdf;base64,'+btoa(pdf)+'">下載</a>'].forEach((inner,k)=>chat.insertAdjacentHTML('beforeend','<div class="chat-body" data-id="img'+k+'" data-sender-role="customer"><div class="chat-item">'+inner+'</div></div>'));
+   }
   }
   ids.forEach((id,i)=>{
    const n=document.createElement('a');n.href='/'+oa+'/chat/'+id;n.textContent=['創業公司','顧問群組','測試企業'][i];
@@ -159,6 +173,14 @@ try{
  await expect.poll(()=>photos.evaluateAll(nodes=>nodes.every(n=>n.complete&&n.naturalWidth>0))).toBe(true);
  await expect(el('#rooms .room-card').last().locator('.face')).toHaveText('測');
  await expect(el('#thread-name')).toHaveText('創業公司');
+ for(const type of ['語音','影片','圖片','貼圖','營登.pdf'])await expect(el('#timeline')).toContainText(type);
+ expect(vision).toEqual([['img0',1,true,'1'],['img3',1,true,'1']]);
+ await expect(el('#timeline .attachment')).toHaveCount(3);
+ await el('#timeline .attachment').first().click();
+ await expect(el('dialog')).toBeVisible();
+ await expect(el('dialog')).toContainText('01234567');
+ expect(JSON.stringify(saved)).not.toMatch(/01234567|營登.pdf|data:image/);
+ await el('dialog button').click();
  const firstPhoto=await el('#thread-face img').getAttribute('src');
  expect(firstPhoto.startsWith('data:image/')).toBe(true);
  await el('#room-filter').fill('顧問');

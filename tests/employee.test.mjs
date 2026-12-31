@@ -108,7 +108,7 @@ test('floating assistant reuses a staff session and separates case review from p
  const {db,env,call,req}=setup(t);
  await setEmployee(req(root,data),env,actor,actor.id);
  const login=await call('auth/employee',data),cookie=login.headers.get('set-cookie').split(';')[0];
- const post=(extra={},c=cookie,origin='chrome-extension://'+'b'.repeat(32))=>entry.fetch(new Request(staffOrigin+'/api/staff-panel-session',{method:'POST',headers:{origin,cookie:c,'Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify({oa:'U49da51a4939ff030504d002cd688dd0b',room:'C'+'1'.repeat(32),action:'lookup',...extra})}),{WORKSPACE:{fetch:r=>worker.fetch(r,env)}});
+ const post=(extra={},c=cookie,origin='chrome-extension://'+'b'.repeat(32))=>entry.fetch(new Request(staffOrigin+'/api/staff-panel-session',{method:'POST',headers:{origin,cookie:c,'X-TSP-Document':extra.action==='vision'?'1':'0','Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify({oa:'U49da51a4939ff030504d002cd688dd0b',room:'C'+'1'.repeat(32),action:'lookup',...extra})}),{WORKSPACE:{fetch:r=>worker.fetch(r,env)}});
  assert.equal((await post({},'')).status,401);
  assert.equal((await post({},cookie,'https://chat.line.biz')).status,403);
  assert.equal((await post()).status,200);
@@ -169,7 +169,25 @@ test('floating assistant reuses a staff session and separates case review from p
  assert.ok(result.counts.every(v=>v.n===1));
  assert.ok(result.counts.some(v=>v.speaker==='署名未確認'));
  assert.equal(result.cases.find(v=>v.question==='流程').approved,0);
+ let calls=0;
+ env.QWEN_OPERATOR_ID=actor.operator_id;env.DASHSCOPE_API_KEY='fixture';
+ env.HTTP=async(url,init)=>{
+  calls++;
+  assert.match(url,/dashscope-intl/);
+  assert.equal(JSON.parse(init.body).model,'qwen-vl-plus');
+  return Response.json({choices:[{message:{content:JSON.stringify({'公司或商業名稱':'虛構公司','統一編號':'01234567','電話':'0911222333'})}}],usage:{prompt_tokens:30,completion_tokens:16,total_tokens:46}});
+ };
+ const page={room,action:'vision',page:1,message:'img1',image:'data:image/jpeg;base64,/9j/'+ 'A'.repeat(20000)};
+ assert.equal((await post({...page,image:'https://invalid.example'})).status,400);
+ assert.equal((await (await post(page)).json()).state,'ready');
+ assert.equal((await (await post(page)).json()).cached,true);
+ assert.equal(calls,1);
+ assert.deepEqual((await (await post({action:'documents',room})).json()).items[0].fields,{'公司或商業名稱':'虛構公司','統一編號':'01234567'});
+ assert.equal((await (await post({action:'documents'})).json()).items.length,0);
+ assert.doesNotMatch(await (await post({action:'library'})).text(),/虛構公司|01234567/);
  db.sqlite.exec('UPDATE platform_admin_grants SET active=0');
+ assert.equal((await post(page)).status,403);
+ assert.equal((await post({action:'documents',room})).status,403);
  assert.equal((await post({...create,room:'U'+'b'.repeat(32)})).status,403);
  assert.equal((await post({...auto,room:'U'+'b'.repeat(32)})).status,403);
  assert.equal((await post(history)).status,403);

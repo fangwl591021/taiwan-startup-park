@@ -25,3 +25,6 @@ reports/
 full-platform-source-report.json
 platform/runtime/migrations/
 docs/tutorial/
+
+extension/pdf*.mjs
+extension/PDFJS-LICENSE.txt

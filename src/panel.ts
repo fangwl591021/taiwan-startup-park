@@ -1,3 +1,4 @@
+import {privateDocument} from './document-vision.js';
 import type {Env} from './types.js';
 import {employeeActor,employeeLogin,employeeLogout,canManageStaff} from './employee.js';
 import {scope} from './crm.js';
@@ -8,15 +9,22 @@ export async function panelRoute(req:Request,env:Env,session=false){
  if(!/^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.get('origin')||'')||req.headers.get('x-requested-with')!=='tsp-panel')fail(403,'僅供客服外掛');
  if(!session&&!req.headers.has('x-tsp-panel'))return employeeLogin(req,env,true);
  const a=await employeeActor(req,env,!session),op=a.operator_id;
- const d=await body(req,['action','oa','room','query','person','answer','speaker','time','entries','displayName']);
+ const admin=await canManageStaff(env,a);
+ const upload=req.headers.get('x-tsp-document')==='1';
+ if(upload&&(!session||!admin))fail(403,'僅總管理員可解析文件');
+ const d=await body(req,upload?['action','room','oa','message','page','image']:['action','oa','room','query','person','answer','speaker','time','entries','displayName'],upload?2250000:16000);
+ if(upload&&d.action!=='vision')fail(400,'無效的文件操作');
  if(!session&&d.action==='logout')return employeeLogout(req,env,true);
  if(op!=='tsp-primary-operator')fail(403,'無權限');
  const s=scope(a);
  await requireModule(env,a,'crm');
- const admin=await canManageStaff(env,a);
  if(d.action==='me')return json({name:a.name,admin});
  if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||!/^[UCR][a-f0-9]{32}$/.test(d.room))fail(403,'請選擇台灣創業園聊天室');
  const key=await digest(d.oa+'|'+d.room);
+ if(d.action==='documents'||d.action==='vision'){
+  if(!session||!admin||(d.action==='vision'&&!upload))fail(403,'僅總管理員可查閱文件');
+  return privateDocument(env,a,key,d);
+ }
  if(d.action==='library'||d.action==='history'){
   if(!session||!admin)fail(403,'僅總管理員可匯入及核對歷史紀錄');
   const roster=(await stmt(env,'SELECT label FROM oa_roster WHERE operator_id=? ORDER BY label',op).all<{label:string}>()).results;
@@ -37,7 +45,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
    const mid=await digest(key+'|'+v.id);
    batch.push(stmt(env,'INSERT OR IGNORE INTO dialogue_replies VALUES(?,?,?,?,?,?)',op,key,mid,speaker,tm,now()));
    if(!v.query&&!v.answer)continue;
-   if(typeof v.query!=='string'||typeof v.answer!=='string'||!v.query.trim()||!v.answer.trim()||v.query.length>600||v.answer.length>800||/https?:|@|\d{6}|[身統分證帳]號|密碼|驗證碼|[A-Za-z][12]\d{8}/i.test(v.query+v.answer)){skipped++;continue;}
+   if(typeof v.query!=='string'||typeof v.answer!=='string'||!v.query.trim()||!v.answer.trim()||v.query.length>600||v.answer.length>800||/https?:|@|\d{6}|[身統分證帳]號|統一編號|身分證|負責人姓名|登記地址|密碼|驗證碼|[A-Za-z][12]\d{8}/i.test(v.query+v.answer)){skipped++;continue;}
    batch.push(stmt(env,'INSERT OR IGNORE INTO dialogue_cases VALUES(?,?,?,?,?,?,?,?,?,NULL)',await digest('case|'+mid),op,key,v.query,v.answer,speaker,tm,a.id,now()));
   }
   batch.push(audit(env,a,null,null,'dialogue_import',{room:key,replies:ids.size,skipped},true));
@@ -48,7 +56,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
   if(!session)fail(403,'請使用新版客服');
   const q=text(d.query,'問題',600),answer=text(d.answer,'回答',800);
   const speaker=text(d.speaker,'署名',56),tm=String(d.time||'').slice(0,36);
-  if(/https?:|@|\d{6}|[身統分證帳]號|電話|[A-Za-z][12]\d{8}/i.test(q+answer))fail(400,'請先移除聯絡資料與識別碼');
+  if(/https?:|@|\d{6}|[身統分證帳]號|統一編號|身分證|負責人姓名|登記地址|電話|[A-Za-z][12]\d{8}/i.test(q+answer))fail(400,'請先移除聯絡資料與識別碼');
   const id=await digest(JSON.stringify([op,key,q,answer,speaker,tm]));
   await env.DB.batch([stmt(env,'INSERT OR IGNORE INTO dialogue_cases VALUES(?,?,?,?,?,?,?,?,?,NULL)',id,op,key,q,answer,speaker,tm,a.id,now()),audit(env,a,null,null,'dialogue_submit',{id},true)]);
   return json({ok:true});

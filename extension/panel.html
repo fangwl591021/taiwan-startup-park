@@ -8,7 +8,7 @@
 <label>聊天室搜尋<input id="room-filter" type="search" placeholder="搜尋客戶、ID、訊息或客服"></label>
 <div class="filters"><button class="active" data-filter="all">全部</button><button data-filter="pending">待回覆</button><button data-filter="risk">高風險詞</button></div><div id="rooms"></div></aside>
 <div id="reader"><div class="reader-head"><i class="face" id="thread-face" hidden></i><div><h2 id="thread-name">選取聊天室</h2><small id="thread-id"></small></div><b id="thread-state"></b><input type="search" id="message-filter" placeholder="搜尋本對話"></div>
-<div class="scan-strip"><span id="batch-note"></span><button id="batch-main">背景掃描全部</button></div>
+<div class="scan-strip"><small>圖片及 PDF 送阿里雲辨識，依用量計費。文件僅總管理員可查，不匯入共用知識庫。</small><span id="batch-note"></span><button id="batch-main">背景掃描全部</button></div>
 <div class="notice">人工客服模式　·　只讀監控，署名依名單比對，風險詞需人工確認</div><div id="timeline"></div></div></div>
 <main><div id="metrics" hidden></div><section id="crm"><div class="row"><b id="room">確認目前對話…</b><button id="refresh">更新</button></div>
 <small id="uid"></small>
@@ -18,4 +18,4 @@
 <section id="stats" hidden><h2>客服回覆統計</h2><small>已掃描的聊天室 · 每則回覆只計一次 · 署名不代表授權身分</small><div id="totals"></div></section>
 <section id="web"><h2>官網知識庫</h2><div class="row"><input id="kb-query" type="search" placeholder="搜尋費用、地區或服務" aria-label="搜尋官網"><button id="kb-clear">清除</button></div><select id="kb-category" aria-label="分類"><option value="">全部分類</option></select><small id="kb-count"></small><div id="kb-results"></div></section>
 <section id="draft"><h2>人工回覆草稿</h2><textarea rows="4" placeholder="僅供複製，切換對話即清除"></textarea><p id="warning"></p><button id="copy" class="primary">複製草稿</button><small id="copied"></small></section>
-<button id="reload">重新整理面板</button></main><script src="lookup.js"></script><script src="panel.js"></script></html>
+<button id="reload">重新整理面板</button></main><script src="lookup.js"></script><script src="media.js"></script><script src="panel.js"></script></html>

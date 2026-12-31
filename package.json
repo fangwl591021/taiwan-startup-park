@@ -20,6 +20,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
+    "pdfjs-dist": "6.5.438",
     "typescript": "5.9.3",
     "wrangler": "4.177.0"
   }

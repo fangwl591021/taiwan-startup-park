@@ -4,9 +4,9 @@ export const json=(d:unknown,status=200)=>Response.json(d,{status});
 export function role(a:Actor,roles:string[]){if(!roles.includes(a.role))fail(403,'沒有此操作權限');}
 export function text(v:unknown,label:string,max=300,empty=false){if(typeof v!=='string'||v.length>max||(!empty&&!v.trim()))fail(400,label+'格式不正確');return (v as string).trim();}
 export function version(v:unknown){if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1)fail(400,'版本格式不正確');return v as number;}
-export async function body(req:Request,keys:string[]){
+export async function body(req:Request,keys:string[],limit=16000){
  if(!req.headers.get('content-type')?.includes('application/json'))fail(415,'請使用 JSON');
- const raw=await req.text();if(raw.length>16000)fail(413,'內容過長');
+ const raw=await req.text();if(raw.length>limit)fail(413,'內容過長');
  let d:Record<string,unknown>;try{d=JSON.parse(raw);}catch{return fail(400,'JSON 格式錯誤');}
  if(!d||typeof d!=='object'||Array.isArray(d)||Object.keys(d).some(k=>!keys.includes(k)))fail(400,'包含不允許的欄位');return d;
 }

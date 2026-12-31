@@ -1,8 +1,10 @@
-import {readFile,writeFile} from 'node:fs/promises';
+import {readFile,writeFile,copyFile} from 'node:fs/promises';
 import {crc32} from 'node:zlib';
 
 // A stored ZIP with a fixed file list. Never include local settings or tests.
-const files=['manifest.json','worker.js','bridge.js','panel.html','panel.js','lookup.js','reference.json','panel.css','chat-demo.html','chat-demo.js'];
+const vendor=['pdf.min.mjs','pdf.worker.min.mjs','pdf.renderer.min.mjs','PDFJS-LICENSE.txt'];
+for(const name of vendor)await copyFile('node_modules/pdfjs-dist/'+(name.endsWith('.txt')?'LICENSE':'build/'+name),'extension/'+name);
+const files=[...vendor,'media.js','manifest.json','worker.js','bridge.js','panel.html','panel.js','lookup.js','reference.json','panel.css','chat-demo.html','chat-demo.js'];
 const local=[],directory=[];
 let offset=0;
 for(const file of files){
