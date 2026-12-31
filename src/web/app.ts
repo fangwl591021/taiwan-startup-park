@@ -80,8 +80,51 @@ const readCache=new Map<string,{until:number;data:any}>();
 const pendingReads=new Map<string,{epoch:number;promise:Promise<any>}>();
 const READ_TTL=15000;
 function clearReads(){readEpoch++;readCache.clear();pendingReads.clear();}
+class LoginRequired extends Error {
+ constructor(){super('登入已失效，請重新登入工作台。');}
+}
+let locked=false;
+function showReconnect(expired:boolean,message:string){
+ if(expired){
+  locked=true;viewRevision++;clearReads();workspaces.reset('');analysis.reset();
+  dialog.close();
+ }
+ root.innerHTML='<main class="login"><div class="brand-mark">園</div><h1>'+(expired?'請重新登入':'工作台連線中斷')+'</h1><p role="alert">'+e(message)+'</p><button class="primary" data-action="reconnect">'+(expired?'重新登入工作台':'重新載入工作台')+'</button></main>';
+}
+async function requestJSON(path:string,method:string,data:Row|undefined,epoch:number){
+ const read=method==='GET';
+ for(let attempt=0;;attempt++){
+  if(locked)throw new LoginRequired();
+  if(read&&epoch!==readEpoch)throw new DOMException('資料已更新','AbortError');
+  // Access redirects are opaque in fetch. Only a top-level navigation can complete sign-in.
+  const controller=new AbortController();
+  const timer=read?setTimeout(()=>controller.abort(),20000):undefined;
+  try{
+   const response=await fetch('/api'+path,{method,redirect:'manual',cache:'no-store',signal:controller.signal,
+    headers:read?{}:{'Content-Type':'application/json','X-Requested-With':'tsp'},...(data?{body:JSON.stringify(data)}:{})});
+   if(response.type==='opaqueredirect'||(response.status===401&&me)){
+    if(epoch===readEpoch)showReconnect(true,'登入已過期或需要重新驗證。重新登入後，請先確認剛才的操作是否已完成。');
+    throw new LoginRequired();
+   }
+   if(read&&attempt===0&&[502,503,504].includes(response.status)&&!response.headers.has('Retry-After')){
+    await response.body?.cancel();
+   }else{
+    if(!response.headers.get('content-type')?.includes('application/json'))throw new Error('伺服器未回傳工作台資料，請重新載入工作台。');
+    const value=await response.json();
+    if(!response.ok){if(response.status===401||response.status===403)clearReads();throw new Error(value.error||'操作失敗');}
+    return value;
+   }
+  }catch(error){
+   if(!(error instanceof TypeError)&&!(error instanceof DOMException&&error.name==='AbortError'))throw error;
+   if(!read)throw new Error('連線中斷，無法確認操作結果。請先查詢最新紀錄，避免重複送出。');
+   if(attempt||!navigator.onLine)throw new Error(navigator.onLine?'無法連上工作台，請重試。若仍無法連線，請重新載入工作台。':'網路已中斷，請恢復連線後重試。');
+  }finally{clearTimeout(timer);}
+  await new Promise(resolve=>setTimeout(resolve,400));
+ }
+}
 async function api(path:string,method='GET',data?:Row):Promise<any>{
  const reading=method==='GET';
+ if(locked)throw new LoginRequired();
  if(!reading)clearReads();
  const epoch=readEpoch;
  if(reading){
@@ -90,9 +133,8 @@ async function api(path:string,method='GET',data?:Row):Promise<any>{
  }
  const task=(async()=>{
   try{
-   const response=await fetch('/api'+path,{method,headers:reading?{}:{'Content-Type':'application/json','X-Requested-With':'tsp'},...(data?{body:JSON.stringify(data)}:{})});
-   const value=await response.json();
-   if(!response.ok){if(response.status===401||response.status===403)clearReads();throw new Error(value.error||'操作失敗');}
+   const value=await requestJSON(path,method,data,epoch);
+   if(locked)throw new LoginRequired();
    if(reading){
     if(epoch!==readEpoch)throw new DOMException('資料已更新','AbortError');
     readCache.delete(path);while(readCache.size>=48)readCache.delete(readCache.keys().next().value!);readCache.set(path,{until:Date.now()+READ_TTL,data:value});
@@ -185,13 +227,25 @@ async function loginScreen(){
 }
 async function start(){
  try{me=await api('/me');systemView=me.platform_access&&(me.role==='platform_admin'||new URL(location.href).searchParams.get('workspace')==='platform');page=systemView?(['line-login','line-account'].includes(new URL(location.href).searchParams.get('section')||'')?'system-login':'system-overview'):'dashboard';if(me.role==='business_admin')page='platform-workspaces';[staff,workspaceModules]=['platform_admin','business_admin'].includes(me.role)?[[],[]]:await Promise.all([api('/staff'),api('/workspace/modules').then(r=>r.modules)]);root.innerHTML='';await refresh();}
- catch(err){if(me&&me.role==='business_admin'){root.innerHTML='<main class="login"><h1>此角色尚未開放工作台</h1><p>目前不提供跨業者存取。</p><button data-action="logout">登出</button></main>';}else if(me?.platform_access){root.innerHTML='<main class="login"><h1>系統後台暫時無法載入</h1><p>'+e((err as Error).message)+'</p><button data-action="access-login">重新登入</button><button data-action="logout">登出</button></main>';}else await loginScreen();}
+ catch(err){if(locked)return;if(me&&me.role==='business_admin'){root.innerHTML='<main class="login"><h1>此角色尚未開放工作台</h1><p>目前不提供跨業者存取。</p><button data-action="logout">登出</button></main>';}else if(me?.platform_access){root.innerHTML='<main class="login"><h1>系統後台暫時無法載入</h1><p>'+e((err as Error).message)+'</p><button data-action="access-login">重新登入</button><button data-action="logout">登出</button></main>';}else await loginScreen();}
 }
 async function refresh(force=false){
  if(force)clearReads();
- try{if(await loadPageData())render();}catch(err){if((err as Error).name==='AbortError')return;render(true);document.querySelector('#content')!.innerHTML=empty('功能暫時無法開啟',(err as Error).message);}
+ const revision=viewRevision+1;
+ try{if(await loadPageData())render();}catch(err){pageError(err,revision);}
+}
+function pageError(error:unknown,revision:number,selector='#content'){
+ if(locked||revision!==viewRevision||(error as Error).name==='AbortError')return;
+ if(!root.querySelector('#content'))render(true);
+ const target=root.querySelector(selector);
+ if(target)target.innerHTML=empty('暫時無法載入資料',(error as Error).message,'<button class="primary" data-action="refresh">重試載入</button> <button data-action="reconnect">重新載入工作台</button>');
+}
+function loadPanel(task:Promise<void>,selector?:string){
+ const revision=viewRevision,chat=selectedChat;
+ void task.catch(error=>{if(selector!=='#chat-detail'||chat===selectedChat)pageError(error,revision,selector);});
 }
 function render(loading=false){
+ if(locked)return;
  if(systemView){renderPlatform(loading);return;}
  const enabled=(key:string)=>workspaceModules.some(m=>m.key===key&&m.enabled);
  const nav=me.role==='business_admin'?[['platform-workspaces','▤','企業工作區']]:[['platform-workspaces','▤','平台工作區'],['dashboard','▦','總覽'],...(seller()&&enabled('crm')?[['visitors','','來客問卷與分析']]:[]),...(owner()&&enabled('monitor')?[['review','','防弊核查']]:[]),...(salesView()?[['pipeline','↗','成交追蹤']]:[]),['tenants','▤','租戶管理'],...(chatView()?[['chat','◌','工作聊天室'],...(enabled('crm')?[['crm','♙','會員 CRM']]:[]),...(enabled('templates')?[['templates','▣','模板中心']]:[])]:[]),...(owner()?[...(enabled('line_hub')&&enabled('crm')?[['line-hub','⇄','LINE OA 工作台']]:[]),['modules','⚙','模組管理'],['catalog','▣','據點與方案'],['activity','≡','操作歷程'],['staff','♙','操作人員'],['line-settings','⇄','LINE OA 串接'],['integrations','⇄','整合中心'],...(enabled('monitor')?[['risk','◇','聊天室 AI 監控']]:[])]:[])];
@@ -220,14 +274,14 @@ function render(loading=false){
  if(page==='dashboard')content.innerHTML=dashboard();
  if(page==='pipeline')content.innerHTML=pipeline();
  if(page==='tenants')content.innerHTML=tenantList();
- if(page==='chat'){content.innerHTML=chatShell();void loadChat();}
- if(page==='activity')void renderActivity();
+ if(page==='chat'){content.innerHTML=chatShell();if(chats.length)loadPanel(loadChat(),'#chat-detail');}
+ if(page==='activity')loadPanel(renderActivity());
  if(page==='staff')content.innerHTML=staffPage();
- if(page==='catalog')void renderCatalog();
+ if(page==='catalog')loadPanel(renderCatalog());
  if(workspaces.pages[page])content.innerHTML=workspaces.render(page,workspaceData);
- if(page==='integrations')void renderIntegrations();
- if(page==='line-settings')void renderLineSettings();
- if(page==='operations')void renderOperations();
+ if(page==='integrations')loadPanel(renderIntegrations());
+ if(page==='line-settings')loadPanel(renderLineSettings());
+ if(page==='operations')loadPanel(renderOperations());
 }
 function headingActions(){
  if(seller()&&['dashboard','pipeline','chat'].includes(page))return '<button class="primary" data-action="new">＋ 建立案件</button>';
@@ -338,7 +392,7 @@ function chatShell(){
 }
 async function loadChat(){
  if(!selectedChat)return;
- const id=selectedChat;const [rows,status]=await Promise.all([api('/conversations/'+id+'/messages'),api('/conversations/'+id+'/line-status')]);chatLine=status;if(id!==selectedChat||page!=='chat')return;
+ const id=selectedChat;const [rows,status]=await Promise.all([api('/conversations/'+id+'/messages'),api('/conversations/'+id+'/line-status')]);if(id!==selectedChat||page!=='chat')return;chatLine=status;
  const c=chats.find(c=>c.id===id)!;const target=document.querySelector('#chat-detail');if(!target)return;
  target.innerHTML='<div class="chat-heading"><div><h2>'+e(c.business_name)+'</h2><small>案件負責人：'+e(c.owner_name)+' · 首次接洽：'+e(staff.find(s=>s.id===c.first_agent_id)?.name||(me.demo?'尚無成功模擬回覆':'尚無 API 接受的回覆'))+'</small></div>'+badge(me.demo?'LINE 尚未串接':chatLine.send_enabled?'LINE API 已設定':chatLine.bound?'LINE 外送未啟用':'LINE 尚未綁定',chatLine.send_enabled?'green':'amber')+'<button class="text-button" data-action="refresh">更新訊息</button></div><p class="chat-notice">'+(me.demo?'本地訊息模擬，不會送到 LINE。':'API 接受不代表送達或已讀；狀態不明請重試原訊息，勿另建相同回覆。')+' 原生 OA 後台與私人通訊無法在此歸屬操作者。</p><div class="messages">'+(rows.length?rows.map((m:Row)=>'<article class="message '+(m.direction==='out'?'out':'')+'"><div class="message-meta">'+e(m.actor_name||(m.connection_id?'LINE 客戶':'虛構客戶'))+' · '+e(date(m.created_at))+'</div><div class="bubble">'+e(m.status==='removed'?'此訊息已由客戶收回':m.body)+'</div><small>'+e(m.source==='human'?'人工回覆':m.connection_id?'LINE 客戶':'客戶示範')+' · '+e(({simulated:'本地模擬完成，未發送至 LINE',failed:m.connection_id?'LINE 發送失敗':'模擬發送失敗',received_demo:'示範接收資料',received:'LINE 訊息',removed:'已收回',queued:'等待發送',sending:'發送中',accepted:'LINE API 已接受，非送達或已讀',unknown:'結果未知，請核查或重試原訊息',blocked:'設定或權限變更，已阻擋'} as Row)[m.status])+'</small>'+(['failed','unknown'].includes(m.status)&&m.actor_id===me.id?'<button data-retry="'+e(m.id)+'">'+(m.connection_id?'重試原訊息':'重試模擬')+'</button>':'')+'</article>').join(''):empty('尚無訊息','可使用下方表單模擬回覆。'))+'</div><form id="message-form" class="composer"><label class="sr-only" for="message-body">回覆內容</label><textarea id="message-body" name="body" required maxlength="2000" placeholder="'+(me.demo?'輸入工作回覆（本地模擬）':'輸入回覆內容')+'"></textarea><div>'+(me.demo?'<label class="checkbox"><input type="checkbox" name="simulate_failure">模擬失敗</label>':'<span class="muted">將以目前個人帳號留下紀錄</span>')+'<button class="primary" type="submit" '+(!me.demo&&!chatLine.send_enabled?'disabled':'')+'>'+(me.demo?'模擬回覆':'送出 LINE 訊息')+'</button></div><p class="form-error" role="alert"></p></form>';
 }
@@ -418,7 +472,7 @@ document.addEventListener('change',event=>{
   const months=({monthly:1,annual:12,two_year:24} as Row)[target.value];
   if(start&&months)(form.elements.namedItem('ends_on') as HTMLInputElement).value=calendarEnd(start,months);
  }
- if(target.id==='operations-business'){opsBusiness=target.value;void renderOperations();}
+ if(target.id==='operations-business'){opsBusiness=target.value;loadPanel(renderOperations());}
  if(target.id==='business-select'){
   const box=document.querySelector<HTMLElement>('#new-business')!;box.hidden=!!target.value;
   box.querySelectorAll<HTMLInputElement>('input[name="business_name"],input[name="contact_name"]').forEach(i=>i.required=!target.value);
@@ -507,7 +561,10 @@ document.addEventListener('submit',async event=>{
 });
 document.addEventListener('click',async event=>{
  const target=(event.target as HTMLElement).closest<HTMLElement>('button,a');if(!target)return;
- const d=target.dataset;try{
+ const d=target.dataset;
+ if(d.action==='reconnect'){location.reload();return;}
+ if(locked)return;
+ try{
  if(d.jump){
   const panel=document.getElementById('due-'+d.jump);
   panel?.querySelector<HTMLButtonElement>('[aria-expanded="false"]')?.click();
@@ -524,7 +581,7 @@ document.addEventListener('click',async event=>{
  if(d.platformPage){platformOffset=Math.max(0,platformOffset+(d.platformPage==='next'?50:-50));await refresh();return;}
  if(d.tenantContract){opsBusiness=d.tenantContract;opsTab='contracts';dialog.close();page='operations';render(true);await refresh();await renderOperations();if(opsData?.business.id===opsBusiness&&seller())await showOpsForm('contract');}
  if(d.operations){opsBusiness=d.operations;opsTab='overview';dialog.close();page='operations';render(true);await refresh();}
- if(d.opsTab){opsTab=d.opsTab;void renderOperations();}
+ if(d.opsTab){opsTab=d.opsTab;loadPanel(renderOperations());}
  if(d.mailLine)await showMailLineForm(d.mailLine);
  if(d.mailPreview)await showMailPreview(d.business!,d.mailPreview);
  if(d.lineNew)showLineSettingsForm();
@@ -553,7 +610,7 @@ document.addEventListener('click',async event=>{
  if(d.listPage){const kind=d.listPage;if(d.direction==='next'&&listMeta[kind]?.next_cursor){listCursors[kind][listIndex[kind]+1]=listMeta[kind].next_cursor;listIndex[kind]++;}else if(d.direction==='previous'&&listIndex[kind]>0)listIndex[kind]--;render(true);await refresh();}
  if(d.opp)await showOpportunity(d.opp);
  if(d.tenant)await showTenant(d.tenant);
- if(d.chat){selectedChat=d.chat;render();}
+ if(d.chat){viewRevision++;selectedChat=d.chat;render();}
  if(d.upsell)await newOpportunity(d.upsell);
  if(d.win){target.setAttribute('disabled','');await api('/opportunities/'+d.win+'/win','POST',{version:Number(d.version)});dialog.close();page='tenants';await refresh();toast('已成交並轉為租戶；功能仍未開通');}
  if(d.module){await api('/businesses/'+d.business+'/services','POST',{module:d.module});await refresh();await showTenant(d.business!);toast('需求已保存，目前仍未開通');}
@@ -566,7 +623,7 @@ document.addEventListener('click',async event=>{
  }catch(err){toast((err as Error).message);target.removeAttribute('disabled');}
 });
 window.addEventListener('unhandledrejection',event=>{event.preventDefault();if(event.reason?.name==='AbortError')return;toast(event.reason?.message||'載入失敗，請重新整理');});
-void start().catch(err=>{root.innerHTML='<main class="login"><h1>暫時無法載入</h1><p>'+e(err.message)+'</p><p>請重新整理頁面後再試。</p></main>';});
+void start().catch(err=>{if(!locked)showReconnect(false,err.message);});
 
 
 async function renderLineSettings(){
@@ -576,7 +633,7 @@ async function renderLineSettings(){
  try{
   const state=await api('/line/settings');if(page!=='line-settings')return;lineSettings=state;
   target.innerHTML='<section class="panel line-settings-panel"><div class="panel-heading"><h2>業者 LINE OA 串接設定</h2><button class="primary" data-line-new="1" '+(!state.storage_ready?'disabled':'')+'>＋ 新增業者 OA</button></div><p class="panel-description">此處連接借址業者自己的 OA，用於接收來客、分派案件與租戶收件通知準備。租戶付費租用自己的 OA 是後續數位服務。</p><p class="line-setting-notice">'+e(state.note)+'</p>'+(!state.storage_ready?'<p class="line-setting-notice">'+e(state.simulation?'目前為獨立測試區，不接受真實 LINE 憑證；請從側欄返回正式工作台。':'此環境安全保存尚未就緒，不能輸入或保存 LINE 憑證。')+'</p>':'')+(state.connections.length?'<div class="line-settings-list">'+state.connections.map((c:Row)=>'<article class="line-settings-row"><div class="line-settings-row-heading"><h3>'+e(c.name||c.id)+'</h3><div>'+badge(c.enabled?'接收開啟':'接收停用',c.enabled?'green':'')+badge(c.last_webhook_at?'已驗簽接收':'Webhook 尚待確認',c.last_webhook_at?'green':'amber')+badge('推播未啟用','amber')+'</div></div><p>Channel '+e(c.channel_id)+' · Provider '+e(c.provider_id)+'</p><p>憑證：'+(c.signature_configured&&c.token_configured?'已保存，不回顯':'待補齊／無法讀取')+' · Token 最後確認：'+e(c.verified_at?date(c.verified_at):'尚未確認')+'</p><p>Webhook 最後驗簽：'+e(c.last_webhook_at?date(c.last_webhook_at):'尚無成功接收')+'</p>'+(c.webhook_url?'<label>此 OA 的 Webhook 網址<div class="webhook-field"><input readonly id="webhook-'+e(c.id)+'" value="'+e(c.webhook_url)+'"><button data-copy-webhook="webhook-'+e(c.id)+'">複製網址</button></div></label>':'')+'<div class="ops-actions"><button data-line-edit="'+e(c.id)+'" '+(!state.storage_ready?'disabled':'')+'>編輯設定／更換憑證</button><button data-line-check="'+e(c.id)+'" data-version="'+c.version+'" '+(!state.storage_ready?'disabled':'')+'>確認憑證連線</button><button data-line-status="'+e(c.id)+'" '+(!state.storage_ready?'disabled':'')+'>'+(c.enabled?'停用接收':'啟用接收')+'</button></div></article>').join('')+'</div>':empty('尚無業者 OA 設定','新增後將產生專屬 Webhook 網址；保存不等於已收到 LINE 訊息。'))+'</section><section class="panel line-setup-help"><div class="panel-heading"><h2>串接步驟</h2></div><ol><li>在 <a href="https://manager.line.biz/" target="_blank" rel="noopener">LINE Official Account Manager</a> 啟用 Messaging API，並確認使用正確 Provider。</li><li>在 <a href="https://developers.line.biz/console/" target="_blank" rel="noopener">LINE Developers Console</a> 取得 Provider ID、Channel ID、Channel secret 及長期 Channel access token，再於本頁新增 OA。</li><li>複製保存後產生的 Webhook 網址，貼到該 Channel 的 Messaging API 設定；按 Verify，再開啟 Use webhook。</li><li>用客戶 LINE 加入業者 OA，傳一則文字；回本頁重新整理，確認「已驗簽接收」，再到整合中心分派來客或綁定租戶收件聯絡人。</li></ol><p>「確認憑證連線」只查驗 Token 與 OA 資訊，不發送訊息，也不能取代 Webhook 接收驗收。一般 LINE ID 不填在此處。</p><div class="ops-actions"><button data-action="refresh">重新整理設定</button><button data-page="integrations">前往整合中心 →</button></div></section>';
- }catch(error){if(page==='line-settings')target.innerHTML=empty('設定載入失敗',String((error as Error).message));}
+ }catch(error){if(page==='line-settings')throw error;}
 }
 function showLineSettingsForm(id?:string){
  if(!owner()||!lineSettings.storage_ready)return;

@@ -1,4 +1,5 @@
-import { cp, mkdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 await mkdir('dist/public', {recursive:true});
 await cp('public', 'dist/public', {recursive:true});
 await cp('dist/web/app.js', 'dist/public/app.js');
@@ -9,3 +10,16 @@ console.log('Built Worker and responsive dashboard. No deployment performed.');
 await cp('dist/web/platform-workspaces.js','dist/public/platform-workspaces.js');
 await cp('dist/web/workbench.js','dist/public/workbench.js');
 for(const name of ['survey','intake','insights'])await cp('dist/web/'+name+'.js','dist/public/'+name+'.js');
+
+// Refresh the entire dashboard module graph together when a release changes.
+const modules=['app','line-workspace','monitor-console','platform-workspaces','workbench','intake','insights'];
+const hash=createHash('sha256');
+for(const file of ['app.css',...modules.map(name=>name+'.js')])hash.update(await readFile('dist/public/'+file));
+const version=hash.digest('hex').slice(0,16);
+for(const name of ['index.html',...modules.map(name=>name+'.js')]){
+ const file='dist/public/'+name;
+ const source=await readFile(file,'utf8');
+ const updated=name==='index.html'?source.replace(/\/app\.(?:css|js)"/g,path=>path.slice(0,-1)+'?v='+version+'"')
+  :source.replace(/(from ['"]\.\/[\w-]+\.js)(['"])/g,'$1?v='+version+'$2');
+ await writeFile(file,updated);
+}
