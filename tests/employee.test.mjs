@@ -5,6 +5,14 @@ import worker from '../dist/worker.js';
 import entry from '../platform/runtime/staff-entry.mjs';
 import {setEmployee,staffOrigin} from '../dist/employee.js';
 import {passwordHash,passwordCheck} from '../platform/runtime/password.mjs';
+import {pbkdf2Sync} from 'node:crypto';
+test('employee verifier matches six sequential Worker-compatible stages',()=>{
+ const salt=crypto.randomUUID(),input=crypto.randomUUID();
+ let key=input;
+ for(let i=0;i<6;i++)key=pbkdf2Sync(key,salt,100000,32,'sha256');
+ assert.equal(passwordHash(input,salt),key.toString('hex'));
+ assert.equal(passwordCheck(input+'x',salt,key.toString('hex')),false);
+});
 const root='https://taiwan-startup-park.fangwl591021.workers.dev';
 const actor={id:'tsp-primary-owner',operator_id:'tsp-primary-operator',role:'operator_owner',active:1};
 const password=crypto.randomUUID(),data={username:'super',password};
