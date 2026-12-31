@@ -13,6 +13,12 @@ test('employee verifier matches six sequential Worker-compatible stages',()=>{
  assert.equal(passwordHash(input,salt),key.toString('hex'));
  assert.equal(passwordCheck(input+'x',salt,key.toString('hex')),false);
 });
+test('staff site accepts the canonical demo URL after the HTML asset redirect',async()=>{
+ for(const path of ['/chat-demo','/chat-demo.html','/chat-demo.js','/panel.css']){
+  const response=await entry.fetch(new Request(staffOrigin+path),{WORKSPACE:{fetch:()=>new Response('asset')}});
+  assert.equal(response.status,200);
+ }
+});
 const root='https://taiwan-startup-park.fangwl591021.workers.dev';
 const actor={id:'tsp-primary-owner',operator_id:'tsp-primary-operator',role:'operator_owner',active:1};
 const password=crypto.randomUUID(),data={username:'super',password};
