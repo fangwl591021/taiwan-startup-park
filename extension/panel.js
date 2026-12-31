@@ -280,12 +280,38 @@ $('#go-stats').onclick=()=>display('stats');
 $('#go-library').onclick=()=>display('archive');
 
 let room='',generation=0,stamp='',checking=false,request=0;
+const subjects=[
+ ['商業文件核對',/營登文件|商業文件|核准函|登記表/],['押金管理費',/押金|管理費/],['租約與續約',/續約|租約|租期|解約/],
+ ['跨縣市遷址',/遷址|遷移/],['信件轉寄',/信件|轉寄|包裹/],['簽約流程',/簽約|合約/],
+ ['初次詢價',/價格|費用|多少錢|報價|月租/],['據點查詢',/據點|地區|地點/],['申請流程',/申請|流程/],['借址營登',/借址|營登|登記/]
+];
+const subject=$('#subject'),hintButton=$('#hint'),tip=$('#tip');
+for(const [name] of subjects)subject.add(new Option(name,name));
+let hintRev=0,latestQuestion='',manualSubject=false;
+function resetHint(){
+ hintRev++;tip.textContent='只將所選主題送至阿里雲，供內部參考。';
+ hintButton.disabled=!subject.value||!room;
+}
+subject.onchange=()=>{manualSubject=true;resetHint();};
+hintButton.onclick=async()=>{
+ if(!subject.value||!room||runner||hintButton.disabled)return;
+ const token=++hintRev,uid=room,query=subject.value;
+ hintButton.disabled=true;tip.textContent='正在整理處理重點…';
+ try{
+  const reply=await send({action:'hint',room:uid,query});
+  const ctx=await send({action:'context'});
+  if(token!==hintRev||ctx?.room!==uid||room!==uid)return;
+  tip.textContent=reply?.hint||reply?.error||'請確認總管理員登入狀態。';
+ }catch{if(token===hintRev)tip.textContent='無法取得建議，仍可手動編寫草稿。';}
+ finally{if(token===hintRev)hintButton.disabled=false;}
+};
 function wipe(){
+ subject.value='';manualSubject=false;latestQuestion='';resetHint();
  closeMedia();
  generation++;resetScan();request++;pairs=[];$('#signatures').textContent=$('#dialogues').textContent=$('#review-status').textContent=$('#dialog-filter').value='';$('#kb-query').value=$('#kb-category').value='';$('#kb-query').dispatchEvent(new Event('input'));
  $('#find').hidden=true;$('#find').reset();
  $('#customer').replaceChildren();$('#results').replaceChildren();
- $('#status').textContent='';$('main section:last-of-type textarea').value='';$('#copied').textContent='';$('#warning').textContent='';
+ $('#status').textContent='';$('#draft textarea').value='';$('#copied').textContent='';$('#warning').textContent='';
 }
 function switchNow(){
  wipe();stamp='';room='';$('#uid').textContent='';$('#room').textContent='確認目前對話…';
@@ -381,8 +407,8 @@ $('#reload').onclick=()=>{
  if((batch||running||$('#draft textarea').value)&&!confirm('重新整理會停止本輪掃描並清除草稿，確定繼續？'))return;
  shutdown(false);location.reload();
 };
-$('main section:last-of-type textarea').oninput=()=>{$('#copied').textContent='';$('#warning').textContent=/私[人下]|加我|轉帳|匯款|09[\d -]{8,}/.test($('main section:last-of-type textarea').value)?'請核對聯絡及收款資訊，僅使用公司核准的管道。':'';};
-$('#copy').onclick=async()=>{if(!$('main section:last-of-type textarea').value)return;try{await navigator.clipboard.writeText($('main section:last-of-type textarea').value);$('#copied').textContent='已複製，請核對收件人後手動發送。';}catch{$('main section:last-of-type textarea').select();$('#copied').textContent='請按 Ctrl+C';}};
+$('#draft textarea').oninput=()=>{$('#copied').textContent='';$('#warning').textContent=/私[人下]|加我|轉帳|匯款|09[\d -]{8,}/.test($('#draft textarea').value)?'請核對聯絡及收款資訊，僅使用公司核准的管道。':'';};
+$('#copy').onclick=async()=>{if(!$('#draft textarea').value)return;try{await navigator.clipboard.writeText($('#draft textarea').value);$('#copied').textContent='已複製，請核對收件人後手動發送。';}catch{$('#draft textarea').select();$('#copied').textContent='請按 Ctrl+C';}};
 function onRoom(e){if(e.source===parent&&e.origin==='https://chat.line.biz'&&e.data==='room-change'&&live())switchNow();}
 window.addEventListener('message',onRoom);
 window.addEventListener('pagehide',shutdown,{once:true});
@@ -526,6 +552,14 @@ async function scan(manual=false,inside=false){
   if(rev!==generation)return;
   const changed=profileChanged||list.some(r=>!rows.has(r.id)||rows.get(r.id).name!==r.name);
   collect(list);
+  if(!runner){
+   const last=list.findLast(r=>r.role==='customer');
+   if(last&&last.id!==latestQuestion){
+    latestQuestion=last.id;
+    if(!manualSubject)subject.value=subjects.find(([,re])=>re.test(last.text))?.[0]||'';
+    resetHint();
+   }
+  }
   if(!library){started=true;threads.clear();directory.clear();renderList();renderThread();organize();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}
   if(!runner){
    if(changed||manual||!started){organize();keepThread();}

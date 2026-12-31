@@ -88,14 +88,14 @@ async function handle(msg,id){
   displayName=contact.displayName||'';
   if(auto&&!displayName&&msg.verifiedRoom===room&&typeof msg.listName==='string'&&msg.listName.length<=100&&!/[…]|\.\.\.|[\r\n]/.test(msg.listName)&&msg.listName!==room)displayName=msg.listName.trim();
  }
- if(!['autoCreate','create','lookup','search','link','unlink','case','history','library','documents','vision'].includes(msg.action))return {error:'未開放此功能'};
+ if(!['autoCreate','create','lookup','search','link','unlink','case','history','library','documents','vision','hint'].includes(msg.action))return {error:'未開放此功能'};
  const body={action:msg.action,oa:m[1],room,displayName:displayName||undefined,entries:msg.entries,query:msg.query,person:msg.person,answer:msg.answer,speaker:msg.speaker,time:msg.time};
  if(msg.action==='vision')Object.assign(body,{message:msg.message,page:msg.page,image:msg.image});
  return request(body);
 }
 async function request(body){
  const vision=body.action==='vision';
- const res=await fetch(site+'/api/staff-panel-session',{method:'POST',headers:{...(vision?{'X-TSP-Document':'1'}:{}),'Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify(body),cache:'no-store',credentials:'include',redirect:'error',signal:AbortSignal.timeout(vision?50000:15000)});
+ const res=await fetch(site+'/api/staff-panel-session',{method:'POST',headers:{...(vision?{'X-TSP-Document':'1'}:{}),'Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify(body),cache:'no-store',credentials:'include',redirect:'error',signal:AbortSignal.timeout(vision?50000:body.action==='hint'?24000:15000)});
  if(res.status===401)return {expired:true};
  const data=await res.json();
  return res.ok?data:{error:data.error||'未能取得資料'};

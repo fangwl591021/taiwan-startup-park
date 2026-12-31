@@ -185,7 +185,16 @@ test('floating assistant reuses a staff session and separates case review from p
  assert.deepEqual((await (await post({action:'documents',room})).json()).items[0].fields,{'公司或商業名稱':'虛構公司','統一編號':'01234567'});
  assert.equal((await (await post({action:'documents'})).json()).items.length,0);
  assert.doesNotMatch(await (await post({action:'library'})).text(),/虛構公司|01234567/);
+ const hint={action:'hint',room,query:'申請流程'};
+ assert.equal((await post({...hint,query:'客戶自由文字'})).status,400);
+ env.HTTP=async(url,init)=>{
+  const payload=JSON.parse(init.body);
+  assert.deepEqual(JSON.parse(payload.messages[1].content),{topic:'申請流程'});
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({hint:'確認申請階段'})}}]});
+ };
+ assert.equal((await (await post(hint)).json()).hint,'確認申請階段');
  db.sqlite.exec('UPDATE platform_admin_grants SET active=0');
+ assert.equal((await post(hint)).status,403);
  assert.equal((await post(page)).status,403);
  assert.equal((await post({action:'documents',room})).status,403);
  assert.equal((await post({...create,room:'U'+'b'.repeat(32)})).status,403);

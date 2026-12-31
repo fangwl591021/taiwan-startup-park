@@ -12,7 +12,7 @@ export function redact(s:string){
   .replace(/(?:\+?\d[\s().-]*){6,}/g,'[號碼]').replace(/(?:@|(?:LINE|賴)\s*(?:ID)?\s*[:：]?\s*)[\w.-]{3,}/gi,'[帳號]')
   .replace(/[a-z0-9_-]{8,}/gi,'[識別碼]').slice(0,600);
 }
-export async function qwen(env:Env,a:Actor,feature:'review'|'survey'|'report',task:string,data:unknown){
+export async function qwen(env:Env,a:Actor,feature:'review'|'survey'|'report'|'staff_hint',task:string,data:unknown){
  if(!enabled(env,a))fail(503,'此工作區未設定阿里雲 AI，仍可使用本機規則與統計。');
  return executeMeteredCall(env,a,{feature,model,provider:'aliyun'},async()=>{
   try{

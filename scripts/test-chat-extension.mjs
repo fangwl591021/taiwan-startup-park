@@ -13,6 +13,7 @@ const server=http.createServer(async(req,res)=>{
  const d=JSON.parse(raw);
  if(req.headers.cookie!=='staff=fixture'){res.writeHead(401);res.end('{}');return;}
  events.push([req.headers.origin,d.action||'login',req.url]);
+ if(d.action==='hint')return res.end(JSON.stringify({hint:d.query==='申請流程'?'請先確認申請階段。':'主題錯誤'}));
  if(d.action==='documents'){
   const hash=async s=>Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))).toString('hex');
   return res.end(JSON.stringify({items:[{message_key:await hash(await hash(oa+'|'+a)+'|img0'),page:1,state:'ready',fields:{'統一編號':'01234567'}}]}));
@@ -68,7 +69,12 @@ try{
  expect(creates.length).toBe(1);expect(creates[0].room).toBe(a);expect(creates[0].oa).toBe(oa);
  expect(creates[0].displayName).toBe('公司甲');
  await expect(el('#customer')).toContainText('公司甲');
- await el('main section:last-of-type textarea').fill('private');
+ await el('#draft textarea').fill('private');
+ await expect(el('#subject')).toHaveValue('申請流程');
+ expect(await el('#guidance').evaluate(n=>n.getBoundingClientRect().top<document.querySelector('#draft textarea').getBoundingClientRect().top&&n.parentNode===document.querySelector('main section'))).toBe(true);
+ await el('#hint').click();
+ await expect(el('#tip')).toContainText('請先確認申請階段');
+ await expect(el('#draft textarea')).toHaveValue('private');
  expect(saved.length).toBe(0);
  await el('#batch').click();
  await el('#expand').click();
@@ -88,7 +94,8 @@ try{
  const go=id=>page.evaluate(p=>{history.pushState({},'',p);document.body.append(document.createElement('div'));},'/'+oa+'/chat/'+id);
  await go(b);
  await expect(el('#customer')).toContainText('群組乙');
- await expect(el('main section:last-of-type textarea')).toHaveValue('');
+ await expect(el('#draft textarea')).toHaveValue('');
+ await expect(el('#tip')).not.toContainText('請先確認申請階段');
  await page.waitForTimeout(1400);
  await expect(el('#customer')).not.toContainText('公司甲');
  slow=false;
@@ -96,7 +103,7 @@ try{
  await expect(el('#customer')).toContainText('公司甲');
  await expect(el('#signatures')).not.toContainText('測試客服');
  expect(ctx.pages().length).toBe(1);
- expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
+ expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
  expect(ctx.pages().length).toBe(1);
  await el('#close').click();
  await expect.poll(()=>!!frame()).toBe(false);
