@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
 await mkdir('dist/public', {recursive:true});
 await cp('public', 'dist/public', {recursive:true});
 await cp('dist/web/app.js', 'dist/public/app.js');
@@ -23,4 +23,14 @@ for(const name of ['index.html',...modules.map(name=>name+'.js')]){
   :source.replace(/(from ['"]\.\/[\w-]+\.js)(['"])/g,'$1?v='+version+'$2');
  await writeFile(file,updated);
 }
-await import('./package-assistant.mjs');
+// Publish a consistent browser assistant release. A new page request picks up all three files.
+const assistantFiles=['assistant.html','assistant.css','assistant.js'];
+const digest=createHash('sha256');
+for(const name of assistantFiles)digest.update(await readFile('public/'+name));
+const revision=digest.digest('hex').slice(0,12);
+const assistant=(await readFile('public/assistant.html','utf8')).replace('__BUILD__',revision)
+ .replace('/assistant.js','/assistant.js?v='+revision).replace('/assistant.css','/assistant.css?v='+revision);
+await writeFile('dist/public/assistant.html',assistant);
+await writeFile('dist/public/assistant-version.json',JSON.stringify({revision}));
+
+await unlink('dist/public/tsp-assistant.zip').catch(error=>{if(error.code!=='ENOENT')throw error;});

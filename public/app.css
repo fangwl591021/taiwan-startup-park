@@ -417,3 +417,5 @@ button:disabled{opacity:1;color:#46594c;background:#edf1ee}
 }
 .review-nudge{display:flex;width:100%;text-align:left;justify-content:space-between;align-items:center;gap:5px;flex-wrap:wrap;margin:0 0 18px;padding:14px 18px;background:#fffaed;border-color:#eddaba;color:#88531a;font-size:16px}
 .review-nudge span{font-size:14px}
+
+.assistant-actions{display:flex;gap:8px;flex-wrap:wrap;flex-shrink:0;max-width:100%}@media(max-width:760px){.page-heading:has(.assistant-actions){flex-wrap:wrap}.assistant-actions{width:100%}}
