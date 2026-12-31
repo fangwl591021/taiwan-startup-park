@@ -1,0 +1,20 @@
+import {test,expect} from '@playwright/test';
+test('website answers, citations, prices, city filters and source inventory',async({page})=>{
+ await page.goto('http://127.0.0.1:8789/');
+ await page.getByLabel('示範身分').selectOption('owner-a');
+ await page.getByRole('button',{name:'進入示範工作台'}).click();
+ await page.getByRole('button',{name:'官網知識庫'}).click();
+ const q=page.getByLabel('搜尋官網知識');
+ await q.fill('臺北市 年繳');
+ await expect(page.locator('.kb-list')).toContainText('22,575');
+ await expect(page.locator('.kb-list a').first()).toHaveAttribute('href',/^https:\/\/virtualoffice\.com\.tw\//);
+ await page.setViewportSize({width:390,height:844});
+ await q.fill('基隆 火車站');
+ await page.getByLabel('篩選縣市').selectOption('基隆市');
+ await expect(page.locator('.kb-list')).toContainText('愛一路');
+ await page.locator('.kb-controls button').click();
+ await page.getByLabel('知識分類').selectOption('來源盤點');
+ await expect(page.locator('.kb-list a')).toHaveCount(48);
+ await expect(page.locator('.kb-item')).toHaveCount(67);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});

@@ -17,6 +17,7 @@ const icons:Record<string,string>={
  modules:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 17h7m-3.5-3.5v7',
  'platform-workspaces':'M3 6h18v14H3zM8 6V3h8v3M3 12h18m-9-2v4',
  visitors:'M5 4h14v17H5zM9 2h6v4H9zM9 11h6M9 15h4',
+ knowledge:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
  changes:'M4 4h16v13H9l-5 4zM8 9h8M8 13h5',
  review:'M12 2l8 3v7q0 6-8 10-8-4-8-10V5zM8 12l3 3 5-6',
  invoices:'M5 3h14v18l-4-2-3 2-3-2-4 2zM9 8h6m-6 4h6',
@@ -26,7 +27,7 @@ export function icon(key:string){
  return '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="'+icons[key]+'"/></svg>';
 }
 const sections=[
- ['日常工作','dashboard','visitors','pipeline','chat','crm'],
+ ['日常工作','dashboard','visitors','pipeline','chat','crm','knowledge'],
  ['借址服務','tenants','catalog'],
  ['主管核查','changes','review','risk','activity'],
  ['工具與設定','templates','line-hub','platform-workspaces','staff','modules','line-settings','integrations']

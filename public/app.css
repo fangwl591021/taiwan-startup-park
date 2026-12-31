@@ -440,6 +440,7 @@ button:disabled{opacity:1;color:#46594c;background:#edf1ee}
 .employee-card .employee-help{font-size:14px;text-align:center;margin-top:24px;padding-top:18px;border-top:1px solid #e3ece8}
 .staff-row:has([data-credentials]){display:flex;flex-wrap:wrap;gap:10px}.staff-row:has([data-credentials])>div{flex:1;min-width:115px}
 
+.kb-box{max-width:1060px}.kb-controls{display:flex;flex-wrap:wrap;gap:10px}.kb-controls input,.kb-controls select{background:white;border:1px solid #b8cec9;border-radius:9px;min-width:0;min-height:46px;padding:10px;font:inherit;color:inherit}.kb-controls input{flex:1 1 310px}.kb-controls select{flex:1 1 130px}.kb-info,.kb-item small{color:#47665f}.kb-item{background:white;border:1px solid #dbe6e3;border-radius:13px;padding:18px 22px;margin:12px 0;overflow-wrap:anywhere}.kb-item h3{font-size:18px;margin:8px 0}.kb-item p{line-height:1.75;margin:8px 0}.kb-item strong{font-size:13px;background:#fff3da;color:#81470a;padding:3px 7px;border-radius:5px}.kb-item a,.kb-list a{color:#076959;text-decoration:underline;font-size:14px}.kb-list h2{margin-top:24px}
 .oa-editor{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;max-width:1080px}
 .oa-editor fieldset,.oa-editor article{min-width:0;margin:0;padding:clamp(16px,2vw,30px);background:white;border:1px solid #d6e3e0;border-radius:14px}
 .oa-bar,.oa-bar nav,.oa-key{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
