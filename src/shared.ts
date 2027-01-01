@@ -3,7 +3,10 @@ export class HttpError extends Error {constructor(public status:number,message:s
 export function fail(status:number,message:string):never{throw new HttpError(status,message);}
 export const now=()=>new Date().toISOString();
 export const uid=()=>crypto.randomUUID();
-export const stmt=(env:Env,sql:string,...args:unknown[])=>env.DB.prepare(sql).bind(...args);
+export const stmt=(env:Env,sql:string,...args:unknown[])=>{
+ const raw=env.DB.prepare(sql).bind(...args);
+ return env.auditTrail?.enabled?env.auditTrail.wrap(raw,sql,args):raw;
+};
 export const local=(req:Request,env:Env)=>env.APP_ENV==='local'&&env.DEMO_MODE==='on'&&['localhost','127.0.0.1','[::1]'].includes(new URL(req.url).hostname);
 // Hosted simulation must use its own named Worker and independently verified database.
 export const sandbox=(req:Request,env:Env)=>env.APP_ENV==='sandbox'&&env.DEMO_MODE==='on'&&env.LINE_SEND_ENABLED==='off'&&!env.LINE_CHANNELS_JSON&&!!env.SANDBOX_DATABASE_ID&&/^[a-f0-9-]{36}$/i.test(env.SANDBOX_DATABASE_ID)&&!['2c2ef714-429f-4ac2-9a4b-417a242627fb','00000000-0000-0000-0000-000000000000'].includes(env.SANDBOX_DATABASE_ID)&&new URL(req.url).origin==='https://taiwan-startup-park-demo.fangwl591021.workers.dev'&&env.APP_ORIGIN===new URL(req.url).origin;

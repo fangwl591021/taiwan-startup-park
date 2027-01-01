@@ -56,6 +56,8 @@ export async function acceptSurvey(req:Request,env:Env){
  const token=text(d.token,'問卷連結',100);
  if(!/^[a-f0-9-]{72}$/.test(token))fail(410,invalid);
  const hash=await digest(token),at=now(),payload=answers(d);
+ const invitation=await stmt(env,'SELECT operator_id FROM intake_links WHERE token_hash=? AND expires_at>?',hash,at).first<{operator_id:string}>();
+ if(invitation)await env.auditTrail?.system(invitation.operator_id,'survey_submission');
  const result=await env.DB.batch([
   stmt(env,insert+`SELECT ?,l.operator_id,l.opportunity_id,l.issued_by,?,?,?,?,?,l.channel,l.campaign,?,?
    FROM intake_links l JOIN opportunities o ON o.operator_id=l.operator_id AND o.id=l.opportunity_id AND o.version=l.case_version

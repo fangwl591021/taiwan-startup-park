@@ -1,3 +1,4 @@
+import {requestEnv,complete} from '../../dist/security-audit.js';
 import {passwordHash,passwordCheck} from './password.mjs';
 import {menuChatRoute,menuChatWebhook,menuUploadPublic,menuChatMaintenance} from './menu-chat/routes.mjs';
 import {tenantModuleForPath} from '../../.migration-build/smart-menu/backend/src/modules/entitlements.ts';
@@ -31,9 +32,15 @@ export default{
   const menuHook=url.pathname.match(/^\/api\/line\/webhook\/runtime\/([a-f0-9-]{36})$/);
   if(menuHook){try{return secured(await menuChatWebhook(req,env,ctx,menuHook[1]));}catch{return secured(response({error:'LINE handling unavailable'},503));}}
   if(!match)return addressWorker.fetch(req,env,ctx);
+  env=requestEnv(req,env);
+  return complete(env,await runtime(req,env,ctx,url,match));
+ },
+ scheduled(event,env,ctx){ctx.waitUntil(menuChatMaintenance(env));return addressWorker.scheduled(event,env,ctx);}
+};
+async function runtime(req,env,ctx,url,match){
   let a,c;
   try{
-   a=await actor(req,env);c=await runtimeContext(env,a,match[1]);
+   a=await actor(req,env);await env.auditTrail.identify(a);c=await runtimeContext(env,a,match[1]);
    const path=match[2];
    if(!path.startsWith('/api/')||/%|\/\/|\.\./.test(path)||['/api/system/','/api/member/'].some(p=>path.startsWith(p))||path==='/api/intelligence/conversions'||path==='/api/commerce/payments/newebpay/notify')return secured(response({success:false,error:'找不到可存取的操作'},404));
    if(!['GET','HEAD'].includes(req.method)&&(req.headers.get('origin')!==url.origin||req.headers.get('x-requested-with')!=='tsp'))return secured(response({success:false,error:'請从已驗證工作台操作'},403));
@@ -78,6 +85,4 @@ export default{
    }
    return secured(result);
   }catch(e){return secured(response({success:false,error:Number.isInteger(e?.status)?e.message:'數位工作區處理失敗，請重新整理'},Number.isInteger(e?.status)?e.status:500));}
- },
- scheduled(event,env,ctx){ctx.waitUntil(menuChatMaintenance(env));return addressWorker.scheduled(event,env,ctx);}
-};
+}

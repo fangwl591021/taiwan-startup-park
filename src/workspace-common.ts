@@ -1,6 +1,6 @@
 import type {Actor,Env} from './types.js';
 import {fail,stmt} from './shared.js';
-export const json=(d:unknown,status=200)=>Response.json(d,{status});
+export {jsonResponse as json} from './security-audit.js';
 export function role(a:Actor,roles:string[]){if(!roles.includes(a.role))fail(403,'沒有此操作權限');}
 export function text(v:unknown,label:string,max=300,empty=false){if(typeof v!=='string'||v.length>max||(!empty&&!v.trim()))fail(400,label+'格式不正確');return (v as string).trim();}
 export function version(v:unknown){if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1)fail(400,'版本格式不正確');return v as number;}

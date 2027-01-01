@@ -29,6 +29,7 @@ try{
  assert.ok(verify.length>=7);
  await DB.batch(verify);
  await DB.prepare("INSERT INTO crm_v2_settings(operator_id,enabled) VALUES('op-a',1)").run();
+ await DB.prepare("INSERT INTO crm_audit_settings(operator_id,enabled) VALUES('op-a',1)").run();
  const env={DB,APP_ENV:'local',DEMO_MODE:'on',LINE_SEND_ENABLED:'off',HTTP:()=>assert.fail('outbound')};
  const origin='http://localhost',request=(path,data,cookie='')=>worker.fetch(new Request(origin+'/api/'+path,{method:'POST',headers:{'content-type':'application/json','X-Requested-With':'tsp',origin,cookie},body:JSON.stringify(data)}),env);
  const login=await request('demo/login',{user_id:'owner-a'});
@@ -46,5 +47,12 @@ try{
  assert.equal(await DB.prepare('SELECT count(*) n FROM crm_customer_assignments WHERE person_id=?').bind(id).first('n'),1);
  assert.equal(await DB.prepare("SELECT count(*) n FROM crm_v2_receipts WHERE operation='crm_pool_assigned'").first('n'),1);
  assert.equal((await DB.prepare('PRAGMA foreign_key_check').all()).results.length,0);
+ assert.equal(await DB.prepare("SELECT count(*) n FROM crm_audit_events WHERE action='assignment_approved' AND result='success'").first('n'),1);
+ await DB.prepare("CREATE TRIGGER probe_audit BEFORE INSERT ON crm_audit_events WHEN NEW.action='pii_reveal' BEGIN SELECT RAISE(ABORT,'test unavailable'); END").run();
+ const reveal=await request('crm/v2/customers/'+id+'/reveal',{request_key:crypto.randomUUID(),reason:'回電',version:2},token);
+ assert.equal(reveal.status,503);
+ assert.equal(await DB.prepare("SELECT count(*) n FROM crm_v2_reveals").first('n'),0);
+ assert.equal(await DB.prepare("SELECT count(*) n FROM crm_audit_outbox").first('n'),1);
+ console.log('PASS P2 D1 one assignment event, disclosure failure rolled back and queued');
  console.log('PASS Miniflare D1 repeated schema and data counts, competing claims 200 / 409, one owner / receipt, zero FK violations');
 }finally{db.close();await mf.dispose();}

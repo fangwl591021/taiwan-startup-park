@@ -60,6 +60,7 @@ export async function employeeLogin(req:Request,env:Env,panel=false){
  if(!valid||!row)fail(401,'員工帳號或密碼不正確，請重新輸入。');
  if(panel&&(row.operator_id!=='tsp-primary-operator'||!['operator_owner','operator_sales','operator_service'].includes(row.role)))fail(403,'此帳號無客服權限');
  const token=uid()+uid(),expiry=new Date(Date.now()+28800000).toISOString();
+ await env.auditTrail?.identify(row,token);
  const result=await env.DB.batch([
   stmt(env,'INSERT INTO employee_sessions(token_hash,user_id,revision,expires_at) SELECT ?,user_id,revision,? FROM employee_credentials WHERE user_id=? AND revision=?',await digest(panel?'panel:'+token:token),expiry,row.id,row.revision),
   audit(env,row,null,null,'employee_sign_in',{},true),

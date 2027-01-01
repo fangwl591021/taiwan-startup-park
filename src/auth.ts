@@ -43,10 +43,11 @@ export async function sandboxAccess(req:Request,env:Env){
 }
 export async function accessLogin(req:Request,env:Env){
  const claim=await verifyAccess(req,env);
- const user=await stmt(env,'SELECT u.id FROM auth_identities i JOIN staff_users u ON u.id=i.user_id WHERE i.issuer=? AND i.subject=? AND u.active=1',claim.iss,claim.sub).first<{id:string}>();
+ const user=await stmt(env,'SELECT u.id,u.name,u.role,u.active,u.operator_id FROM auth_identities i JOIN staff_users u ON u.id=i.user_id WHERE i.issuer=? AND i.subject=? AND u.active=1',claim.iss,claim.sub).first<Actor>();
  if(!user)fail(403,'此身分尚未綁定有效操作人員，請聯絡管理員');
  const seconds=Math.max(0,Math.min(28800,claim.exp-Math.floor(Date.now()/1000)));
  const token=uid()+uid();
+ await env.auditTrail?.identify(user,token);
  await stmt(env,'INSERT INTO sessions(token_hash,user_id,expires_at,auth_method,issuer,subject) VALUES(?,?,?,?,?,?)',await digest(token),user.id,new Date(Date.now()+seconds*1000).toISOString(),'access',claim.iss,claim.sub).run();
  return Response.json({ok:true},{headers:{'Set-Cookie':'tsp_session='+token+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age='+seconds}});
 }

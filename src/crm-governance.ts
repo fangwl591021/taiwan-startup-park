@@ -62,6 +62,7 @@ function mustChange(env:Env){
 const fingerprint=(path:string,d:Row)=>digest(JSON.stringify([path,Object.entries(d).filter(([k])=>k!=='current').sort()]));
 async function commit(env:Env,a:Actor,path:string,d:Row,resourceId:string,action:string,commands:Statement[],detail:Row={}){
  const op=a.operator_id;
+  if(!['crm_transfer_requested','crm_contact_reveal','crm_emergency_reveal'].includes(action))env.auditTrail?.version(d.version);
  try{
   await env.DB.batch([
    stmt(env,`INSERT INTO crm_v2_receipts SELECT ?,?,?,?,?,?,? WHERE EXISTS(

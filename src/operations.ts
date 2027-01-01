@@ -10,7 +10,7 @@ const salesRoles=['operator_owner','operator_sales'];
 const serviceRoles=['operator_owner','operator_sales','operator_service'];
 const financialRead=['operator_owner','operator_sales','operator_finance'];
 const moduleKeys=['website','store','line','crm'];
-const json=(data:unknown,status=200)=>Response.json(data,{status});
+import {jsonResponse as json} from './security-audit.js';
 const clean=(r:Row)=>Object.fromEntries(Object.entries(r).filter(([k])=>!['request_hash','request_key'].includes(k)));
 const role=(a:Actor,allowed:string[])=>{if(!allowed.includes(a.role))fail(403,'沒有此操作權限');};
 function text(v:unknown,label:string,max=300,optional=false){if(typeof v!=='string'||v.length>max||!optional&&!v.trim())return fail(400,label+'格式不正確');return v.trim();}
@@ -61,6 +61,7 @@ async function create(env:Env,a:Actor,biz:string,table:string,data:Row,keyInput:
  return json(clean(saved),201);
 }
 async function change(env:Env,a:Actor,biz:string,table:string,current:Row,version:unknown,changes:Row,action:string){
+ env.auditTrail?.version(version);
  const v=integer(version,'版本',1);const columns=Object.keys(changes);
  const r=await commit(env,[
   stmt(env,'UPDATE '+table+' SET '+columns.map(k=>k+'=?').join(',')+',version=version+1,updated_at=? WHERE id=? AND operator_id=? AND business_id=? AND version=?',...Object.values(changes),now(),current.id,a.operator_id,biz,v),
@@ -250,6 +251,7 @@ export async function operationRoute(req:Request,env:Env,a:Actor,getBusiness:Acc
     const version=integer(d.version,'版本',1),key=text(d.request_key,'請求識別碼',100);
     const hash=await digest(JSON.stringify([a.id,biz,id,version,direction,amount,refund,reference]));
     const previous=await replay(env,a,'ledger_entries',key,hash);if(previous)return json(clean(previous));
+    env.auditTrail?.version(version);
     const entryId=uid();
     await commit(env,[
      stmt(env,"INSERT OR IGNORE INTO ledger_entries(id,operator_id,business_id,receivable_id,direction,amount,refund_of,reference,actor_id,request_key,request_hash,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM receivables WHERE id=? AND operator_id=? AND business_id=? AND version=? AND status='open')",entryId,a.operator_id,biz,id,direction,amount,refund,reference,a.id,key,hash,now(),id,a.operator_id,biz,version),

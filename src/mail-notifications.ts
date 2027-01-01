@@ -2,7 +2,7 @@ import type {Actor,Env} from './types.js';
 import {stmt,fail,now,uid,audit} from './shared.js';
 type Row=Record<string,any>;
 const roles=['operator_owner','operator_sales','operator_service'];
-const json=(data:unknown,status=200)=>Response.json(data,{status});
+import {jsonResponse as json} from './security-audit.js';
 const allowed=(a:Actor)=>{if(!roles.includes(a.role))fail(403,'沒有此操作權限');};
 const owner=(a:Actor)=>{if(a.role!=='operator_owner')fail(403,'只有管理員可確認通知聯絡人');};
 const field=(v:unknown,label:string,max=300)=>{if(typeof v!=='string'||!v.trim()||v.length>max)return fail(400,label+'格式不正確');return v.trim();};

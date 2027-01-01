@@ -77,6 +77,22 @@ test('configuration races and persistence failures never acknowledge or discard 
  db.batch=batch;assert.equal((await post([message()])).status,200);assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM platform_line_events').get().n,1);
 });
 
+test('P2 shared OA receipt only follows a verified destination and successful settings CAS',async t=>{
+ const {db,env,post}=await fixture(t);
+ const s=db.sqlite,channel='2008257977';
+ const encrypted=await encryptLineSecret(env,'__platform_messaging__','messaging:'+channel,{channelSecret:secret,channelAccessToken:'mock-token'});
+ s.prepare("UPDATE platform_line_account SET messaging_channel_id=?,basic_id='@tw_boss',encrypted_messaging=? WHERE id=1").run(channel,encrypted);
+ s.exec("INSERT INTO operators VALUES('tsp-primary-operator','Fixture'); INSERT INTO crm_audit_settings(operator_id,enabled) VALUES('tsp-primary-operator',1)");
+ const batch=db.batch.bind(db);
+ db.batch=async commands=>{s.exec('UPDATE platform_line_account SET version=version+1 WHERE id=1');return batch(commands);};
+ assert.equal((await post([message()])).status,409);
+ assert.equal(s.prepare("SELECT count(*) n FROM crm_audit_events WHERE action='webhook_received'").get().n,0);
+ db.batch=batch;
+ assert.equal((await post([message()])).status,200);
+ const rows=s.prepare("SELECT * FROM crm_audit_events WHERE action='webhook_received'").all();
+ assert.equal(rows.length,1);assert.equal(rows[0].actor_type,'service');assert.equal(rows[0].operator_id,'tsp-primary-operator');
+ assert.ok(!JSON.stringify(rows).includes(user));
+});
 test('LINE media details preserve only display metadata and same-batch or late unsends erase it',async t=>{
  const {db,post,as}=await fixture(t);
  const media=(id,type,fields)=>({...message('m'+id),message:{id,type,...fields,contentProvider:{originalContentUrl:'https://private.invalid/'},replyToken:'secret'}});

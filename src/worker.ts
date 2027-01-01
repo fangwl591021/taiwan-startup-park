@@ -27,7 +27,8 @@ import {changes} from './changes.js';
 import {monitorRoute} from './chat-monitor.js';
 import {monitorConsoleRoute} from './monitor-console.js';
 type Context={waitUntil(promise:Promise<unknown>):void};
-const json=(data:unknown,status=200,headers:Record<string,string>={})=>Response.json(data,{status,headers});
+import {background,complete,requestEnv,jsonResponse as json,canAudit,reconcile} from './security-audit.js';
+import {auditRoute} from './audit-center.js';
 const stages=['contact','onboarding','billing','won','paused','lost'];
 const modules=['website','store','line','crm'];
 function textField(v:unknown,label:string,max=300,empty=false):string{
@@ -136,7 +137,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
   if(sandbox(req,env))fail(404,'測試環境不接收真實 LINE');
   if(webhook[1].startsWith('platform-'))return receivePlatformWebhook(req,env,webhook[1]);
   const response=await receiveWebhook(req,env,webhook[1]);
-  ctx?.waitUntil(processInbox(env).catch(()=>console.error('LINE inbox processing needs recovery')));
+  ctx?.waitUntil(processInbox(background(env)).catch(()=>console.error('LINE inbox processing needs recovery')));
   return response;
  }
  if(!path.startsWith('/api/'))return env.ASSETS?env.ASSETS.fetch(req):new Response('Not found',{status:404});
@@ -149,9 +150,10 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(path==='/api/demo/login'&&method==='POST'){
   if(!demo(req,env))fail(404,'不存在');
   const d=await body(req,['user_id']);const id=textField(d.user_id,'使用者',100);
-  const u=await stmt(env,'SELECT id,role FROM staff_users WHERE id=? AND active=1',id).first();
+  const u=await stmt(env,'SELECT id,role,operator_id,name,active FROM staff_users WHERE id=? AND active=1',id).first();
   if(!u||sandbox(req,env)&&!['operator_owner','operator_sales','operator_service','operator_finance','platform_admin'].includes(String(u.role)))fail(401,'帳號不可使用');
   const token=uid()+uid();
+  await env.auditTrail?.identify(u as unknown as Actor,token);
   const claim=sandbox(req,env)?await sandboxAccess(req,env):null;
   const seconds=claim?Math.max(0,Math.min(28800,claim.exp-Math.floor(Date.now()/1000))):28800;
   await stmt(env,"INSERT INTO sessions(token_hash,user_id,expires_at,auth_method,issuer,subject) VALUES(?,?,?,'demo',?,?)",await digest(token),id,new Date(Date.now()+seconds*1000).toISOString(),claim?.iss??null,claim?.sub??null).run();
@@ -160,8 +162,11 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(path==='/api/auth/access'&&method==='POST'){if(sandbox(req,env))fail(404,'請選擇模擬帳號');await body(req,[]);return accessLogin(req,env);}
  if(path==='/api/survey/respond')return acceptSurvey(req,env);
  const a=await actor(req,env);
+ await env.auditTrail?.identify(a);
  if(path==='/api/logout'&&method==='POST'&&staffSite(req,env))return employeeLogout(req,env);
  if(path!=='/api/logout')await resolvePolicy(env,a);
+ if(path==='/api/audit'||path.startsWith('/api/audit/'))return auditRoute(req,env,a);
+ if(env.auditTrail?.enabled&&/^\/api\/crm\/(?:v2\/)?(?:people\/)?exports?(?:\/|$)/.test(path))fail(403,'尚未核准客戶匯出');
  if(path.startsWith('/api/crm/v2/'))return governance(req,env,a,path.slice('/api/crm/v2/'.length));
  legacyGate(a,path,method);
  const employeePath=path.match(/^\/api\/staff\/([a-zA-Z0-9_-]+)\/password$/);
@@ -192,8 +197,8 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(attach&&method==='POST'){const d=await body(req,['conversation_id']);return json(await attachContact(env,a,attach[1],textField(d.conversation_id,'對話',100)));}
  if(path==='/api/line/recover'&&method==='POST'){
   roles(a,['operator_owner']);await body(req,[]);
-  const received=await processInbox(env,a.operator_id);
-  const sent=await dispatchOutbox(env,a.operator_id);
+  const received=await processInbox(background(env),a.operator_id);
+  const sent=await dispatchOutbox(background(env),a.operator_id);
   return json({received,...sent});
  }
  const lineStatus=path.match(/^\/api\/conversations\/([^/]+)\/line-status$/);
@@ -202,7 +207,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(path==='/api/me'&&method==='GET'){
   const op=await stmt(env,'SELECT name FROM operators WHERE id=?',a.operator_id).first();
   const {policy,...identity}=a;
-  return json({...identity,...publicJob(a),...(employeeEnabled(env)?{employee_login:true,staff_site:staffSite(req,env),manage_staff:await canManageStaff(env,a)}:{}),platform_access:await platformAccess(env,a),operator_name:op?.name,phase:'address_only',digital_preview:digitalPreview(env),demo:demo(req,env),sandbox:sandbox(req,env)});
+  return json({...identity,...publicJob(a),...(env.auditTrail?.enabled&&canAudit(a)?{audit_center:true}:{}),...(employeeEnabled(env)?{employee_login:true,staff_site:staffSite(req,env),manage_staff:await canManageStaff(env,a)}:{}),platform_access:await platformAccess(env,a),operator_name:op?.name,phase:'address_only',digital_preview:digitalPreview(env),demo:demo(req,env),sandbox:sandbox(req,env)});
  }
  if(path==='/api/logout'&&method==='POST'){
   const token=req.headers.get('cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith('tsp_session='))?.slice(12)||'';
@@ -309,7 +314,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(oppMatch&&method==='PATCH'){
   roles(a,['operator_owner','operator_sales']);const o=await getOpportunity(env,a,oppMatch[1]);
   const d=await body(req,['version','stage','owner_id','next_action','followup_at','note','amount']);
-  const version=numberField(d.version,'版本');
+  const version=numberField(d.version,'版本');env.auditTrail?.version(version);
   if(version!==o.version)fail(409,'案件已更新，請重新整理後操作');
   const stage=d.stage===undefined?o.stage:textField(d.stage,'階段',30);
   if(!stages.includes(stage))fail(400,'階段不正確');
@@ -334,7 +339,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(winMatch&&method==='POST'){
   roles(a,['operator_owner','operator_sales']);const o=await getOpportunity(env,a,winMatch[1]);const d=await body(req,['version']);
   if(o.stage==='won')return json({business_id:o.business_id,already_won:true});
-  const version=numberField(d.version,'版本');if(version!==o.version)fail(409,'案件已更新');
+  const version=numberField(d.version,'版本');env.auditTrail?.version(version);if(version!==o.version)fail(409,'案件已更新');
   if(o.stage!=='billing')fail(409,'請先完成導入並進入收費階段');
   const r=await env.DB.batch([
    stmt(env,"UPDATE opportunities SET stage='won',version=version+1,updated_at=? WHERE id=? AND operator_id=? AND version=?",now(),o.id,a.operator_id,version),
@@ -347,7 +352,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  const paymentMatch=path.match(/^\/api\/opportunities\/([^/]+)\/payment$/);
  if(paymentMatch&&method==='PATCH'){
   roles(a,['operator_owner','operator_finance']);const o=await getOpportunity(env,a,paymentMatch[1]);
-  const d=await body(req,['version','payment_status','reference']);const version=numberField(d.version,'版本');
+  const d=await body(req,['version','payment_status','reference']);const version=numberField(d.version,'版本');env.auditTrail?.version(version);
   const status=textField(d.payment_status,'付款狀態',20);if(!['paid','unpaid'].includes(status))fail(400,'付款狀態錯誤');
   const reference=textField(d.reference,'人工核對依據',300);
   const r=await env.DB.batch([stmt(env,'UPDATE opportunities SET payment_status=?,version=version+1,updated_at=? WHERE id=? AND operator_id=? AND version=?',status,now(),o.id,a.operator_id,version),
@@ -439,9 +444,9 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
   if(!demo(req,env)){
    if(d.simulate_failure!==undefined)fail(400,'正式 LINE 訊息不能指定模擬狀態');
    const result=await enqueueLine(env,a,c,message,key);
-   const review=checkReply(env,a.operator_id,result.id).catch(()=>console.error('Review scan pending'));
+   const review=checkReply(background(env),a.operator_id,result.id).catch(()=>console.error('Review scan pending'));
    if(ctx)ctx.waitUntil(review);else await review;
-   ctx?.waitUntil(dispatchOutbox(env,a.operator_id).catch(()=>console.error('LINE delivery needs recovery')));
+   ctx?.waitUntil(dispatchOutbox(background(env),a.operator_id).catch(()=>console.error('LINE delivery needs recovery')));
    return json(result,202);
   }
   if(d.simulate_failure!==undefined&&typeof d.simulate_failure!=='boolean')fail(400,'測試狀態錯誤');
@@ -455,7 +460,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
   ]);
   const saved=await stmt(env,'SELECT id,body,status,actor_id FROM messages WHERE operator_id=? AND conversation_id=? AND idempotency_key=?',a.operator_id,c.id,key).first();
   if(saved?.body!==message||saved?.actor_id!==a.id)fail(409,'識別碼衝突');
-   const review=checkReply(env,a.operator_id,id).catch(()=>console.error('Review scan pending'));
+   const review=checkReply(background(env),a.operator_id,id).catch(()=>console.error('Review scan pending'));
    if(ctx)ctx.waitUntil(review);else await review;
   return json(saved,r[0].meta.changes?201:200);
  }
@@ -469,7 +474,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
   if(m!.connection_id&&m!.direction==='out'){
    const result=await retryLine(env,a,String(m!.id));
    await audit(env,a,c.business_id as string,c.opportunity_id as string,'line_message_retry_requested',{message_id:m!.id}).run();
-   ctx?.waitUntil(dispatchOutbox(env,a.operator_id).catch(()=>console.error('LINE delivery needs recovery')));
+   ctx?.waitUntil(dispatchOutbox(background(env),a.operator_id).catch(()=>console.error('LINE delivery needs recovery')));
    return json(result);
   }
   if(m!.status==='simulated')return json({id:m!.id,status:'simulated'});
@@ -494,13 +499,16 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
 }
 export default {async fetch(req:Request,env:Env,ctx?:Context):Promise<Response>{
  let response:Response;
+ const api=new URL(req.url).pathname.startsWith('/api/');
+ if(api)env=requestEnv(req,env);
  try {response=await route(req,env,ctx);} catch(e){
   if(e instanceof HttpError)response=json({error:e.message},e.status);
-  else {console.error('Request failed',e instanceof Error?e.message:'unknown');response=json({error:'處理失敗，請重新整理或聯絡管理員'},500);}
+  else {console.error('Request failed',env.auditTrail?.request);response=json({error:'處理失敗，請重新整理或聯絡管理員'},500);}
  }
+ if(api)response=await complete(env,response);
  const headers=new Headers(response.headers);
  headers.set('X-Content-Type-Options','nosniff');headers.set('Referrer-Policy','same-origin');
  headers.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
  if(new URL(req.url).pathname.startsWith('/api/'))headers.set('Cache-Control','no-store');
  return new Response(response.body,{status:response.status,headers});
-},async scheduled(_event:unknown,env:Env){await processInbox(env);await dispatchOutbox(env);}};
+},async scheduled(_event:unknown,env:Env){try{await processInbox(background(env));await dispatchOutbox(background(env));}finally{await reconcile(env);}}};

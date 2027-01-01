@@ -1,3 +1,4 @@
+import {serviceMark} from './security-audit.js';
 import type {Actor,Env} from './types.js';
 import {stmt,uid,now,fail} from './shared.js';
 import {body,text,version,json,role,requireModule} from './workspace-common.js';
@@ -54,7 +55,7 @@ export async function checkReply(env:Env,op:string,id:unknown){
  const row=await stmt(env,'SELECT m.id,m.body'+eligible+` AND m.id=? AND EXISTS(SELECT 1 FROM workspace_modules WHERE operator_id=? AND module='monitor' AND enabled=1)`,op,id,op).first();
  if(!row)return;
  const flags=detect([row],await config(env,op));
- if(flags.length)await messages(env,op,flags,'規則').run();
+ if(flags.length)await env.DB.batch([messages(env,op,flags,'規則'),serviceMark(env,op,'review_scan',uid(),'flagged')]);
 }
 async function scan(env:Env,a:Actor,prefs:Settings){
  const op=a.operator_id,at=now(),old=new Date(Date.now()-prefs.stale_days*86400000).toISOString();
@@ -165,6 +166,7 @@ export async function reviewRoute(req:Request,env:Env,a:Actor){
  if(method==='PATCH'){
   const d=await body(req,['version','status','note']),status=text(d.status,'核查狀態',20);
   if(!statuses.includes(status))fail(400,'核查狀態不正確');
+  env.auditTrail?.version(d.version);
   const [r]=await env.DB.batch([
    stmt(env,'UPDATE review_flags AS f SET status=?,version=version+1 WHERE '+scope+' AND f.id=? AND f.version=?',status,op,m[1],version(d.version)),
    stmt(env,'INSERT INTO review_history(id,operator_id,flag_id,actor_id,status,note,created_at) SELECT ?,?,?,?,?,?,? WHERE changes()>0',uid(),op,m[1],a.id,status,text(d.note,'核查說明',600),now())

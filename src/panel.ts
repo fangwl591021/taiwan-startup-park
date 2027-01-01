@@ -17,10 +17,12 @@ export async function panelRoute(req:Request,env:Env,session=false){
  if(!/^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.get('origin')||'')||req.headers.get('x-requested-with')!=='tsp-panel')fail(403,'僅供客服外掛');
  if(!session&&!req.headers.has('x-tsp-panel'))return employeeLogin(req,env,true);
  const a=await employeeActor(req,env,!session),op=a.operator_id;
+ await env.auditTrail?.identify(a);
  const admin=await canManageStaff(env,a);
  const upload=req.headers.get('x-tsp-document')==='1';
  if(upload&&(!session||!admin))fail(403,'僅總管理員可解析文件');
  const d=await body(req,upload?['action','room','oa','message','page','image']:['action','oa','room','query','person','answer','speaker','time','entries','displayName'],upload?2250000:16000);
+ await env.auditTrail?.panel(d);
  if(upload&&d.action!=='vision')fail(400,'無效的文件操作');
  if(!session&&d.action==='logout')return employeeLogout(req,env,true);
  if(op!=='tsp-primary-operator')fail(403,'無權限');
@@ -219,6 +221,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
  WHERE n.operator_id=? AND n.destination=? AND n.enabled=1 AND c.user_id=?`,op,d.oa,d.room).first<Row>():null;
  const manual=await stmt(env,'SELECT person_id FROM panel_links WHERE operator_id=? AND room_key=?',op,key).first<Row>();
  const id=official?.person_id||manual?.person_id;
+ if(d.action!=='lookup')env.auditTrail?.person(id);
  if(d.action==='hint'){
   if(!session)fail(403,'請登入員工後台');
   if(limited&&(!personal||!id||official&&manual&&official.person_id!==manual.person_id||
@@ -255,6 +258,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
   if(!Array.isArray(tags)||tags.length>12||tags.some(t=>typeof t!=='string'||!t.trim()||t.length>40))fail(400,'人工標籤最多 12 個，每個 40 字');
   const fields=await stmt(env,"SELECT version FROM crm_people WHERE operator_id=? AND id=? AND status='active'",op,id).first<Row>();
   if(!fields||input.personId!==id||fields.version!==input.version)fail(409,'客戶資料已變動，請更新');
+  env.auditTrail?.version(input.version);
   const cmds=[stmt(env,'UPDATE crm_people SET tags=?,version=version+1,updated_at=? WHERE operator_id=? AND id=? AND version=?',JSON.stringify([...new Set(tags)]),now(),op,id,input.version)];
   if(typeof input.allow==='boolean'){
    const evidence=input.allow?text(input.evidence,'客戶同意紀錄',120):'停止聯絡';
@@ -344,6 +348,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
  }
  if(d.action!=='lookup')fail(400,'不支援的操作');
  const person=id?await stmt(env,`SELECT p.id,p.name,p.company_name,p.business_id,p.tags,p.version,u.name assigned FROM crm_people p LEFT JOIN staff_users u ON u.operator_id=p.operator_id AND u.id=p.assigned_id WHERE p.id=? AND p.status='active' AND `+s.sql,id,...s.args).first<Row>():null;
+ env.auditTrail?.person(person?.id);
  await audit(env,a,null,null,'panel_read',{room:key,person_id:person?.id||null}).run();
  if(limited)return json(person?{person:{...person,tags:'[]'},signals:[],contracts:[],cases:[],purchases:[],notes:[],admin:false}:{available:false,canCreate:false,linked:false,canLink:false});
  if(!person)return json({available:false,canCreate:canCreate&&!id,linked:!!id,canLink:admin&&!id,manual:admin?manual?.person_id:null});

@@ -1,6 +1,6 @@
 import type {Actor,Env} from './types.js';
 import {fail,stmt,uid,now} from './shared.js';
-const json=(d:unknown,status=200)=>Response.json(d,{status});
+import {jsonResponse as json} from './security-audit.js';
 export async function platformAccess(env:Env,a:Actor){
  if(a.role==='platform_admin')return true;
  return a.role==='operator_owner'&&!!await stmt(env,'SELECT user_id FROM platform_admin_grants WHERE user_id=? AND active=1',a.id).first();

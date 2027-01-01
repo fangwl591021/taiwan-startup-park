@@ -1,3 +1,4 @@
+import {serviceMark,background} from './security-audit.js';
 import type {Env,Actor} from './types.js';
 import {fail,stmt,now,uid,audit} from './shared.js';
 type Row=Record<string,any>;
@@ -51,20 +52,24 @@ export async function receiveWebhook(req:Request,env:Env,id:string){
   if(user)commands.push(stmt(env,'INSERT OR IGNORE INTO line_contacts(id,operator_id,connection_id,user_id,created_at) VALUES(?,?,?,?,?)',uid(),c.operator_id,c.id,user,time));
   commands.push(stmt(env,"INSERT OR IGNORE INTO line_events(connection_id,event_id,operator_id,kind,user_id,provider_message_id,body,event_at,received_at,state) SELECT ?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM line_unsends WHERE connection_id=? AND provider_message_id=?) THEN NULL ELSE ? END,?,?,?",c.id,event.webhookEventId,c.operator_id,String(event.type||'unsupported').slice(0,40),user,mid,c.id,mid,supported?event.message.text:null,event.timestamp,time,supported?'pending':event.type==='unsend'?'processed':'unsupported'));
  }
+ commands.push(serviceMark(env,c.operator_id,'webhook_received',uid(),'verified','success',0,null,false));
  if(commands.length)await env.DB.batch(commands);
  return Response.json({accepted:true});
 }
 export async function processInbox(env:Env,operatorId?:string){
+ env=background(env);
+ const run=uid();
  const rows=(await stmt(env,"SELECT * FROM line_events WHERE state='pending'"+(operatorId?' AND operator_id=?':'')+' ORDER BY event_at,event_id LIMIT 50',...(operatorId?[operatorId]:[])).all<Row>()).results;
  for(const row of rows){
   const linked=await stmt(env,'SELECT conversation_id FROM line_contacts WHERE operator_id=? AND connection_id=? AND user_id=?',row.operator_id,row.connection_id,row.user_id).first<Row>();
-  if(!linked?.conversation_id){await stmt(env,"UPDATE line_events SET state='unmatched' WHERE connection_id=? AND event_id=? AND state='pending' AND NOT EXISTS(SELECT 1 FROM line_contacts WHERE connection_id=? AND user_id=? AND conversation_id IS NOT NULL)",row.connection_id,row.event_id,row.connection_id,row.user_id).run();continue;}
+  if(!linked?.conversation_id){await env.DB.batch([stmt(env,"UPDATE line_events SET state='unmatched' WHERE connection_id=? AND event_id=? AND state='pending' AND NOT EXISTS(SELECT 1 FROM line_contacts WHERE connection_id=? AND user_id=? AND conversation_id IS NOT NULL)",row.connection_id,row.event_id,row.connection_id,row.user_id),serviceMark(env,row.operator_id,'inbox_processing',run,'unmatched')]);continue;}
   const time=new Date(row.event_at).toISOString();
   const removed=await stmt(env,'SELECT 1 FROM line_unsends WHERE connection_id=? AND provider_message_id=?',row.connection_id,row.provider_message_id).first();
   await env.DB.batch([
    // Check tombstone again inside SQL; an unsend may arrive after the preceding read.
    stmt(env,"INSERT OR IGNORE INTO messages(id,operator_id,conversation_id,direction,body,source,status,idempotency_key,created_at,updated_at,connection_id,provider_message_id) SELECT ?,?,?,'in',CASE WHEN EXISTS(SELECT 1 FROM line_unsends WHERE connection_id=? AND provider_message_id=?) THEN '' ELSE ? END,'customer',CASE WHEN EXISTS(SELECT 1 FROM line_unsends WHERE connection_id=? AND provider_message_id=?) THEN 'removed' ELSE ? END,?,?,?,?,?",uid(),row.operator_id,linked.conversation_id,row.connection_id,row.provider_message_id,row.body||'',row.connection_id,row.provider_message_id,removed?'removed':'received','line:'+row.event_id,time,now(),row.connection_id,row.provider_message_id),
-   stmt(env,"UPDATE line_events SET state='processed' WHERE connection_id=? AND event_id=?",row.connection_id,row.event_id)
+   stmt(env,"UPDATE line_events SET state='processed' WHERE connection_id=? AND event_id=?",row.connection_id,row.event_id),
+   serviceMark(env,row.operator_id,'inbox_processing',run,'processed','success',0,linked.conversation_id)
   ]);
  }
  return rows.length;
@@ -122,6 +127,8 @@ async function sendPermission(env:Env,row:Row){
  return !!r?.active&&(r.role==='operator_owner'||r.role==='operator_sales'&&r.owner_id===row.actor_id||r.role==='operator_service'&&r.service_owner_id===row.actor_id);
 }
 export async function dispatchOutbox(env:Env,operatorId?:string){
+ env=background(env);
+ const run=uid();
  if(!sendEnabled(env))return {processed:0,disabled:true};
  const time=Date.now();
  const due=(await stmt(env,"SELECT q.*,m.actor_id,m.body,m.conversation_id FROM line_outbox q JOIN messages m ON m.id=q.id WHERE "+(operatorId?'q.operator_id=? AND ':'')+"((q.state IN('queued','retry','unknown') AND q.next_attempt_at<=?) OR (q.state='sending' AND q.lease_until<?)) ORDER BY q.created_at LIMIT 20",...(operatorId?[operatorId]:[]),time,time).all<Row>()).results;
@@ -135,7 +142,8 @@ export async function dispatchOutbox(env:Env,operatorId?:string){
    await env.DB.batch([
     stmt(env,'UPDATE messages SET status=?,updated_at=? WHERE id=? AND operator_id=? AND EXISTS(SELECT 1 FROM line_outbox WHERE id=? AND lease_token=?)',status,now(),row.id,row.operator_id,row.id,lease),
     stmt(env,"UPDATE conversations SET first_agent_id=COALESCE(first_agent_id,?) WHERE id=? AND operator_id=? AND ?='accepted' AND EXISTS(SELECT 1 FROM line_outbox WHERE id=? AND lease_token=?)",row.actor_id,row.conversation_id,row.operator_id,state,row.id,lease),
-    stmt(env,'UPDATE line_outbox SET state=?,last_error=?,provider_request_id=?,next_attempt_at=?,lease_token=NULL,lease_until=NULL WHERE id=? AND lease_token=?',state,error,requestId,next,row.id,lease)
+    stmt(env,'UPDATE line_outbox SET state=?,last_error=?,provider_request_id=?,next_attempt_at=?,lease_token=NULL,lease_until=NULL WHERE id=? AND lease_token=?',state,error,requestId,next,row.id,lease),
+    serviceMark(env,row.operator_id,'worker_delivery',run,state,state==='accepted'?'success':'failed',row.attempts,row.id)
    ]);
   }
   if(row.first_attempt_at&&time-row.first_attempt_at>=23*3600000||row.attempts>=5){await finish('needs_review','unknown','retry_window_or_attempt_limit');continue;}
@@ -145,18 +153,27 @@ export async function dispatchOutbox(env:Env,operatorId?:string){
   if(latestLink?.connection_id!==row.connection_id||latestLink?.user_id!==row.recipient){await finish('blocked','blocked','recipient_binding_changed');continue;}
   await env.DB.batch([
    stmt(env,'UPDATE line_outbox SET attempts=attempts+1,first_attempt_at=COALESCE(first_attempt_at,?) WHERE id=? AND lease_token=?',time,row.id,lease),
-   stmt(env,"UPDATE messages SET status='sending',updated_at=? WHERE id=? AND EXISTS(SELECT 1 FROM line_outbox WHERE id=? AND lease_token=?)",now(),row.id,row.id,lease)
+   stmt(env,"UPDATE messages SET status='sending',updated_at=? WHERE id=? AND EXISTS(SELECT 1 FROM line_outbox WHERE id=? AND lease_token=?)",now(),row.id,row.id,lease),
+   serviceMark(env,row.operator_id,'worker_delivery',run,'dispatching','pending',row.attempts,row.id)
   ]);
   const next=time+Math.min(3600000,30000*2**row.attempts);
+  let response:Response;
   try{
-   const response=await (env.HTTP||fetch)('https://api.line.me/v2/bot/message/push',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-Line-Retry-Key':row.retry_key},body:JSON.stringify({to:row.recipient,messages:[{type:'text',text:row.body}]}),signal:AbortSignal.timeout(10000),redirect:'error'});
+   response=await (env.HTTP||fetch)('https://api.line.me/v2/bot/message/push',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-Line-Retry-Key':row.retry_key},body:JSON.stringify({to:row.recipient,messages:[{type:'text',text:row.body}]}),signal:AbortSignal.timeout(10000),redirect:'error'});
+  }catch{
+   await finish('unknown','unknown','network_result_unknown',null,next);
+   processed++;
+   continue;
+  }
+  // A storage failure must not be mistaken for a network failure. Lease recovery
+  // retains the existing provider retry key and re-checks authorization.
+  try{
    const requestId=response.headers.get('x-line-request-id');
    if(response.ok)await finish('accepted','accepted',null,requestId);
    else if(response.status===409&&response.headers.get('x-line-accepted-request-id'))await finish('accepted','accepted',null,response.headers.get('x-line-accepted-request-id'));
    else if(response.status===429||response.status>=500)await finish('retry','unknown','provider_'+response.status,requestId,next);
    else await finish('failed','failed','provider_'+response.status,requestId);
-   await response.body?.cancel();
-  }catch{await finish('unknown','unknown','network_result_unknown',null,next);}
+  }finally{await response.body?.cancel().catch(()=>{});}
   processed++;
  }
  return {processed,disabled:false};

@@ -55,10 +55,12 @@ export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|nul
   if(!search){
    const p=await person(env,a,text(d.id,'會員',100));
    if(p.status!=='active')fail(404,'會員已封存');
+   env.auditTrail?.person(p.id);
    await audit(env,a,null,null,'assistant_open',{person_id:p.id}).run();
    return json({id:p.id});
   }
   const q=text(d.q,'關鍵字',80);
+  await env.auditTrail?.search([['q',q]]);
   if(q.length<2)fail(400,'請輸入至少兩個字');
   const s=scope(a);
   if(a.policy){
@@ -109,6 +111,7 @@ export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|nul
   if(d.tags!==undefined&&(!Array.isArray(d.tags)||d.tags.length>12||d.tags.some(v=>typeof v!=='string'||!v.trim()||v.length>40)))fail(400,'無效標籤');
   const nextNote=d.note===undefined?p.note:[p.note,text(d.note,'備註',1000)].filter(Boolean).join('\n');
   if(d.note!==undefined&&nextNote.length>2000)fail(400,'累積備註已達上限，請保留原紀錄');
+  env.auditTrail?.profile(p,{note:nextNote,tags:d.tags===undefined?p.tags:JSON.stringify([...new Set(d.tags as string[])])});
   const s=scope(a),r=await env.DB.batch([
    stmt(env,`UPDATE crm_people AS p SET note=?,tags=?,updated_at=?,version=version+1 WHERE p.id=? AND p.version=? AND p.status='active' AND ${s.sql}`,
     nextNote,d.tags===undefined?p.tags:JSON.stringify([...new Set(d.tags as string[])]),now(),p.id,version(d.version),...s.args),
@@ -122,6 +125,7 @@ export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|nul
   if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))fail(400,'Email 格式不正確');
   if(!Array.isArray(d.tags)||d.tags.length>12||d.tags.some(t=>typeof t!=='string'||!t.trim()||t.length>40))fail(400,'最多 12 個標籤，每個不超過 40 字');
   const tags=JSON.stringify([...new Set(d.tags.map(t=>(t as string).trim()))]);if(!['active','archived'].includes(String(d.status)))fail(400,'會員狀態格式不正確');
+  env.auditTrail?.profile(p,{name,company_name:company,phone,email,note,tags,status:d.status});
   const r=await env.DB.batch([
    stmt(env,'UPDATE crm_people SET name=?,company_name=?,phone=?,email=?,note=?,tags=?,status=?,version=version+1,updated_at=? WHERE operator_id=? AND id=? AND version=?',name,company,phone,email,note,tags,d.status,now(),a.operator_id,p.id,v),
    audit(env,a,p.business_id,null,'crm_profile_updated',{person_id:p.id,fields:['name','company_name','phone','email','note','tags','status']},true),
