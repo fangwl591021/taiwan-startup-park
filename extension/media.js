@@ -6,11 +6,45 @@ let mediaDialog;
 function closeMedia(){mediaDialog?.close();mediaDialog?.remove();mediaDialog=null;}
 function showMedia(el,m,uid){
  const data=m.media;
- if(data.thumb){
-  const img=line(el,'img','');img.src=data.thumb;img.className='attachment';img.alt=data.kind;
+ const preview=['圖片','貼圖','影片'].includes(data.kind);
+ const valid=()=>!disposed&&selected===uid&&el.isConnected;
+ const load=src=>{
+  const img=line(el,'img','');
+  img.className='attachment';img.alt=data.kind;img.referrerPolicy='no-referrer';
   img.onclick=()=>openMedia(data,uid);
- }
- if(data.note)line(el,'small',data.note);
+  img.onerror=()=>{img.remove();if(valid())missing();};
+  img.src=src;
+ };
+ const missing=()=>{
+  if(el.querySelector('.retry-image'))return;
+  const box=line(el,'div','');box.className='retry-image';
+  const status=line(box,'small','LINE 暫未提供可顯示的預覽。');
+  const retry=line(box,'button','重新讀取圖片');
+  retry.onclick=async()=>{
+   retry.disabled=true;status.textContent='正在向 LINE 讀取…';
+   try{
+    let src;
+    if(room===uid){
+     src=(await send({action:'thumbnail',room,message:m.id}))?.thumb;
+    }else if(/^U[a-f0-9]{32}$/.test(uid)){
+     const res=await send({action:'readPersonal',room,uid});
+     if(res?.uid===uid)src=res.rows?.find(v=>v.id===m.id&&v.media?.kind===data.kind)?.media.thumb;
+    }
+    if(!valid())return;
+    if(src&&await decodes(src)&&valid()){
+     data.thumb=src;box.remove();load(src);return;
+    }
+    status.textContent='LINE 未提供這張圖片，請至原對話確認檔案是否仍可查看。';
+   }catch{status.textContent='讀取失敗，請檢查 LINE 登入狀態。';}
+   finally{retry.disabled=false;}
+  };
+  if(uid!==room&&!uid.startsWith('U')){
+   retry.remove();status.textContent='請在 LINE 原群組開啟此圖片。';
+  }
+ };
+ if(data.thumb)load(data.thumb);
+ else if(preview)missing();
+ if(data.note&&(!data.thumb||!data.note.startsWith('未取得檔案')))line(el,'small',data.note);
  if(data.parsed)line(el,'button','查看私有解析').onclick=()=>openMedia(data,uid);
 }
 async function openMedia(data,uid){
@@ -18,7 +52,9 @@ async function openMedia(data,uid){
  const dlg=mediaDialog=line(document.body,'dialog','');dlg.className='private-page';
  line(dlg,'button','關閉').onclick=closeMedia;
  line(dlg,'h3',mediaLabel(data));
- if(data.thumb)line(dlg,'img','').src=data.thumb;
+ if(data.thumb){
+  const photo=line(dlg,'img','');photo.referrerPolicy='no-referrer';photo.src=data.thumb;
+ }
  dlg.showModal();
  if(!data.parsed)return;
  const note=line(dlg,'p','查詢中…');

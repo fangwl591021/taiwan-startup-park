@@ -45,19 +45,55 @@
   if(!open&&btn.parentNode!==shadow){restore();frame.style.cssText=compact;shadow.replaceChildren(btn);}
  }
  btn.onclick=()=>{open=true;draw();};
+ // Prepare previews in the original LINE document while its blob URLs are valid.
+ // No raw blob URL, cross-site credentials or arbitrary link is forwarded.
+ const previewCache=new WeakMap();
+ function imageURL(raw){
+  if(!raw)return '';
+  if(/^data:image\/(png|jpeg|webp|gif);base64,/i.test(raw)&&raw.length<=110000)return raw;
+  try{
+   const url=new URL(raw,location.href);
+   if(url.protocol==='https:'&&!url.username&&!url.password&&/(^|\.)(?:line-scdn\.net|line\.biz|line-apps\.com|line\.me|line-cdn\.net)$/i.test(url.hostname))return url.href;
+  }catch{}
+  return '';
+ }
+ function backgroundURL(node){
+  return node&&getComputedStyle(node).backgroundImage.match(/^url\(["']?([^"')]+)["']?\)$/)?.[1]||'';
+ }
+ function thumbnail(source){
+  if(!source)return '';
+  const src=source.currentSrc||source.src||source.poster||source.dataset.src||source.dataset.original||backgroundURL(source);
+  const w=source.naturalWidth||source.videoWidth||source.width,h=source.naturalHeight||source.videoHeight||source.height;
+  const cached=previewCache.get(source);
+  if(cached?.src===src&&cached?.thumb&&src&&cached.w===w)return cached.thumb;
+  if(w&&h){
+   try{
+    const scale=Math.min(1,360/Math.max(w,h)),c=document.createElement('canvas');
+    c.width=Math.max(1,Math.round(w*scale));c.height=Math.max(1,Math.round(h*scale));
+    const ctx=c.getContext('2d');
+    ctx.drawImage(source,0,0,c.width,c.height);
+    const thumb=c.toDataURL('image/webp',.78);
+    if(thumb.startsWith('data:image/')&&thumb.length<=110000){
+     previewCache.set(source,{src,w,thumb});return thumb;
+    }
+   }catch{}
+  }
+  return imageURL(source.poster)||imageURL(src)||imageURL(source.dataset.src);
+ }
  function attachment(row,item){
   const find=selector=>[...item.querySelectorAll(selector)].find(n=>!n.closest('blockquote,.quoted,.reply-preview,.avatar,.emoji,.link-preview'));
   const img=find('img:not(.emoji)'),movie=find('video'),sound=find('audio'),link=find('a[download],a[href*=".pdf" i],a[href^="blob:"],a[href^="data:application/pdf"]');
+  const poster=img||movie||find('canvas,[style*="background-image"],[data-src]')||(item.style.backgroundImage?item:null);
   const text=item.textContent.trim(),file=item.dataset.fileName||row.dataset.fileName||link?.download||text.match(/[^\n]*?\.pdf\b/i)?.[0]||'';
   const hint=[item.dataset.messageType,row.dataset.messageType,item.className,img?.alt,img?.className,img?.src?.includes('/sticker/')?'sticker':'',find('[class*="sticker"],[class*="audio"],[class*="video"],[class*="voice"]')?.className].join(' ');
   const duration=text.match(/^(?:\d{1,2}:){1,2}\d{2}$/)?.[0]||'';
   const kind=movie||/video|影片/i.test(hint)?'影片':sound||/audio|voice|語音/i.test(hint)?'語音':
    /sticker|貼圖/i.test(hint)||/^(貼圖|\[sticker\])$/i.test(text)?'貼圖':
    (/\.pdf\s*$/i.test(file)&&(text===file||link||find('button,.file-name,[class*="file"]')||/file|pdf/i.test(hint)||text.includes('下載')))||/\.pdf(?:[?#]|$)/i.test(link?.href||'')||/\bpdf\b/i.test(hint)||link?.type==='application/pdf'?'PDF':
-   img||/photo|image|照片/i.test(hint)||text==='照片'?'圖片':duration?'語音':'';
+   poster||/photo|image|照片/i.test(hint)||text==='照片'?'圖片':duration?'語音':'';
   if(!kind)return null;
   const seconds=Math.floor((sound||movie)?.duration);
-  return {kind,name:kind==='PDF'?file.slice(0,120):'',duration:['語音','影片'].includes(kind)?duration||(seconds>0?Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):''):'',img,link,movie};
+  return {kind,name:kind==='PDF'?file.slice(0,120):'',duration:['語音','影片'].includes(kind)?duration||(seconds>0?Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):''):'',img,link,movie,poster};
  }
  async function asset(m){
   const nodes=[...document.querySelectorAll('.chatroom .chat-body[data-id]')].filter(n=>n.dataset.id===m.message&&n.getClientRects().length);
@@ -97,13 +133,14 @@
   }
   return {thumb:draw(420),image:kind==='圖片'?draw(1600):undefined};
  }
- function scan(){
+ function scan(previews=false){
   const rooms=[...document.querySelectorAll('.chatroom')].filter(n=>n.getClientRects().length);
   if(rooms.length!==1)return [];
   const rows=[...rooms[0].querySelectorAll('.chat-body[data-id]')];
   if(root&&rows.some(n=>old.includes(n.dataset.id)))return [];
   if(rows.length){root=false;old=[];known=rows.map(r=>r.dataset.id);}
   const list=[];
+  let remaining=900000;
   for(const row of rows){
    const item=row.querySelector('.chat-item');
    if(!item||!item.getClientRects().length||row.querySelectorAll('.chat-item').length!==1)continue;
@@ -120,6 +157,11 @@
    const date=/^\d{13}$/.test(day||'')?new Date(+day+28800000).toISOString().slice(0,10)+' ':'';
    const info=attachment(row,item);
    const media=info?{kind:info.kind,name:info.name,duration:info.duration}:undefined;
+   if(previews&&media&&['圖片','貼圖','影片'].includes(media.kind)&&remaining>0&&info.poster){
+    if(info.img?.loading==='lazy'&&!info.img.complete)info.img.loading='eager';
+    const thumb=thumbnail(info.poster);
+    if(thumb&&thumb.length<=remaining){media.thumb=thumb;remaining-=thumb.length;}
+   }
    const copy=item.cloneNode(true);
    copy.querySelectorAll('blockquote,.quoted,.reply-preview,a,img,video,button').forEach(n=>n.remove());
    const rawText=copy.textContent.trim();
@@ -172,6 +214,7 @@
  function avatar(node){
   if(!node)return '';
   const img=node.matches('img')?node:node.querySelector('img.avatar,.avatar img,[class*="avatar"] img,img');
+  if(img?.loading==='lazy'&&!img.complete)img.loading='eager';
   const src=img?.currentSrc||img?.getAttribute('src')||img?.dataset.src||'';
   if(img?.complete&&img.naturalWidth&&img.naturalHeight&&src){
    const cached=thumbnails.get(img);
@@ -204,8 +247,8 @@
   const name=(title?.dataset.displayName||title?.title||title?.innerText||entry?.name||'').trim();
   // A direct room link need not have a mounted sidebar row. Only use
   // an incoming message avatar for a one-to-one conversation.
-  const incoming=uid.startsWith('U')&&!root&&[...document.querySelectorAll('.chatroom .chat:not(.chat-reverse)')].find(n=>n.getClientRects().length&&n.querySelector('.chat-body[data-id]')&&n.querySelector('.chat-avatar img,.avatar img,img.avatar'));
-  const face=incoming&&incoming.querySelector('.chat-avatar img,.avatar img,img.avatar');
+  const incoming=uid.startsWith('U')&&!root&&[...document.querySelectorAll('.chatroom .chat:not(.chat-reverse)')].find(n=>n.getClientRects().length&&n.querySelector('.chat-body[data-id]')&&n.querySelector('.chat-avatar img,.avatar img,img.avatar,.chat-profile img,.chat-icon img,.chat-picture img'));
+  const face=incoming&&incoming.querySelector('.chat-avatar img,.avatar img,img.avatar,.chat-profile img,.chat-icon img,.chat-picture img');
   return {displayName:name.length<=100&&!/[…。]|\.\.\./.test(name)&&name!==uid?name:'',avatar:avatar(entry?.node)||avatar(header)||(face?avatar(face):'')};
  }
  // Only send category hints from the list, never the preview text.
@@ -251,7 +294,7 @@
   if(m.action==='toggle'){open=!open;draw();reply(true);}
   const path=location.pathname.replace(/\/$/,'');
   if(m.action==='preview'&&path===oa+'/chat/'+m.room&&last===location.pathname){
-   const rows=scan().slice(-200);
+   const rows=scan(true).slice(-200);
    reply({uid:m.room,rows,profile:profile(m.room)});return;
   }
   if(!open||last!==location.pathname)return;
@@ -268,7 +311,11 @@
   if(m.action==='asset'){
    Promise.race([asset(m),new Promise(ok=>setTimeout(()=>ok({}),15000))]).then(v=>{if(active())reply(last===location.pathname&&last===oa+'/chat/'+m.room?v:{});},()=>{if(active())reply({});}).catch(()=>{if(!active())detach();});return true;
   }
-  if(m.action==='scan')reply({rows:scan(),profile:m.profile?profile(m.room):null});
+  if(m.action==='scan')reply({rows:scan(m.profile||m.previews),profile:m.profile?profile(m.room):null});
+  if(m.action==='thumbnail'){
+   const matches=scan(true).filter(v=>v.id===m.message);
+   reply(matches.length===1?{thumb:matches[0].media?.thumb}:{});return;
+  }
   if(m.action==='restore'){restore();reply({ok:true});}
   if(m.action==='older'){
    const areas=[...document.querySelectorAll('.chatroom')].filter(n=>n.getClientRects().length);

@@ -296,6 +296,13 @@ try{
  await page.waitForTimeout(1000);
  await expect(el('#rooms .room-card')).toHaveCount(3,{timeout:13000});
  await expect(el('#rooms')).toContainText('顧問群組');
+ await expect(el('#timeline .attachment')).toHaveCount(3,{timeout:10000});
+ await expect.poll(()=>el('#timeline .attachment').evaluateAll(nodes=>nodes.every(n=>n.naturalWidth>0))).toBe(true);
+ expect(vision.length).toBe(0);
+ await el('#timeline .attachment').first().click();
+ await expect(el('dialog.private-page img')).toBeVisible();
+ await el('dialog.private-page button').click();
+ console.log('PASS immediate images before AI and clickable preview');
  await expect(el('#rooms')).toContainText('測試企業');
  await expect.poll(()=>saved.length,{timeout:35000}).toBeGreaterThan(0);
  await el('#close').click();
@@ -411,6 +418,21 @@ try{
  await frame().evaluate(()=>showVisible());
  await el('#rooms .room-card').filter({hasText:'待載入測試客戶'}).click();
  await expect(el('#timeline')).toContainText('新客戶測試對話',{timeout:8000});
+ await page.evaluate(()=>{
+  const c=document.createElement('canvas');c.width=140;c.height=100;
+  const ctx=c.getContext('2d');ctx.fillStyle='#199965';ctx.fillRect(0,0,140,100);
+  document.querySelector('.chatroom').insertAdjacentHTML('beforeend','<div class="chat-body" data-id="p100" data-sender-role="customer"><div class="chat-item"><img></div></div><div class="chat-body" data-id="p101" data-sender-role="agent"><div class="chat-item" style="width:140px;height:100px"></div></div>');
+  document.querySelector('[data-id=p101] .chat-item').style.backgroundImage='url('+c.toDataURL()+')';
+ });
+ await expect(el('#timeline .retry-image')).toHaveCount(1,{timeout:10000});
+ await expect(el('#timeline .attachment')).toHaveCount(1);
+ await page.evaluate(()=>{
+  const item=document.querySelector('[data-id=p100] img');
+  item.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(document.createElement('canvas').toDataURL().split(',')[1]),c=>c.charCodeAt(0))],{type:'image/png'}));
+ });
+ await expect(el('#timeline .attachment')).toHaveCount(2,{timeout:9000});
+ await expect(el('#timeline .retry-image')).toHaveCount(0);
+ console.log('PASS inline CSS background, missing and delayed blob image refresh');
  await expect(el('#thread-name')).toHaveText('待載入測試客戶');
  await expect(el('#timeline')).not.toContainText('回覆 1');
  await el('#expand').click();
@@ -435,6 +457,8 @@ try{
  expect(syncMetrics.some(v=>v.mode==='history'&&v.state==='running')).toBe(true);
  expect(syncMetrics.at(-1).mode).toBe('crm');
  expect(syncMetrics.at(-1).avatars).toBe(1);
+ expect(syncMetrics.at(-1).images).toBe(1);
+ expect(syncMetrics.at(-1).previews).toBe(1);
  expect(syncMetrics.at(-1).threads).toBe(2);
  expect(syncMetrics.at(-1).groups).toBe(1);
  await expect.poll(()=>frame().evaluate(()=>[...threads.values()].filter(t=>t.messages.length).length)).toBeGreaterThanOrEqual(2);

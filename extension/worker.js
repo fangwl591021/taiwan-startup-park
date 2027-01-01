@@ -124,7 +124,7 @@ async function readPersonal(tab,uid){
    const data=await chrome.tabs.sendMessage(bg.id,{action:'preview',room:uid},{frameId:0}).catch(()=>null);
    if(!current()||!owned)return {stale:true};
    if(data?.uid!==uid||!data.rows?.length)continue;
-   if(!data.profile?.avatar&&++ready<7)continue;
+   if((!data.profile?.avatar||data.rows.some(v=>v.media?.kind==='圖片'&&!v.media.thumb))&&++ready<7)continue;
    const final=await chrome.tabs.get(bg.id);
    if(final.url!==state.url||final.active||!owned||!current())return {stale:true};
    return data;
@@ -197,7 +197,7 @@ async function handle(msg,id){
   }
   return {results};
  }
- if(['asset','scan','older','restore','rooms','select'].includes(msg.action))return await chrome.tabs.sendMessage(id,{action:msg.action,room,message:msg.message,mode:msg.mode,key:msg.key,offset:msg.offset,profile:msg.profile},{frameId:0});
+ if(['asset','scan','older','restore','rooms','select','thumbnail'].includes(msg.action))return await chrome.tabs.sendMessage(id,{action:msg.action,room,message:msg.message,mode:msg.mode,key:msg.key,offset:msg.offset,profile:msg.profile,previews:msg.previews},{frameId:0});
  let displayName='';
  const auto=msg.action==='autoCreate';
  if(auto||msg.action==='create'){

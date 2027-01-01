@@ -177,7 +177,20 @@ async function goTo(entry){
  return false;
 }
 let currentProfile={},activeEntry=null,messageTotal=0;
-const threadSizes=new Map(),avatarRooms=new Set();
+const threadSizes=new Map(),avatarRooms=new Set(),photoCounts=new Map();
+let photoTotal=0,photoReady=0;
+function decodes(src){
+ if(!src)return false;
+ const img=new Image();
+ img.referrerPolicy='no-referrer';
+ const loaded=new Promise(resolve=>{
+  img.onload=()=>resolve(img.naturalWidth>0);
+  img.onerror=()=>resolve(false);
+  img.src=src;
+  if(img.complete&&img.naturalWidth)resolve(true);
+ });
+ return Promise.race([loaded,pause(3000).then(()=>false)]);
+}
 async function publishThread(){
  if(!runner||!library||!room||!rows.size)return;
  keepThread();
@@ -189,10 +202,13 @@ async function publishThread(){
  const n=threadSizes.get(uid)||0;
  if(t.messages.length>n){messageTotal+=t.messages.length-n;threadSizes.set(uid,t.messages.length);}
  if(t.avatar&&!avatarRooms.has(uid)){
-  const img=new Image();img.referrerPolicy='no-referrer';img.src=t.avatar;
-  const loaded=await Promise.race([img.decode().then(()=>img.naturalWidth>0).catch(()=>false),pause(2200).then(()=>false)]);
-  if(loaded)avatarRooms.add(uid);
+  if(await decodes(t.avatar))avatarRooms.add(uid);
  }
+ const photos=t.messages.slice(-200).filter(m=>m.media?.kind==='圖片');
+ const loaded=await Promise.all(photos.map(m=>decodes(m.media.thumb)));
+ const old=photoCounts.get(uid)||[0,0],next=[photos.length,loaded.filter(Boolean).length];
+ photoTotal+=next[0]-old[0];photoReady+=next[1]-old[1];
+ photoCounts.set(uid,next);
  return true;
 }
 function rememberThread(t){
@@ -207,7 +223,7 @@ function rememberThread(t){
  t.avatar||=listed?.avatar;
  if(previous)for(const m of t.messages)if(m.media&&!m.media.checked){
   const earlier=previous.messages.find(x=>x.media?.id===m.media.id);
-  if(earlier)m.media=earlier.media;
+  if(earlier)m.media={...m.media,...earlier.media,thumb:m.media.thumb||earlier.media.thumb};
  }
  t.avatar=t.avatar||previous?.avatar||'';
  if(!t.name||t.name===t.uid.slice(-8)||t.name===t.uid)t.name=previous?.name||'LINE 客戶 · '+t.uid.slice(-6);
@@ -215,7 +231,7 @@ function rememberThread(t){
  if(runner&&threads.size>10)threads.delete(threads.keys().next().value);
 }
 function formatThread(source){
- let remaining=220000;
+ let remaining=900000;
  const messages=[...source].reverse().map(r=>{
   const media=r.media&&{...r.media,id:r.id};
   if(media?.thumb){if(media.thumb.length>remaining)delete media.thumb;else remaining-=media.thumb.length;}
@@ -253,14 +269,14 @@ async function batchRun(){
  const limit=library.policy?.cutoff;
  historyCounts={created:0,duplicate:0,skip:0,failed:0};
  batch=true;stopBatch=false;visited.clear();errors.clear();directory.clear();
- threadSizes.clear();avatarRooms.clear();
+ threadSizes.clear();avatarRooms.clear();photoCounts.clear();photoTotal=photoReady=0;
  let reason='',phase='contacts',added=0,existing=0,missing=0,interrupted=false;
  const registered=new Set(),failed=new Set(),processed=new Set(),groups=new Set();
  function progress(state,flush=false){
   if(!runner||disposed)return;
   const counts={state,phase,found:directory.size,checked:registered.size,added,existing,failed:failed.size,missing,
    errors:errors.size,signals:signalCount,signalFailures,processed:processed.size,groups:groups.size,
-   threads:threadSizes.size,messages:messageTotal,avatars:avatarRooms.size,scanned:visited.size};
+   threads:threadSizes.size,messages:messageTotal,avatars:avatarRooms.size,images:photoTotal,previews:photoReady,scanned:visited.size};
   return send({action:'report',progress:counts,flush}).catch(()=>null);
  }
  messageTotal=0;
@@ -319,7 +335,8 @@ async function batchRun(){
       let data;
       for(let retry=0;retry<4&&rev===generation&&!stopBatch;retry++){
        data=await send({action:'scan',room:target,profile:true}).catch(()=>null);
-       if(data?.rows?.length&&(entry.avatar||data.profile?.avatar||retry>=1))break;
+       if(data?.rows?.length&&(entry.avatar||data.profile?.avatar||retry>=1)&&
+        !data.rows.some(r=>r.media?.kind==='圖片'&&!r.media.thumb))break;
        await pause(350);
       }
       if(!data?.rows?.length||rev!==generation||stopBatch){errors.add(entry.key);continue;}
@@ -965,7 +982,11 @@ function match(name){
 }
 function collect(list){
  const merged=new Map();
- for(const r of list)if(r.id)merged.set(r.id,r);
+ for(const r of list)if(r.id){
+  const old=rows.get(r.id)?.media;
+  if(old?.thumb&&r.media&&!r.media.thumb)r.media.thumb=old.thumb;
+  merged.set(r.id,r);
+ }
  const first=rows.keys().next().value;
  if(first&&merged.has(first)&&list[0]?.id!==first)rows=new Map([...merged,...rows]);
  else if(running&&first&&!merged.has(first)&&!list.some(r=>rows.has(r.id)))rows=new Map([...merged,...rows]);
@@ -1024,7 +1045,7 @@ async function scan(manual=false,inside=false){
  reading=true;
  let profileChanged=false;
  const read=async(profile=false)=>{
-  const res=await send({action:'scan',room:active,profile});
+  const res=await send({action:'scan',room:active,profile,previews:true});
   if(!res?.rows)throw Error();
   if(rev===generation&&profile&&res.profile){
    for(const key of ['displayName','avatar'])if(res.profile[key]&&currentProfile[key]!==res.profile[key]){
@@ -1039,7 +1060,7 @@ async function scan(manual=false,inside=false){
   if(rev!==generation)return;
   const list=await read(true);
   if(rev!==generation)return;
-  const changed=profileChanged||list.some(r=>!rows.has(r.id)||rows.get(r.id).name!==r.name);
+  const changed=profileChanged||list.some(r=>!rows.has(r.id)||rows.get(r.id).name!==r.name||r.media?.thumb&&!rows.get(r.id)?.media?.thumb);
   collect(list);
   if(!runner&&view!=='crm'&&(!full||view!=='monitor'||selected===room))suggest(room,list);
   if(!library){started=true;if(!full){threads.clear();directory.clear();selected=room;}organize();keepThread();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}

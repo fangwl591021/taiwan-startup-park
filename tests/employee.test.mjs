@@ -162,12 +162,13 @@ test('floating assistant reuses a staff session and separates case review from p
  assert.equal((await post({...signals,room:'C'+'1'.repeat(32)})).status,403);
  assert.equal((await (await post({action:'crmList',query:'0912345678'})).json()).total,1);
  await post({...signals,entries:[{kind:'risk',value:'客服疑似引導私聯',id:'r1'},{kind:'negative',value:'據點不符',id:'r2'}]});
- const metric={action:'crmSyncStatus',entries:{state:'running',run:123,phase:'contacts',found:5,checked:2,threads:2,messages:42,avatars:1,groups:1,secret:'must-drop'}};
+ const metric={action:'crmSyncStatus',entries:{state:'running',run:123,phase:'contacts',found:5,checked:2,threads:2,messages:42,avatars:1,images:4,previews:3,groups:1,secret:'must-drop'}};
  assert.equal((await post(metric)).status,200);
  const summaryRow=JSON.parse(db.sqlite.prepare("SELECT detail FROM activity_events WHERE action='crm_sync_status'").get().detail);
  assert.equal(summaryRow.checked,2);
  assert.equal(summaryRow.phase,'contacts');
  assert.equal(summaryRow.avatars,1);
+ assert.equal(summaryRow.images,4);assert.equal(summaryRow.previews,3);
  assert.equal(summaryRow.messages,42);
  assert.equal(summaryRow.threads,2);
  assert.equal(summaryRow.groups,1);
