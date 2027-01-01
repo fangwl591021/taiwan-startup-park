@@ -11,11 +11,14 @@ export async function platformLineRoute(req:Request,env:Env,a:Actor):Promise<Res
  if(!await platformAccess(env,a))fail(403,'僅系統總管理員可設定平台 LINE 帳號');
  if(path==='/api/platform/line-events'){
   if(req.method!=='GET')fail(404,'平台來訊操作不存在');
-  const items=(await stmt(env,`SELECT e.event_id,e.kind,e.source_type,e.body,e.event_at,e.received_at,
+  const items=(await stmt(env,`SELECT e.event_id,e.kind,e.source_type,e.body,e.message_detail,e.event_at,e.received_at,
    EXISTS(SELECT 1 FROM platform_line_unsends u WHERE u.channel_id=e.channel_id AND u.provider_message_id=e.provider_message_id) AS removed
    FROM platform_line_events e JOIN platform_line_account a ON a.id=e.account_id AND a.messaging_channel_id=e.channel_id
    ORDER BY e.event_at DESC,e.event_id DESC LIMIT 50`).all()).results;
-  return Response.json({items,push_enabled:false});
+  return Response.json({items:items.map(({message_detail,...event})=>({...event,
+   body:event.removed?null:event.body,
+   detail:!event.removed&&message_detail?JSON.parse(String(message_detail)):null
+  })),push_enabled:false});
  }
  const account=await stmt(env,'SELECT * FROM platform_line_account WHERE id=1').first<Account>();
  const login=await stmt(env,'SELECT provider_id,channel_id,encrypted_secret,version FROM platform_line_login WHERE id=1').first<Login>();

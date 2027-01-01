@@ -1,3 +1,4 @@
+import {panelLine} from './panel-line.js';
 import {panelOverview} from './panel-overview.js';
 import {campaigns} from './campaigns.js';
 import {checkpoint,scanState,coverage} from './scan-policy.js';
@@ -24,7 +25,11 @@ export async function panelRoute(req:Request,env:Env,session=false){
  const s=scope(a);
  await requireModule(env,a,'crm');
  if(d.action==='me')return json({name:a.name,admin});
- if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||(!(session&&['crmList','library','insights','overview','crmSyncStatus'].includes(String(d.action))&&d.room==='')&&!/^[UCR][a-f0-9]{32}$/.test(d.room)))fail(403,'請選擇台灣創業園聊天室');
+ if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||(!(session&&['crmList','library','insights','overview','crmSyncStatus','lineInbox','linePreview'].includes(String(d.action))&&d.room==='')&&!/^[UCR][a-f0-9]{32}$/.test(d.room)))fail(403,'請選擇台灣創業園聊天室');
+ if(d.action==='lineInbox'||d.action==='lineMatches'||d.action==='linePreview'){
+  if(!admin||!session)fail(403,'限平台總管理員檢視已驗簽來訊');
+  return panelLine(env,a,d.action,d.room,d.entries);
+ }
  if(d.action==='crmSyncStatus'){
   if(!admin||!session)fail(403,'限總管理員');
   const data=d.entries as Row;

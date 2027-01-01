@@ -22,6 +22,16 @@ const server=http.createServer(async(req,res)=>{
  const d=JSON.parse(raw);
  if(req.headers.cookie!=='staff=fixture'){res.writeHead(401);res.end('{}');return;}
  events.push([req.headers.origin,d.action||'login',req.url]);
+ if(d.action==='lineMatches'){
+  const items=[
+   {id:'123456789012345671',text:'https://example.test/API-unique'},
+   {id:'123456789012345672',removed:true},
+   {id:'123456789012345673',detail:{type:'image'}}
+  ].filter(x=>d.entries.includes(x.id));
+  return res.end(JSON.stringify({items:[...items,{id:'123456789012345690',text:'不應該出現的其他客戶'}]}));
+ }
+ if(d.action==='linePreview')return res.end(JSON.stringify({id:d.entries,thumb:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4AWNgAAAAAgABc3UBGAAAAABJRU5ErkJggg=='}));
+ if(d.action==='lineInbox')return res.end(JSON.stringify({items:[{id:'123456789012345671',at:1798787746000,text:'測試原文 <b>測試</b>'},{id:'123456789012345670',at:1798787746001,detail:{type:'file',fileName:'測試.docx'}}]}));
  if(d.action==='me')return res.end('{"admin":true}');
  if(d.action==='crmSyncStatus'){syncMetrics.push(d.entries);return res.end('{"ok":true}');}
  if(d.action==='signals')return res.end('{"ok":true,"added":1}');
@@ -284,6 +294,7 @@ try{
    history.pushState({},'','/'+oa+'/chat/'+id);
    chat.innerHTML='<div class="chat-body" data-id="'+i+'00" data-sender-role="customer"><div class="chat-item">0:38</div></div><div class="chat-body" data-id="'+i+'01" data-sender-role="customer"><div class="chat-item">登記申請 '+i+'</div></div><div class="chat chat-reverse"><div class="chat-content"><div class="chat-header"><span>測試客服</span></div><div class="chat-body" data-id="'+i+'02"><div class="chat-item">回覆 '+i+'</div></div></div></div>';
    if(i===1){
+    chat.insertAdjacentHTML('beforeend','<div class="chat-body" data-id="link102" data-sender-role="customer"><div class="chat-item"><a href="https://example.test/hidden">https://example.test/personal</a></div></div>');
     chat.addEventListener('scroll',()=>{
      if(location.pathname.endsWith(id)&&!chat.querySelector('[data-id="old02"]')){
       chat.insertAdjacentHTML('afterbegin','<div class="chat-body" data-id="old01" data-sender-role="customer"><div class="chat-item">公司名稱：範例企業社，想續租 test@example.com</div></div><div class="chat-body" data-id="old02" data-sender-role="agent"><div class="chat-item">確認租期</div></div><div class="chat-body" data-id="old03" data-sender-role="customer"><div class="chat-item">另外發票怎麼開？</div></div><div class="chat-body" data-id="old04" data-sender-role="agent"><div class="chat-item">核對發票抬頭</div></div>');
@@ -398,6 +409,8 @@ try{
  await expect.poll(()=>el('#thread-face img').evaluate(n=>n.naturalWidth)).toBe(96);
  expect(await el('#thread-face img').getAttribute('src')).not.toEqual(firstPhoto);
  await expect(el('#timeline')).toContainText('回覆 1');
+ await expect(el('#timeline')).toContainText('https://example.test/personal');
+ await expect(el('#rooms .picked p')).toContainText('https://example.test/personal');
  await expect(el('#timeline')).not.toContainText('回覆 0');
  await el('#room-filter').fill('');
  if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/avatar251.png'});
@@ -479,6 +492,47 @@ try{
  await expect(el('#timeline .attachment')).toHaveCount(2,{timeout:9000});
  await expect(el('#timeline .retry-image')).toHaveCount(0);
  console.log('PASS inline CSS background, missing and delayed blob image refresh');
+ await page.evaluate(()=>{
+  const room=document.querySelector('.chatroom');
+  const add=(id,html)=>room.insertAdjacentHTML('beforeend','<div class="chat-body" data-id="'+id+'" data-sender-role="customer"><div class="chat-item" style="min-height:10px">'+html+'</div></div>');
+  add('lazy101','');
+  add('call101','<button>未接來電</button>');
+  add('document101','<a download="試算表.xlsx">下載</a>');
+  add('line101','請看<br><a href="https://example.test/secret">這裡</a><span hidden>隱藏內容</span><blockquote>引用舊對話</blockquote>');
+  add('123456789012345672','已撤回的測試');
+  add('123456789012345673','');
+  add('123456789012345671','');
+  add('emoji101','<img class="emoji" alt="😊">');
+  add('link101','<a href="https://example.test/secret">https://example.test/visible</a>');
+ });
+ await expect(el('#timeline')).toContainText('https://example.test/visible',{timeout:9000});
+ await expect(el('#rooms .picked p')).toContainText('https://example.test/visible');
+ await expect(el('#timeline')).toContainText('未接來電');
+ await expect(el('#timeline')).toContainText('試算表.xlsx');
+ await expect(el('#timeline')).toContainText('😊');
+ await expect(el('#timeline')).toContainText('https://example.test/API-unique');
+ await expect(el('#timeline')).toContainText('訊息已收回');
+ await expect(el('#timeline img[alt="LINE 預覽"]')).toHaveCount(1);
+ expect(await el('#timeline').textContent()).toContain('請看\n這裡');
+ expect(await el('#timeline').textContent()).not.toMatch(/〔非文字訊息〕|引用舊對話|隱藏內容|已撤回的測試|不應該出現的其他客戶|example.test\/secret/);
+ await page.evaluate(()=>document.querySelector('[data-id=lazy101] .chat-item').textContent='稍後載入的內容');
+ await expect(el('#timeline')).toContainText('稍後載入的內容',{timeout:8000});
+ await expect(el('#timeline')).not.toContainText('LINE 尚未載入內容');
+ expect(JSON.stringify([hints,saved,learned])).not.toMatch(/example.test|試算表.xlsx|API-unique/);
+ if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/faithful2151.png'});
+ const removedAfterSwitch=await frame().evaluate(()=>{
+  const id=selected,msg=threads.get(id).messages.find(v=>v.id==='123456789012345672');
+  resetLineView();
+  return [displayText(msg,id),msg.display,msg.text,displayText({...msg,media:null,display:'其他對話',text:'其他對話'},'U'+'6'.repeat(32))];
+ });
+ expect(removedAfterSwitch).toEqual(['訊息已收回','','','其他對話']);
+ await el('#line-inbox').click();
+ await expect(el('.line-inbox')).toContainText('測試原文 <b>測試</b>');
+ await expect(el('.line-inbox')).toContainText('測試.docx');
+ await expect(el('.line-inbox article b')).toHaveCount(0);
+ await el('.line-inbox button').first().click();
+ await expect(el('.line-inbox')).toHaveCount(0);
+ console.log('PASS link-only messages, inline emoji, attachment labels, late text, admin API inbox, exact message IDs and unsends');
  await expect(el('#thread-name')).toHaveText('待載入測試客戶');
  await expect(el('#timeline')).not.toContainText('回覆 1');
  await el('#expand').click();

@@ -79,6 +79,10 @@ export function database(path=':memory:'){
  sqlite.exec(readFileSync(new URL('../migrations/0027_scan_checkpoints.sql',import.meta.url),'utf8'));
  sqlite.exec(readFileSync(new URL('../migrations/0028_crm_signals.sql',import.meta.url),'utf8'));
  sqlite.exec(readFileSync(new URL('../migrations/0029_crm_campaigns.sql',import.meta.url),'utf8'));
+ if(!sqlite.prepare('PRAGMA table_info(platform_line_events)').all().some(c=>c.name==='message_detail')){
+  sqlite.exec("BEGIN");try{sqlite.exec(readFileSync(new URL('../migrations/0030_platform_message_details.sql',import.meta.url),'utf8'));sqlite.exec("COMMIT");}
+  catch(e){sqlite.exec("ROLLBACK");throw e;}
+ }
  function prepare(sql,values=[]){
   const execute=()=>{const st=sqlite.prepare(sql);if(st.columns().length)return {results:st.all(...values),meta:{changes:0}};
    const r=st.run(...values);return {results:[],meta:{changes:Number(r.changes)}};};

@@ -80,20 +80,52 @@
   }
   return imageURL(source.poster)||imageURL(src)||imageURL(source.dataset.src);
  }
+ const ignored='blockquote,.quoted,.reply-preview,.avatar,.chat-sub,script,style,template,[hidden],.dropdown-menu';
+ const emoji='.emoji,.line-emoji,[class*="emoji-"],[data-emoji]';
+ const label=n=>n.getAttribute('alt')||n.getAttribute('aria-label')||n.getAttribute('title')||'';
+ // Extract the visible label, never a hidden href or the original HTML.
+ function visibleText(item){
+  const parts=[];
+  function visit(n){
+   if(n.nodeType===3){parts.push(n.nodeValue);return;}
+   if(n.nodeType!==1||n.matches(ignored))return;
+   if(n.tagName==='BR'){parts.push('\n');return;}
+   if(n.tagName==='IMG'){
+    if(n.closest(emoji))parts.push(label(n)||label(n.closest(emoji)));
+    return;
+   }
+   if(n.matches('audio,video,canvas,svg,button[aria-haspopup]'))return;
+   const css=getComputedStyle(n);
+   if(css.display==='none'||css.visibility==='hidden')return;
+   const block=n!==item&&css.display==='block';
+   if(block&&parts.length&&!parts.at(-1).endsWith('\n'))parts.push('\n');
+   const before=parts.length;
+   for(const child of n.childNodes)visit(child);
+   if(before===parts.length&&n.matches('a,button,[role="img"],'+emoji))parts.push(label(n));
+   if(block&&parts.length>before)parts.push('\n');
+  }
+  visit(item);
+  return (parts.join('').trim()||label(item)).slice(0,5000);
+ }
  function attachment(row,item){
-  const find=selector=>[...item.querySelectorAll(selector)].find(n=>!n.closest('blockquote,.quoted,.reply-preview,.avatar,.emoji,.link-preview'));
-  const img=find('img:not(.emoji)'),movie=find('video'),sound=find('audio'),link=find('a[download],a[href*=".pdf" i],a[href^="blob:"],a[href^="data:application/pdf"]');
-  const poster=img||movie||find('canvas,[style*="background-image"],[data-src]')||(item.style.backgroundImage?item:null);
-  const text=item.textContent.trim(),file=item.dataset.fileName||row.dataset.fileName||link?.download||text.match(/[^\n]*?\.pdf\b/i)?.[0]||'';
+  if(!item)return null;
+  const find=selector=>[...(item.matches(selector)?[item]:[]),...item.querySelectorAll(selector)]
+   .find(n=>!n.closest(ignored+','+emoji+',.link-preview'));
+  const img=find('img'),movie=find('video'),sound=find('audio'),link=find('a[download],a[href*=".pdf" i],a[href^="blob:"],a[href^="data:application/pdf"]');
+  const poster=img||movie||find('canvas,[style*="background-image"],[data-src]')||
+   (backgroundURL(item)?item:null)||[...item.querySelectorAll('[class*="sticker"],[class*="image"],[class*="photo"]')].find(n=>!n.closest(ignored+','+emoji+',.link-preview')&&backgroundURL(n));
+  const text=item.textContent.trim(),file=item.dataset.fileName||row.dataset.fileName||link?.download||find('.file-name,[data-file-name]')?.textContent?.trim()||text.match(/[^\n]*?\.(?:pdf|docx?|xlsx?|pptx?|zip|rar|txt|csv)\b/i)?.[0]||'';
   const hint=[item.dataset.messageType,row.dataset.messageType,item.className,img?.alt,img?.className,img?.src?.includes('/sticker/')?'sticker':'',find('[class*="sticker"],[class*="audio"],[class*="video"],[class*="voice"]')?.className].join(' ');
   const duration=text.match(/^(?:\d{1,2}:){1,2}\d{2}$/)?.[0]||'';
+  const fileCard=file&&(text===file||link||find('button,.file-name,[class*="file"]')||/file|pdf/i.test(hint)||text.includes('下載'));
   const kind=movie||/video|影片/i.test(hint)?'影片':sound||/audio|voice|語音/i.test(hint)?'語音':
    /sticker|貼圖/i.test(hint)||/^(貼圖|\[sticker\])$/i.test(text)?'貼圖':
-   (/\.pdf\s*$/i.test(file)&&(text===file||link||find('button,.file-name,[class*="file"]')||/file|pdf/i.test(hint)||text.includes('下載')))||/\.pdf(?:[?#]|$)/i.test(link?.href||'')||/\bpdf\b/i.test(hint)||link?.type==='application/pdf'?'PDF':
+   (fileCard&&/\.pdf\s*$/i.test(file))||/\.pdf(?:[?#]|$)/i.test(link?.href||'')||/\bpdf\b/i.test(hint)||link?.type==='application/pdf'?'PDF':
+   fileCard||/\bfile\b/i.test(hint)?'檔案':/\blocation\b/i.test(hint)?'位置':/\bcontact\b/i.test(hint)?'聯絡人':
    poster||/photo|image|照片/i.test(hint)||text==='照片'?'圖片':duration?'語音':'';
   if(!kind)return null;
   const seconds=Math.floor((sound||movie)?.duration);
-  return {kind,name:kind==='PDF'?file.slice(0,120):'',duration:['語音','影片'].includes(kind)?duration||(seconds>0?Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):''):'',img,link,movie,poster};
+  return {kind,name:['PDF','檔案'].includes(kind)?file.slice(0,160):'',duration:['語音','影片'].includes(kind)?duration||(seconds>0?Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):''):'',img,link,movie,poster};
  }
  async function asset(m){
   const nodes=[...document.querySelectorAll('.chatroom .chat-body[data-id]')].filter(n=>n.dataset.id===m.message&&n.getClientRects().length);
@@ -162,14 +194,22 @@
     const thumb=thumbnail(info.poster);
     if(thumb&&thumb.length<=remaining){media.thumb=thumb;remaining-=thumb.length;}
    }
-   const copy=item.cloneNode(true);
-   copy.querySelectorAll('blockquote,.quoted,.reply-preview,a,img,video,button').forEach(n=>n.remove());
-   const rawText=copy.textContent.trim();
-   const text=media||/^(?:\d{1,2}:){1,2}\d{2}$|^(?:已讀|下載|照片|貼圖|\[sticker\])$/i.test(rawText)?'':rawText.slice(0,800);
+   const raw=visibleText(item);
+   const inline=item.matches(emoji)?item:item.querySelector(emoji);
+   const emoticon=inline?.matches('img')?inline:inline?.querySelector('img')||inline;
+   const caption=media&&!['下載','已讀','照片','圖片','貼圖','[sticker]',media.duration,media.name].includes(raw)?raw:'';
+   // Keep links and card labels for on-screen use only. No URL target, button
+   // command, emoji markup or quoted response enters learning or CRM extraction.
+   const rich=!!(item.matches('a,button,'+emoji)||item.querySelector('a,button,'+emoji+',.link-preview')||/https?:\/\//i.test(raw));
+   const display=media?caption:raw;
+   const text=media||rich?'':raw.slice(0,800);
+   const extra=!media&&(rich||!raw)?(inline?{kind:'表情符號',thumb:previews&&emoticon&&!raw&&remaining>0?thumbnail(emoticon):''}:
+    raw?{kind:'文字'}:{kind:'LINE 尚未載入內容',pending:true}):undefined;
+   if(extra?.thumb){if(extra.thumb.length>remaining)delete extra.thumb;else remaining-=extra.thumb.length;}
    const time=row.querySelector('.chat-sub time,time')?.dateTime||row.querySelector('.chat-sub')?.innerText.match(/\d{1,2}:\d{2}/)?.[0]||'';
    const instant=/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(time)?Date.parse(time):NaN;
    const label=Number.isFinite(instant)?new Date(instant+28800000).toISOString().slice(0,16).replace('T',' '):/^\d{4}-/.test(time)?time:date+time;
-   list.push({media,id:row.dataset.id,role:/自動回[覆應]|機器人回覆/.test(name)&&role==='agent'?'auto':role,time:label,name:role==='agent'?name.slice(0,56):'',text});
+   list.push({media:media||extra,display,id:row.dataset.id,role:/自動回[覆應]|機器人回覆/.test(name)&&role==='agent'?'auto':role,time:label,name:role==='agent'?name.slice(0,56):'',text});
   }
   return list;
  }

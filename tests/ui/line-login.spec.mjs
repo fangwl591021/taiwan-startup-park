@@ -31,8 +31,10 @@ for(const [name,width,height] of [['desktop',1440,1050],['mobile',390,844]]){
   await page.screenshot({path:'docs/screenshots/'+name+'-platform-webhook-verified.png',fullPage:true});
   if(await page.getByRole('button',{name:'開啟導覽'}).isVisible())await page.getByRole('button',{name:'開啟導覽'}).click();await page.getByRole('button',{name:'平台 OA 來訊',exact:true}).click();
   await expect(page.getByRole('heading',{name:'平台 OA 最新 50 筆事件',exact:true})).toBeVisible();await expect(page.locator('#content')).toContainText('尚無平台來訊');
-  await page.route('**/api/platform/line-events',route=>route.fulfill({json:{items:[{event_id:'test-event',kind:'message',source_type:'user',body:'<img src=x onerror="alert(1)"> 客戶詢問借址方案',event_at:1791363600000,received_at:'2026-10-07T09:00:00Z',removed:0}],push_enabled:false}}));
+  await page.route('**/api/platform/line-events',route=>route.fulfill({json:{items:[{event_id:'test-event',kind:'message',source_type:'user',body:'<img src=x onerror="alert(1)"> 客戶詢問借址方案',event_at:1791363600000,received_at:'2026-10-07T09:00:00Z',removed:0},{kind:'message',source_type:'user',event_at:1791363600000,detail:{type:'file',fileName:'工商登記.pdf'}},{kind:'message',source_type:'user',removed:1,event_at:1791363600000,detail:{type:'file',fileName:'撤回.pdf'}}],push_enabled:false}}));
   await page.getByRole('button',{name:'重新整理',exact:true}).click();await expect(page.locator('.platform-rows')).toContainText('<img src=x');await expect(page.locator('.platform-rows img')).toHaveCount(0);
+  await expect(page.locator('.platform-rows')).toContainText('檔案 · 工商登記.pdf');
+  await expect(page.locator('.platform-rows')).not.toContainText('撤回.pdf');
   await expect(page.locator('#content')).toContainText('各業者的客戶與聊天仍在各業者工作台');expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.screenshot({path:'docs/screenshots/'+name+'-platform-oa-inbox.png',fullPage:true});
 

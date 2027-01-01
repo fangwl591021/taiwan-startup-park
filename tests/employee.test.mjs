@@ -408,3 +408,56 @@ test('overview uses first LINE follow, Taipei days, scoped CRM, close events, un
  assert.equal(result.tags.length,2);
  assert.doesNotMatch(JSON.stringify(result),/0912345678|crm-line-|U[0-9a-f]{32}/);
 });
+
+test('verified platform LINE messages are admin-only, channel-pinned and matched solely by exact message IDs',async t=>{
+ const {db,env,call,req}=setup(t);
+ await setEmployee(req(root,data),env,actor,actor.id);
+ const login=await call('auth/employee',data),cookie=login.headers.get('set-cookie').split(';')[0];
+ const oa='U49da51a4939ff030504d002cd688dd0b',room='U'+'8'.repeat(32);
+ const post=async(action,entries,extra={})=>entry.fetch(new Request(staffOrigin+'/api/staff-panel-session',{method:'POST',
+  headers:{origin:'chrome-extension://'+'b'.repeat(32),cookie,'Content-Type':'application/json','X-Requested-With':'tsp-panel'},
+  body:JSON.stringify({oa,room,action,entries,...extra})}),{WORKSPACE:{fetch:r=>worker.fetch(r,env)}});
+ const channel='2008257977',now=Date.now(),user='U'+'9'.repeat(32);
+ const {encryptLineSecret}=await import('../dist/line-credentials.js');
+ env.LINE_CREDENTIALS_KEY=Buffer.alloc(32,17).toString('base64');
+ const cipher=await encryptLineSecret(env,'__platform_messaging__','messaging:'+channel,{channelSecret:'mock',channelAccessToken:'mock-access'});
+ db.sqlite.prepare("UPDATE platform_line_account SET messaging_channel_id=?,basic_id='@tw_boss',destination=?,last_webhook_at=?,encrypted_messaging=?").run(channel,'U'+'2'.repeat(32),new Date(now).toISOString(),cipher);
+ const mid=n=>'12345678901234567'+n;
+ const insert=(n,source,body,ch=channel)=>db.sqlite.prepare("INSERT INTO platform_line_events(channel_id,event_id,kind,source_type,user_id,provider_message_id,body,event_at,received_at) VALUES(?,?,'message',?,?,?,?,?,?)").run(ch,'fixture'+n,source,user,mid(n),body,now,'now');
+ insert(1,'user','https://example.test/真實原文');insert(2,'user',null);insert(3,'group','錯誤群組');insert(4,'user','不同頻道','123');insert(5,'user','先前內容');
+ db.sqlite.prepare('INSERT INTO platform_line_unsends VALUES(?,?)').run(channel,mid(5));
+ const res=await (await post('lineMatches',[1,3,4,5].map(mid))).json();
+ assert.equal(res.items.length,2);
+ assert.equal(res.items.find(r=>r.id===mid(1)).text,'https://example.test/真實原文');
+ assert.deepEqual(res.items.find(r=>r.id===mid(5)),{id:mid(5),at:now,removed:true});
+ const inbox=await (await post('lineInbox',0,{room:''})).json();
+ assert.equal(inbox.items.length,3);assert(!JSON.stringify(inbox).includes(user));
+ assert.equal((await post('lineMatches',[mid(1)],{room:'C'+room.slice(1)})).status,400);
+ assert.equal((await post('lineMatches',['bad'])).status,400);
+ assert.equal((await post('lineMatches',[mid(1)],{oa:room})).status,403);
+ let called=0;
+ env.HTTP=async(url,options)=>{
+  called++;assert.equal(url,'https://api-data.line.me/v2/bot/message/'+mid(2)+'/content/preview');
+  assert.equal(options.headers.Authorization,'Bearer mock-access');
+  assert.equal(options.redirect,'error');
+  return new Response(new Uint8Array([9,8,7]),{headers:{'Content-Type':'image/jpeg'}});
+ };
+ assert.equal((await post('linePreview',mid(4))).status,404);
+ assert.equal((await post('linePreview',mid(5))).status,404);
+ assert.equal((await post('linePreview',mid(1))).status,404);
+ const preview=await (await post('linePreview',mid(2))).json();
+ assert.equal(preview.thumb,'data:image/jpeg;base64,CQgH');assert.equal(called,1);
+ env.HTTP=async()=>{
+  db.sqlite.prepare('INSERT INTO platform_line_unsends VALUES(?,?)').run(channel,mid(2));
+  return new Response('too late',{headers:{'Content-Type':'image/png'}});
+ };
+ assert.deepEqual(await (await post('linePreview',mid(2))).json(),{unavailable:true});
+ db.sqlite.exec("UPDATE platform_line_account SET messaging_channel_id='333'");
+ assert.equal((await (await post('lineInbox',0)).json()).items.length,0);
+ db.sqlite.exec('UPDATE platform_admin_grants SET active=0');
+ assert.equal((await post('lineInbox',0)).status,403);
+ assert.equal((await post('lineMatches',[mid(1)])).status,403);
+ assert.equal((await post('linePreview',mid(2))).status,403);
+ assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM line_outbox').get().n,0);
+ assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM activity_events WHERE detail LIKE '%example.test%'").get().n,0);
+});

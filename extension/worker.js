@@ -124,7 +124,7 @@ async function readPersonal(tab,uid){
    const data=await chrome.tabs.sendMessage(bg.id,{action:'preview',room:uid},{frameId:0}).catch(()=>null);
    if(!current()||!owned)return {stale:true};
    if(data?.uid!==uid||!data.rows?.length)continue;
-   if((!data.profile?.avatar||data.rows.some(v=>v.media?.kind==='圖片'&&!v.media.thumb))&&++ready<7)continue;
+   if((!data.profile?.avatar||data.rows.some(v=>v.media?.pending||['圖片','貼圖'].includes(v.media?.kind)&&!v.media.thumb))&&++ready<7)continue;
    const final=await chrome.tabs.get(bg.id);
    if(final.url!==state.url||final.active||!owned||!current())return {stale:true};
    return data;
@@ -149,6 +149,13 @@ async function handle(msg,id){
   if(msg.action==='visible')return chrome.tabs.sendMessage(id,{action:'rooms',room,mode:'read'},{frameId:0});
   if(msg.action==='openVisible'&&tab.active&&(await job()).id!==id)
    return chrome.tabs.sendMessage(id,{action:'openVisible',room,uid:msg.uid,key:msg.key},{frameId:0});
+ }
+ if((atList||room)&&tab.active&&msg.room===room&&['lineInbox','lineMatches','linePreview'].includes(msg.action)){
+  const target=msg.action==='lineMatches'?msg.target:room;
+  if(msg.action==='lineMatches'&&!/^U[a-f0-9]{32}$/.test(target))return {stale:true};
+  const result=await request({action:msg.action,oa:'U49da51a4939ff030504d002cd688dd0b',room:target,entries:msg.entries});
+  const current=await chrome.tabs.get(id);
+  return current.active&&current.url===tab.url?result:{stale:true};
  }
  if((atList||room)&&msg.action==='overview'&&tab.active)return request({action:'overview',room:'',oa:'U49da51a4939ff030504d002cd688dd0b'});
  if(atList&&['library','insights'].includes(msg.action))return request({action:msg.action,room:'',oa:'U49da51a4939ff030504d002cd688dd0b'});

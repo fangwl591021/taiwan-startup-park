@@ -62,3 +62,21 @@ test('configuration races and persistence failures never acknowledge or discard 
  assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM platform_line_events').get().n,0);
  db.batch=batch;assert.equal((await post([message()])).status,200);assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM platform_line_events').get().n,1);
 });
+
+test('LINE media details preserve only display metadata and same-batch or late unsends erase it',async t=>{
+ const {db,post,as}=await fixture(t);
+ const media=(id,type,fields)=>({...message('m'+id),message:{id,type,...fields,contentProvider:{originalContentUrl:'https://private.invalid/'},replyToken:'secret'}});
+ const rows=()=>db.sqlite.prepare("SELECT provider_message_id id,message_detail detail FROM platform_line_events WHERE kind='message' ORDER BY id").all();
+ const unsend=id=>({type:'unsend',webhookEventId:'u'+id,timestamp:time,unsend:{messageId:id},source:{type:'user',userId:user}});
+ const events=[media('01','image',{}),media('02','file',{fileName:'展示.pdf',fileSize:104}),media('03','sticker',{stickerId:'89',packageId:'888'}),media('04','audio',{duration:5380}),media('05','location',{address:'測試地址'}),media('06','video',{duration:17500}),unsend('06')];
+ assert.equal((await post(events)).status,200);
+ assert.equal((await post(events)).status,200);
+ assert.deepEqual(rows().map(r=>JSON.parse(r.detail)),[{type:'image'},{type:'file',fileName:'展示.pdf',fileSize:104},{type:'sticker',packageId:'888',stickerId:'89'},{type:'audio',duration:5380},{type:'location',address:'測試地址'},null]);
+ assert.equal((await post([unsend('02'),unsend('05')])).status,200);
+ assert.equal(rows()[1].detail,null);assert.equal(rows()[4].detail,null);
+ const inbox=(await (await as('platform'))('/platform/line-events')).data.items;
+ assert.equal(inbox.find(r=>r.event_id==='m04').detail.duration,5380);
+ assert.equal(inbox.find(r=>r.event_id==='m02').detail,null);
+ assert(!JSON.stringify(inbox).includes('展示.pdf'));
+ assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM line_outbox').get().n,0);
+});

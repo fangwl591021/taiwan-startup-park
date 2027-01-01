@@ -75,8 +75,8 @@ async function readAttachments(list,uid,rev){
  const valid=()=>!disposed&&runner&&rev===generation&&!stopBatch&&!cancelled&&room===uid;
  for(const r of list){
   if(!valid())return;
-  if(!r.media||r.role==='auto')continue;
-  if(rows.get(r.id)?.media?.checked){r.media=rows.get(r.id).media;continue;}
+  if(!['圖片','貼圖','影片','PDF'].includes(r.media?.kind)||r.role==='auto')continue;
+  if(rows.get(r.id)?.media?.checked&&rows.get(r.id).media.kind===r.media.kind){r.media=rows.get(r.id).media;continue;}
   const m=r.media;m.checked=true;m.id=r.id;
   if(m.kind==='語音')continue;
   let doc,task;
@@ -116,3 +116,177 @@ async function readAttachments(list,uid,rev){
   finally{if(task)await task.destroy().catch(()=>{});}
  }
 }
+
+// Platform API results are scoped to one selected thread and one live admin
+// session. They never become input to CRM, hints, transcript reports or learning.
+let apiView,apiDialog;
+// On switching threads only the removal markers survive. Never reuse API data.
+const withdrawals=new Set();
+function withdraw(uid,id){
+ withdrawals.add(uid+'|'+id);
+ const clear=m=>{
+  if(m?.role!=='customer')return;
+  m.display='';m.text='';m.media={kind:'訊息已收回',id,removed:true};
+ };
+ if(uid===room)clear(rows.get(id));
+ clear(threads.get(uid)?.messages.find(m=>m.id===id));
+ if(uid===selected){closeMedia();resetHint();clearAnalysis();}
+}
+function resetLineView(){
+ apiView=null;
+ apiDialog?.close();apiDialog?.remove();apiDialog=null;
+}
+const providerId=value=>typeof value==='string'&&/^\d{10,24}$/.test(value);
+function matchedLine(m,uid){
+ if(m.role!=='customer')return;
+ if(withdrawals.has(uid+'|'+m.id))return {removed:true};
+ if(!library||selected!==uid||apiView?.uid!==uid)return;
+ return apiView.found.get(m.id);
+}
+function apiLabel(event){
+ if(event.removed)return '訊息已收回';
+ if(event.text)return event.text;
+ const d=event.detail;
+ if(!d)return '這則舊紀錄只保留了訊息 ID';
+ const duration=d.duration?Math.floor(d.duration/60000)+':'+String(Math.floor(d.duration/1000)%60).padStart(2,'0'):'';
+ switch(d.type){
+  case 'file':return ['檔案',d.fileName,d.fileSize?Math.ceil(d.fileSize/1024)+' KB':''].filter(Boolean).join(' · ');
+  case 'location':return ['位置',d.title,d.address].filter(Boolean).join('\n');
+  case 'sticker':return ['貼圖',d.text,d.stickerId?'#'+d.stickerId:''].filter(Boolean).join(' · ');
+  case 'image':return '圖片';
+  case 'video':return ['影片',duration].filter(Boolean).join(' · ');
+  case 'audio':return ['語音',duration].filter(Boolean).join(' · ');
+  default:return '請至 LINE 核對原始內容';
+ }
+}
+function displayText(m,uid){
+ const event=matchedLine(m,uid);
+ if(event?.removed||m.media?.removed)return '訊息已收回';
+ if(event?.text&&!m.media?.thumb)return event.text;
+ if(event&&(m.media?.pending||event.detail&&!m.media?.thumb&&!m.display))return apiLabel(event);
+ if(!m.media||['文字','表情符號'].includes(m.media.kind))return m.display||m.text;
+ if(m.display&&m.media.name&&m.display.includes(m.media.name))return m.display;
+ return m.display&&m.display!==m.text?m.text+'\n'+m.display:m.text;
+}
+async function reconcileLine(thread){
+ if(apiView?.uid!==selected)apiView=null;
+ if(!thread||thread.uid!==selected||!/^U[a-f0-9]{32}$/.test(selected)||!library||disposed||runner)return;
+ const state=apiView||={uid:selected,found:new Map(),checked:new Map(),previews:new Map(),busy:false};
+ if(state.busy)return;
+ const now=Date.now();
+ const entries=[...new Set(thread.messages.filter(m=>m.role==='customer'&&providerId(m.id)&&
+  (!state.checked.has(m.id)||now-state.checked.get(m.id)>60000)).map(m=>m.id))].reverse().slice(0,40);
+ if(!entries.length)return;
+ state.busy=true;
+ for(const id of entries)state.checked.set(id,now);
+ try{
+  const data=await send({action:'lineMatches',target:state.uid,room,entries}).catch(()=>null);
+  if(disposed||apiView!==state||state.uid!==selected||!library)return;
+  if(!data?.items){
+   state.found.clear();state.previews.clear();
+   if(data?.expired){library=null;invalidateOverview();resetLineView();}
+   renderList();renderThread();
+   return;
+  }
+  let changed=false;
+  for(const id of entries){
+   const item=data.items.find(e=>e.id===id);
+   const prev=state.found.get(id);
+   if(JSON.stringify(prev)===JSON.stringify(item))continue;
+   changed=true;
+   if(item?.removed){
+    state.previews.delete(id);
+    if(!withdrawals.has(state.uid+'|'+id))withdraw(state.uid,id);
+   }
+   if(item)state.found.set(id,item);
+   else {state.found.delete(id);state.previews.delete(id);}
+  }
+  if(changed){renderList();renderThread();}
+ }finally{state.busy=false;}
+}
+function showLinePreview(row,event,uid){
+ if(!event.removed&&event.detail?.type==='sticker'&&/^\d{1,24}$/.test(event.detail.stickerId||'')){
+  const img=line(row,'img','');img.className='attachment';img.alt='貼圖';img.loading='lazy';img.referrerPolicy='no-referrer';
+  img.onerror=()=>img.remove();img.src='https://stickershop.line-scdn.net/stickershop/v1/sticker/'+event.detail.stickerId+'/iPhone/sticker.png';
+  return;
+ }
+ if(event.text||event.removed||!providerId(event.id)||event.detail&&!['image','video'].includes(event.detail.type))return;
+ const result=line(row,'div','');result.className='api-preview';
+ const valid=()=>!disposed&&result.isConnected&&(!uid||selected===uid&&apiView?.found.get(event.id)===event);
+ const attempt=async()=>{
+  if(!valid())return;
+  result.replaceChildren();
+  line(result,'small','讀取 LINE 預覽中…');
+  let res=uid&&apiView?.previews.get(event.id);
+  if(!res){
+   const read=send({action:'linePreview',room,entries:event.id}).catch(()=>null);
+   if(uid&&apiView&&apiView.previews.size<24)apiView.previews.set(event.id,read);
+   res=read;
+  }
+  res=await res;
+  if(!valid())return;
+  result.replaceChildren();
+  if(res?.id===event.id&&/^data:image\/(jpeg|png|webp|gif);base64,/.test(res.thumb)&&await decodes(res.thumb)&&valid()){
+   const photo=line(result,'img','');
+   photo.className='attachment';photo.src=res.thumb;photo.alt='LINE 預覽';
+   photo.onclick=()=>openMedia({kind:'LINE 預覽',thumb:res.thumb},uid);
+   return;
+  }
+  line(result,'small',res?.error||'LINE 未提供此預覽，請核對原對話。');
+  line(result,'button','重試').onclick=()=>{if(uid)apiView?.previews.delete(event.id);void attempt();};
+ };
+ if(uid&&(apiView.previews.has(event.id)||apiView.previews.size<24))void attempt();
+ else line(result,'button','讀取 LINE 預覽').onclick=attempt;
+}
+function retryLine(row,m,uid){
+ const retry=line(row,'button','重新讀取訊息');
+ if(uid!==room&&!uid.startsWith('U')){retry.remove();line(row,'small','請在 LINE 原群組確認。');return;}
+ retry.onclick=async()=>{
+  retry.disabled=true;
+  const rev=generation;
+  const data=await send(uid===room?{action:'scan',room,previews:true}:{action:'readPersonal',room,uid}).catch(()=>null);
+  if(!retry.isConnected||rev!==generation||selected!==uid||disposed)return;
+  const matches=(uid===room||data?.uid===uid?data?.rows||[]:[]).filter(r=>r.id===m.id&&r.role===m.role);
+  apiView?.checked.delete(m.id);
+  if(matches.length===1&&!matches[0].media?.pending){
+   if(room===uid)collect(matches);
+   Object.assign(m,formatThread(matches).messages[0]);renderList();renderThread();return;
+  }
+  if(library)void reconcileLine(threads.get(uid));
+  retry.disabled=false;retry.textContent='再試一次';
+  if(!row.querySelector('.unavailable'))line(row,'small','尚未讀到內容，請在 LINE 原對話確認。').className='unavailable';
+ };
+}
+async function openLineInbox(){
+ if(apiDialog?.open||!library)return;
+ const dlg=apiDialog=line(document.body,'dialog','');dlg.className='private-page line-inbox';
+ const top=line(dlg,'div','');top.className='row';
+ line(top,'h3','LINE API 來訊');
+ line(top,'button','關閉').onclick=()=>dlg.close();
+ dlg.onclose=()=>{dlg.remove();if(apiDialog===dlg)apiDialog=null;};
+ line(dlg,'small','台灣創業園 · 已驗簽的個人來訊，依台北時間排序。未核對的訊息不會併入客戶。');
+ const list=line(dlg,'div',''),pager=line(dlg,'div','');pager.className='row';
+ dlg.showModal();
+ async function loadPage(offset){
+  list.replaceChildren();pager.replaceChildren();line(list,'p','讀取中…');
+  const data=await send({action:'lineInbox',room,entries:offset}).catch(()=>null);
+  if(!dlg.open||dlg!==apiDialog||disposed)return;
+  if(data?.expired||!library){resetLineView();return;}
+  list.replaceChildren();
+  if(!data?.items)line(list,'p',data?.error||'目前無法讀取，請確認總管理員登入狀態。');
+  else if(!data.items.length)line(list,'p','尚無已驗簽的個人來訊。');
+  else for(const event of data.items){
+   const row=line(list,'article','');
+   const time=new Date(event.at+28800000).toISOString().slice(0,19).replace('T',' ');
+   line(row,'small',time+' · 訊息尾碼 '+String(event.id).slice(-6));
+   line(row,'p',apiLabel(event));
+   showLinePreview(row,event);
+  }
+  if(offset)line(pager,'button','上一頁').onclick=()=>loadPage(offset-40);
+  line(pager,'button','重新整理').onclick=()=>loadPage(0);
+  if(data?.more)line(pager,'button','下一頁').onclick=()=>loadPage(offset+40);
+  dlg.scrollTop=0;
+ }
+ await loadPage(0);
+}
+document.querySelector('#line-inbox').onclick=openLineInbox;

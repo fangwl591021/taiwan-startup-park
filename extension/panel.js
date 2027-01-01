@@ -82,7 +82,7 @@ async function loadMonitorClients(){
   const r=await send({action:'crmList',room,query:'',entries:offset}).catch(()=>null);
   if(!valid())return;
   if(!r?.items){
-   if(r?.expired){directory.clear();threads.clear();renderList();renderThread();}
+   if(r?.expired){resetLineView();library=null;directory.clear();threads.clear();renderList();renderThread();}
    $('#room-count').textContent=r?.expired?'請重新登入':'CRM 名單暫時無法載入';
    return;
   }
@@ -213,6 +213,9 @@ async function publishThread(){
 }
 function rememberThread(t){
  const previous=threads.get(t.uid);
+ for(const m of t.messages)if(m.role==='customer'&&withdrawals.has(t.uid+'|'+m.id)){
+  m.display=m.text='';m.media={kind:'訊息已收回',id:m.id,removed:true};
+ }
  const listed=directory.get(t.key)||directory.get(t.uid);
  if(!runner){
   if(t.key&&selected===t.key)selected=t.uid;
@@ -221,9 +224,15 @@ function rememberThread(t){
  }
  if(!t.name||t.name.startsWith('LINE 客戶'))t.name=listed?.name||previous?.name;
  t.avatar||=listed?.avatar;
- if(previous)for(const m of t.messages)if(m.media&&!m.media.checked){
-  const earlier=previous.messages.find(x=>x.media?.id===m.media.id);
-  if(earlier)m.media={...m.media,...earlier.media,thumb:m.media.thumb||earlier.media.thumb};
+ if(previous){
+  const known=new Map(previous.messages.map(m=>[m.id,m]));
+  for(const m of t.messages){
+   const earlier=known.get(m.id);
+   if(!earlier||earlier.role!==m.role)continue;
+   if(m.media?.pending&&!earlier.media?.pending)Object.assign(m,earlier);
+   else if(m.media&&!m.media.checked&&m.media.kind===earlier.media?.kind)
+    m.media={...earlier.media,...m.media,thumb:m.media.thumb||earlier.media.thumb};
+  }
  }
  t.avatar=t.avatar||previous?.avatar||'';
  if(!t.name||t.name===t.uid.slice(-8)||t.name===t.uid)t.name=previous?.name||'LINE 客戶 · '+t.uid.slice(-6);
@@ -235,7 +244,8 @@ function formatThread(source){
  const messages=[...source].reverse().map(r=>{
   const media=r.media&&{...r.media,id:r.id};
   if(media?.thumb){if(media.thumb.length>remaining)delete media.thumb;else remaining-=media.thumb.length;}
-  return {id:r.id,role:r.role,media,text:media?mediaLabel(media):redact(r.text)||'〔非文字訊息〕',time:r.time,who:r.role==='agent'?match(r.name):r.role==='auto'?'自動回應':'客戶'};}).reverse();
+  const display=media?.removed?'':r.display||'';
+  return {id:r.id,role:r.role,media,display,text:media?.removed?'':media?mediaLabel(media):redact(r.text),time:r.time,who:r.role==='agent'?match(r.name):r.role==='auto'?'自動回應':'客戶'};}).reverse();
  const last=messages.at(-1);
  const risk=messages.some(m=>m.role==='agent'&&/私下|私人帳|加我|個人帳戶|轉到我/.test(m.text));
  return {messages,pending:last.role==='customer',risk};
@@ -336,7 +346,7 @@ async function batchRun(){
       for(let retry=0;retry<4&&rev===generation&&!stopBatch;retry++){
        data=await send({action:'scan',room:target,profile:true}).catch(()=>null);
        if(data?.rows?.length&&(entry.avatar||data.profile?.avatar||retry>=1)&&
-        !data.rows.some(r=>r.media?.kind==='圖片'&&!r.media.thumb))break;
+        !data.rows.some(r=>r.media?.pending||['圖片','貼圖'].includes(r.media?.kind)&&!r.media.thumb))break;
        await pause(350);
       }
       if(!data?.rows?.length||rev!==generation||stopBatch){errors.add(entry.key);continue;}
@@ -410,7 +420,7 @@ async function reportStatus(command='status',manual=false,only=false){
    while(rev===generation&&!disposed){
     const res=await send({action:'transcripts',room,since:reportSeq});
     if(rev!==generation)return;
-    if(res?.expired){invalidateOverview();library=null;threads.clear();directory.clear();clearClients();drawLibrary();renderList();renderThread();return;}
+    if(res?.expired){resetLineView();invalidateOverview();library=null;threads.clear();directory.clear();clearClients();drawLibrary();renderList();renderThread();return;}
     if(!res?.items)return;
     for(const item of res.items){
      if(item.messages)rememberThread(item);else addCard(item);
@@ -530,7 +540,7 @@ function renderList(){
  box.replaceChildren();
  for(const [id,t] of all){
   if(filter==='pending'&&!t.pending||filter==='risk'&&!t.risk)continue;
-  if(search&&![t.name,t.uid,...t.messages.map(m=>m.who+m.text)].join(' ').toLowerCase().includes(search))continue;
+  if(search&&![t.name,t.uid,...t.messages.map(m=>m.who+displayText(m,t.uid))].join(' ').toLowerCase().includes(search))continue;
   if(t.crmOnly&&!divider){
    divider=true;line(box,'h3','CRM 客戶 · 點選讀取，可能標記已讀').className='crm-divider';
   }
@@ -539,7 +549,7 @@ function renderList(){
   const icon=line(b,'i','');icon.className='face';drawAvatar(icon,t);
   const body=line(b,'div','');line(body,'b',t.name||'待掃描');line(body,'small',t.messages.at(-1)?.time||'');
   if(t.messages.length){
-   line(body,'p',t.messages.at(-1).text);
+   line(body,'p',displayText(t.messages.at(-1),t.uid));
    line(body,'span',(t.pending?'待回覆':'已回覆')+' · '+t.messages.length+' 則');
   }else line(body,'small',previewId===id?'讀取中…':t.crmOnly?'開啟對話 ›':'讀取 LINE 訊息 ›');
   if(t.risk)line(body,'em','高風險詞');
@@ -551,6 +561,8 @@ function renderList(){
 }
 function renderThread(){
  const t=threads.get(selected),card=t||directory.get(selected),box=$('#timeline');
+ $('#line-inbox').hidden=!library;
+ if(full&&view==='monitor'&&library&&!runner)void reconcileLine(t);
  const top=box.scrollTop,readingEarlier=box.dataset.id===selected&&box.scrollHeight-box.clientHeight-top>40;
  box.dataset.id=selected;
  if(full&&view==='monitor'){
@@ -565,9 +577,19 @@ function renderThread(){
  const search=$('#message-filter').value.trim();
  box.replaceChildren();
  for(const m of t?.messages||[]){
-  if(search&&!(m.who+m.text).includes(search))continue;
+  const content=displayText(m,t.uid);
+  if(search&&!(m.who+content).includes(search))continue;
   const row=line(box,'div','');row.className='bubble '+m.role;
-  line(row,'p',m.text);if(m.media)showMedia(row,m,t.uid);line(row,'small',[m.who,m.time].filter(Boolean).join(' · '));
+  const event=matchedLine(m,t.uid);
+  if(content)line(row,'p',content);
+  if(!event?.removed){
+   const fallback=event&&!event.text&&!m.media?.thumb&&(m.media?.pending||!m.media||
+    ['圖片','影片','貼圖'].includes(m.media.kind));
+   if(m.media&&!m.media.pending&&!event?.text&&!fallback)showMedia(row,m,t.uid);
+   if(fallback)showLinePreview(row,event,t.uid);
+   if(m.media?.pending&&!event)retryLine(row,m,t.uid);
+  }
+  line(row,'small',[m.who,m.time,event?'LINE API':''].filter(Boolean).join(' · '));
  }
  if(!box.childElementCount){
   line(box,'p',t?'沒有符合的訊息':previewId===selected?'正在讀取 LINE 頭貼與對話…':previewError||'等待讀取此聊天室的 LINE 訊息…');
@@ -716,7 +738,7 @@ function suggest(uid,list){
  analyze(uid,list);
  if(!uid||!last||last.role!=='customer'||last.media||!last.text?.trim()||last.text==='〔非文字訊息〕'){
   if(hintKey)resetHint();
-  tip.textContent=last?.role==='customer'?'最新訊息是附件，請核對原件。':last?'客服已回覆，等待客戶新訊息。':'等待客戶提問';
+  tip.textContent=last?.role==='customer'?(last.media?.pending?'訊息尚未載入，請核對原對話。':last.media?.kind==='文字'?'請核對連結或原文後人工回覆。':'最新訊息是附件，請核對原件。'):last?'客服已回覆，等待客戶新訊息。':'等待客戶提問';
   return;
  }
  // Skip acknowledgements only when the entire unanswered turn is a courtesy.
@@ -754,6 +776,7 @@ function suggest(uid,list){
 }
 function wipe(){
  resetPreview();
+ resetLineView();
  if(typeof clearMarketing==="function"){clearMarketing();clearClients();}
  clearAnalysis();
  resetHint(true);hintRoom='';
@@ -803,7 +826,7 @@ async function load(action,extra={}){
   const context=await send({action:'context'});
   if(id!==request||rev!==generation)return;
   if(r.stale||context.room!==active){switchNow();return;}
-  if(r.expired){invalidateOverview();captured.clear();clearClients();clearMarketing();resetHint(true);reportSeq=0;lastReport='';threads.clear();directory.clear();renderList();renderThread();library=null;drawLibrary();status('請在同一瀏覽器登入員工後台，再按更新。');return;}
+  if(r.expired){resetLineView();library=null;invalidateOverview();captured.clear();clearClients();clearMarketing();resetHint(true);reportSeq=0;lastReport='';threads.clear();directory.clear();renderList();renderThread();drawLibrary();status('請在同一瀏覽器登入員工後台，再按更新。');return;}
   status(r.error||'',r.error?'error':'normal');
   if(r.error)return;
   if(action==='create'||action==='link'||action==='unlink')return load('lookup');
@@ -885,6 +908,7 @@ function redact(value){
 }
 let full=false,view='all',running=false,cancelled=false,library=null,rows=new Map(),uploads=new Set(),reading=false,started=false;
 function display(next){
+ if(!full||next!=='monitor'){resetLineView();closeMedia();}
  if(!full||next!=='monitor')resetPreview();
  view=next;
  document.body.classList.toggle('full',full);
@@ -976,7 +1000,7 @@ $('#search-library').oninput=drawLibrary;
 async function refreshLibrary(rev){
  const result=await send({action:'library',room}).catch(()=>null);
  if(rev!==generation)return;
- if(result?.expired)invalidateOverview();
+ if(result?.expired){resetLineView();invalidateOverview();}
  library=result?.labels?result:null;drawLibrary();
 }
 const normalize=s=>s.normalize('NFKC').replace(/\s/g,'');
@@ -987,12 +1011,18 @@ function match(name){
 function collect(list){
  const merged=new Map();
  for(const r of list)if(r.id){
-  const old=rows.get(r.id)?.media;
-  if(old?.thumb&&r.media&&!r.media.thumb)r.media.thumb=old.thumb;
+  const old=rows.get(r.id);
+  if(withdrawals.has(room+'|'+r.id)&&r.role==='customer'){
+   r.text=r.display='';r.media={kind:'訊息已收回',removed:true};
+  }
+  if(old&&old.role===r.role){
+   if(r.media?.pending&&!old.media?.pending){merged.set(r.id,old);continue;}
+   if(old.media?.thumb&&r.media?.kind===old.media.kind&&!r.media.thumb)r.media.thumb=old.media.thumb;
+  }
   merged.set(r.id,r);
  }
  const first=rows.keys().next().value;
- if(first&&merged.has(first)&&list[0]?.id!==first)rows=new Map([...merged,...rows]);
+ if(first&&merged.has(first)&&list[0]?.id!==first)rows=new Map([...merged,...rows,...merged]);
  else if(running&&first&&!merged.has(first)&&!list.some(r=>rows.has(r.id)))rows=new Map([...merged,...rows]);
  else for(const [id,r] of merged)rows.set(id,r);
 }
@@ -1064,10 +1094,17 @@ async function scan(manual=false,inside=false){
   if(rev!==generation)return;
   const list=await read(true);
   if(rev!==generation)return;
-  const changed=profileChanged||list.some(r=>!rows.has(r.id)||rows.get(r.id).name!==r.name||r.media?.thumb&&!rows.get(r.id)?.media?.thumb);
+  const changed=profileChanged||list.some(r=>{
+   const old=rows.get(r.id);
+   if(!old||old.role!==r.role)return true;
+   if(old.media?.removed)return false;
+   if(r.media?.pending&&!old.media?.pending)return false;
+   return old.name!==r.name||old.display!==r.display||old.time!==r.time||old.media?.kind!==r.media?.kind||
+    old.media?.name!==r.media?.name||old.media?.duration!==r.media?.duration||r.media?.thumb&&!old.media?.thumb;
+  });
   collect(list);
   if(!runner&&view!=='crm'&&!(full&&view==='all')&&(!full||view!=='monitor'||selected===room))suggest(room,list);
-  if(!library){started=true;if(!full){threads.clear();directory.clear();selected=room;}organize();keepThread();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}
+  if(!library){resetLineView();started=true;if(!full){threads.clear();directory.clear();selected=room;}organize();keepThread();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}
   if(!runner){
    if((changed||manual||!started)&&library&&room.startsWith('U')&&$('#status').dataset.tone==='linked')await capture(active,list,rev);
    if(rev!==generation)return;
@@ -1176,4 +1213,4 @@ function renderPairs(){
  }
 }
 $('#dialog-filter').oninput=renderPairs;
-scanTimer=setInterval(()=>{if(!runner&&!document.hidden&&full&&view==='monitor')void showVisible().catch(()=>{});if(!runner&&!document.hidden){void reportStatus();if(room&&!$('#dialogues details[open]'))scan();}},3000);
+scanTimer=setInterval(()=>{if(!runner&&!document.hidden&&full&&view==='monitor'){void showVisible().catch(()=>{});if(library)void reconcileLine(threads.get(selected));}if(!runner&&!document.hidden){void reportStatus();if(room&&!$('#dialogues details[open]'))scan();}},3000);

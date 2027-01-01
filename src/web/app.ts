@@ -393,12 +393,21 @@ function platformLineContent(){
  '<details class="line-advanced"><summary>Provider ID（選填）</summary><div class="line-account-grid">'+field('login_provider_id','LINE Login Provider ID','LINE Login 所屬的 Provider。',numeric)+field('messaging_provider_id','Messaging API Provider ID','Messaging API 所屬的 Provider。',numeric)+'</div></details><p class="line-config-notice">密鑰加密保存，不回顯；留白保留原值。更換 Channel ID 會清除該頻道舊憑證，請重新貼入。</p><div class="line-save-bar"><span>最後保存：'+e(s.updated_at?date(s.updated_at):'尚未保存')+'</span><button class="primary" type="submit">儲存 LINE 設定</button></div><p class="form-error" role="alert"></p></form></section>';
 }
 
+function platformMessage(r:Row){
+ if(r.removed)return '訊息已收回';
+ if(r.body)return r.body;
+ if(r.kind!=='message')return '已保存事件紀錄';
+ const d=r.detail;
+ if(!d)return '舊訊息未保存內容類型';
+ const title:Row={image:'圖片',video:'影片',audio:'語音',location:'位置',file:'檔案',sticker:'貼圖'};
+ return [title[d.type],d.fileName,d.title,d.address,d.text,d.stickerId?'#'+d.stickerId:'',d.duration?Math.ceil(d.duration/1000)+' 秒':''].filter(Boolean).join(' · ');
+}
 function platformContent(){
  if(workspaces.pages[page])return workspaces.render(page,workspaceData);
  if(page==='system-login')return platformLineContent();
  if(page==='system-inbox'){
   const kinds:Row={message:'客戶訊息',follow:'加入好友',unfollow:'封鎖帳號',unsend:'收回訊息',postback:'選單操作',join:'加入群組',leave:'離開群組'};
-  return '<section class="panel"><div class="panel-heading"><h2>平台 OA 最新 50 筆事件</h2>'+badge('僅接收 · 不發送')+'</div><p class="panel-description">這裡只顯示平台自己 OA 的已驗簽事件，各業者的客戶與聊天仍在各業者工作台。</p>'+(platformData.items.length?'<div class="platform-rows">'+platformData.items.map((r:Row)=>'<article><div><b>'+e(kinds[r.kind]||'其他 LINE 事件')+'</b><p>'+e(r.removed?'訊息已收回':r.body||'非文字事件，已保存事件紀錄')+'</p><small>'+e(date(new Date(r.event_at).toISOString()))+'</small></div>'+badge(r.removed?'已收回':'已保存',r.removed?'':'green')+'</article>').join('')+'</div>':empty('尚無平台來訊','請先在 LINE Developers 完成 Verify 並開啟 Use webhook，再用 LINE 傳一則文字給平台 OA。'))+'</section>';
+  return '<section class="panel"><div class="panel-heading"><h2>平台 OA 最新 50 筆事件</h2>'+badge('僅接收 · 不發送')+'</div><p class="panel-description">這裡只顯示平台自己 OA 的已驗簽事件，各業者的客戶與聊天仍在各業者工作台。</p>'+(platformData.items.length?'<div class="platform-rows">'+platformData.items.map((r:Row)=>'<article><div><b>'+e(kinds[r.kind]||'其他 LINE 事件')+'</b><p>'+e(platformMessage(r))+'</p><small>'+e(date(new Date(r.event_at).toISOString()))+'</small></div>'+badge(r.removed?'已收回':'已保存',r.removed?'':'green')+'</article>').join('')+'</div>':empty('尚無平台來訊','請先在 LINE Developers 完成 Verify 並開啟 Use webhook，再用 LINE 傳一則文字給平台 OA。'))+'</section>';
  }
 
  if(page==='system-overview'){
