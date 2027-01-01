@@ -112,6 +112,25 @@ try{
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(view.width);
  await expect(el('#desk')).toBeVisible();
  await expect(el('#timeline .bubble')).toHaveCount(5);
+ const checkLayout=async()=>{
+  const rect=await frame().evaluate(()=>['#desk aside','#timeline','#desk-draft','#guidance','#draft textarea','#analysis'].map(s=>document.querySelector(s).getBoundingClientRect().toJSON()));
+  const [left,chat,right,guide,draft,analysis]=rect;
+  expect(left.right).toBeLessThanOrEqual(chat.left+1);
+  expect(chat.right).toBeLessThanOrEqual(right.left+1);
+  expect(Math.abs(left.top-right.top)).toBeLessThan(2);
+  expect(Math.abs(chat.bottom-right.bottom)).toBeLessThan(2);
+  expect(guide.bottom).toBeLessThanOrEqual(draft.top);
+  expect(draft.bottom).toBeLessThanOrEqual(analysis.top);
+  expect(chat.height).toBeGreaterThan(300);
+ };
+ await checkLayout();
+ await page.setViewportSize({width:1504,height:800});await page.waitForTimeout(200);
+ await checkLayout();
+ await el('#draft textarea').fill('您好，請問您想在哪一區登記？');
+ await page.screenshot({path:'reports/monitor212.png'});
+ await el('#draft textarea').fill('private');
+ await page.setViewportSize(view);
+ console.log('PASS three independent columns and full height conversation');
  await el('#go-stats').click();
  await expect(el('#totals .row')).toHaveCount(41);
  await el('#expand').click();
@@ -208,7 +227,9 @@ try{
  const bg=ctx.pages().find(p=>p!==page);
  bg.on('pageerror',e=>errors.push(e.message));
  await page.waitForTimeout(1000);
-
+ await expect(el('#rooms .room-card')).toHaveCount(3,{timeout:13000});
+ await expect(el('#rooms')).toContainText('顧問群組');
+ await expect(el('#rooms')).toContainText('測試企業');
  await expect.poll(()=>saved.length,{timeout:35000}).toBeGreaterThan(0);
  await el('#close').click();
  await expect.poll(()=>!!frame()).toBe(false);
@@ -303,6 +324,24 @@ try{
  });
  expect(delta).toEqual([['next'],['current','next']]);
  console.log('PASS saturation stop, skipped unchanged room and incremental message boundary');
+ await el('#expand').click();
+ await page.evaluate(()=>{
+  const a=document.createElement('a');
+  a.href=location.pathname.split('/chat/')[0]+'/chat/U'+'9'.repeat(32);
+  a.textContent='待載入測試客戶';
+  a.onclick=e=>{
+   e.preventDefault();history.pushState({},'',a.href);
+   document.querySelector('.chatroom').innerHTML='<div class="chat-body" data-id="new900" data-sender-role="customer"><div class="chat-item">新客戶測試對話</div></div>';
+  };
+  document.body.firstChild.append(a);
+ });
+ await frame().evaluate(()=>showVisible());
+ await el('#rooms .room-card').filter({hasText:'待載入測試客戶'}).click();
+ await expect(el('#timeline')).toContainText('新客戶測試對話',{timeout:8000});
+ await expect(el('#thread-name')).toHaveText('待載入測試客戶');
+ await expect(el('#timeline')).not.toContainText('回覆 1');
+ await el('#expand').click();
+ console.log('PASS select unscanned customer in same page');
  // Interrupt pending history reads with synchronous and asynchronous invalidation.
  for(const kind of ['throw','reject']){
   await frame().evaluate(kind=>{

@@ -3,13 +3,13 @@
 <nav hidden><b>服務中心</b><button data-view="all">工作總覽</button><button data-view="monitor">AI 聊天室監控</button><button data-view="crm">客戶 CRM</button><b>資料中心</b><button data-view="archive">對話知識庫</button><button data-view="stats">客服回覆統計</button><button data-view="web">官網知識庫</button><button data-view="draft">AI 建議與草稿</button></nav>
 <div id="desk" hidden>
 <aside><div class="row"><button id="back-panel">← 返回聊天室</button><button id="home">主控台</button></div>
-<h2>台灣創業園客服</h2><small>人工服務 · AI 自動回覆關閉</small>
+<h2>聊天室名單 <small id="room-count"></small></h2>
 <div class="row tools"><button id="go-stats">客服統計</button><button id="go-library">對話知識庫</button></div>
 <label>聊天室搜尋<input id="room-filter" type="search" placeholder="搜尋客戶、ID、訊息或客服"></label>
 <div class="filters"><button class="active" data-filter="all">全部</button><button data-filter="pending">待回覆</button><button data-filter="risk">高風險詞</button></div><div id="rooms"></div></aside>
 <div id="reader"><div class="reader-head"><i class="face" id="thread-face" hidden></i><div><h2 id="thread-name">選取聊天室</h2><small id="thread-id"></small></div><b id="thread-state"></b><input type="search" id="message-filter" placeholder="搜尋本對話"></div>
-<div class="scan-strip"><small>每 5 間分析一批，優先補足較少的分類。達飽和即停，後續只更新新對話。案例、圖片及 PDF 交由阿里雲分析，依用量計費。文件僅總管理員可查，不匯入共用知識庫。</small><span id="batch-note"></span><button id="batch-main">智慧背景掃描</button></div>
-<div class="notice">人工客服模式　·　只讀監控，署名依名單比對，風險詞需人工確認</div><div id="timeline"></div><div id="desk-draft"></div></div></div>
+<div class="scan-strip"><details><summary>掃描說明</summary><small>每 5 間分析一批，優先補足較少的分類。達飽和即停，後續只更新新對話。案例、圖片及 PDF 交由阿里雲分析，依用量計費。文件僅總管理員可查，不匯入共用知識庫。</small></details><span id="batch-note"></span><button id="batch-main">智慧背景掃描</button></div>
+<div class="notice">人工客服 · 只讀監控，風險詞需人工確認</div><div id="timeline"></div></div><div id="desk-draft"></div></div>
 <main><div id="metrics" hidden></div><section id="draft">
 <div id="guidance"><h2>AI 建議回覆</h2>
 <p id="tip" role="status">等待客戶提問</p><small id="sources"></small></div>

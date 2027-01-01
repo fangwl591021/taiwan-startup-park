@@ -2,13 +2,13 @@ const site='https://taiwan-startup-park-staff.fangwl591021.workers.dev';
 const slot=chrome.extension.inIncognitoContext?'privateJob':'regularJob';
 const job=async()=> (await chrome.storage.session.get(slot))[slot]||{};
 const storeJob=j=>chrome.storage.session.set({[slot]:j});
-let lock=Promise.resolve(),transcripts=new Map();
+let lock=Promise.resolve(),transcripts=new Map(),listing=new Map(),sequence=0;
 function serial(fn){
  const pending=lock.then(fn,fn);lock=pending.catch(()=>{});return pending;
 }
 async function finish(j,note){
  const id=j.id;
- await storeJob({note,running:false,run:j.run});
+ await storeJob({note,running:false,run:j.run,version:sequence});
  if(id){
   const tab=await chrome.tabs.get(id).catch(()=>null);
   if(tab&&!tab.active&&tab.url?.startsWith('https://chat.line.biz/U49da51a4939ff030504d002cd688dd0b/chat/'))await chrome.tabs.remove(id).catch(()=>{});
@@ -39,7 +39,7 @@ async function control(msg,tab,room){
   url.hash='';url.search='';
   const bg=await chrome.tabs.create({windowId:tab.windowId,active:false,url:url.href});
   const state={id:bg.id,run:Date.now(),running:true,note:'正在載入背景聊天室…'};
-  transcripts.clear();await storeJob(state);
+  transcripts.clear();listing.clear();sequence=0;await storeJob(state);
   await chrome.tabs.sendMessage(bg.id,{action:'runner'},{frameId:0}).catch(()=>{});
   return state;
  }
@@ -47,8 +47,20 @@ async function control(msg,tab,room){
   await finish(j,'背景掃描已停止');return job();
  }
  if(msg.action==='report'&&j.id===tab.id){
+  if(Array.isArray(msg.list)){
+   for(const item of msg.list){
+    if(!item.key)continue;
+    if(item.uid&&item.key!==item.uid)listing.delete(item.key);
+    listing.set(item.uid||item.key,{...item,seq:++sequence});
+   }
+   j.version=sequence;
+   await storeJob(j);
+  }
   if(msg.thread?.uid===room&&room){
-   transcripts.set(room,msg.thread);
+   if(msg.thread.key)listing.delete(msg.thread.key);
+   listing.delete(room);
+   transcripts.set(room,{...msg.thread,seq:++sequence});
+   j.version=sequence;
    j.completed=(j.completed||0)+1;
    await storeJob(j);
    if(transcripts.size>500)transcripts.delete(transcripts.keys().next().value);
@@ -73,7 +85,10 @@ async function handle(msg,id){
  if(msg.action==='transcripts'&&room){
   const check=await handle({action:'library',room},id);
   if(!check?.labels)return {expired:true};
-  return {items:[...transcripts.values()].slice(msg.offset||0,(msg.offset||0)+10)};
+  const since=Number(msg.since)||0;
+  const items=[...transcripts.values(),...listing.values()].filter(t=>t.seq>since)
+   .sort((a,b)=>a.seq-b.seq).slice(0,10);
+  return {items};
  }
 
  if(room&&msg.action==='documents'&&transcripts.has(msg.room))return request({action:'documents',room:msg.room,oa:m[1]});
@@ -86,6 +101,10 @@ async function handle(msg,id){
    if(msg.action==='learn')return request({action:'learn',oa:m[1],room:msg.target,entries:msg.entries});
   }
  }
+ if(msg.action==='openVisible'&&tab.active&&(await job()).id!==id&&room){
+  return chrome.tabs.sendMessage(id,{action:'openVisible',room,uid:msg.uid,key:msg.key},{frameId:0});
+ }
+ if(msg.action==='visible')return chrome.tabs.sendMessage(id,{action:'rooms',room,mode:'read'},{frameId:0});
  if(['asset','scan','older','restore','rooms','select'].includes(msg.action))return await chrome.tabs.sendMessage(id,{action:msg.action,room,message:msg.message,mode:msg.mode,key:msg.key,offset:msg.offset,profile:msg.profile},{frameId:0});
  let displayName='';
  const auto=msg.action==='autoCreate';

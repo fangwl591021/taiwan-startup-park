@@ -198,10 +198,10 @@
  }
  function profile(uid){
   const list=candidates();
-  const entry=list.find(r=>r.uid===uid)||list.find(r=>!r.uid&&r.node.matches('.active,.selected,[aria-selected="true"],[aria-current="page"]'));
+  const entry=list.find(r=>r.uid===uid)||list.find(r=>!r.uid&&(r.node.matches('.active,.selected,[aria-selected="true"],[aria-current="page"]')||r.node.parentElement?.matches('li.active,li.selected')));
   const header=[...document.querySelectorAll('[data-chat-id],[data-room-id]')].find(n=>(n.dataset.chatId||n.dataset.roomId)===uid&&!n.closest('.chatroom')&&n.getClientRects().length);
   const title=header?.querySelector('.chat-title,[data-display-name]');
-  const name=(title?.dataset.displayName||title?.title||entry?.name||'').trim();
+  const name=(title?.dataset.displayName||title?.title||title?.innerText||entry?.name||'').trim();
   return {displayName:name.length<=100&&!/[…。]|\.\.\./.test(name)&&name!==uid?name:'',avatar:avatar(entry?.node)||avatar(header)};
  }
  // Only send category hints from the list, never the preview text.
@@ -249,6 +249,10 @@
   if(m.action==='contact'){reply(profile(m.room));return;}
   if(m.action==='rooms')reply(listPage(m.mode,m.offset));
   if(m.action==='select')reply(selectChat(m.key));
+  if(m.action==='openVisible'){
+   const matches=candidates().filter(r=>m.uid?r.uid===m.uid:r.key===m.key);
+   reply(matches.length===1?selectChat(matches[0].key):{ok:false});
+  }
   if(m.action==='asset'){
    Promise.race([asset(m),new Promise(ok=>setTimeout(()=>ok({}),15000))]).then(v=>{if(active())reply(last===location.pathname&&last===oa+'/chat/'+m.room?v:{});},()=>{if(active())reply({});}).catch(()=>{if(!active())detach();});return true;
   }
