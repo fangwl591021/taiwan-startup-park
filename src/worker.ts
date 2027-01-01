@@ -1,3 +1,4 @@
+import {securityRoute,governanceEnabled,scheduleSecurity} from './data-governance.js';
 import {renewalRoute,renewalEnabled,runRenewalTasks} from './renewals.js';
 import {inboxRoute} from './inbox.js';
 import {inboxEnabled} from './inbox-scope.js';
@@ -171,6 +172,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(path!=='/api/logout')await resolvePolicy(env,a);
  if(path==='/api/audit'||path.startsWith('/api/audit/'))return auditRoute(req,env,a);
  if(env.auditTrail?.enabled&&/^\/api\/crm\/(?:v2\/)?(?:people\/)?exports?(?:\/|$)/.test(path))fail(403,'尚未核准客戶匯出');
+ if(path.startsWith('/api/crm/security/'))return securityRoute(req,env,a);
  if(path==='/api/crm/renewals'||path.startsWith('/api/crm/renewals/'))return renewalRoute(req,env,a);
  if(path.startsWith('/api/crm/inbox/'))return inboxRoute(req,env,a);
  if(path.startsWith('/api/crm/v2/'))return governance(req,env,a,path.slice('/api/crm/v2/'.length));
@@ -213,7 +215,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(path==='/api/me'&&method==='GET'){
   const op=await stmt(env,'SELECT name FROM operators WHERE id=?',a.operator_id).first();
   const {policy,...identity}=a;
-  return json({...identity,...publicJob(a),...(await renewalEnabled(env,a)?{renewal_center:true}:{}),...(await inboxEnabled(env,a)?{shared_inbox:true}:{}),...(env.auditTrail?.enabled&&canAudit(a)?{audit_center:true}:{}),...(employeeEnabled(env)?{employee_login:true,staff_site:staffSite(req,env),manage_staff:await canManageStaff(env,a)}:{}),platform_access:await platformAccess(env,a),operator_name:op?.name,phase:'address_only',digital_preview:digitalPreview(env),demo:demo(req,env),sandbox:sandbox(req,env)});
+  return json({...identity,...publicJob(a),...(await governanceEnabled(env,a)?{security_center:true}:{}),...(await renewalEnabled(env,a)?{renewal_center:true}:{}),...(await inboxEnabled(env,a)?{shared_inbox:true}:{}),...(env.auditTrail?.enabled&&canAudit(a)?{audit_center:true}:{}),...(employeeEnabled(env)?{employee_login:true,staff_site:staffSite(req,env),manage_staff:await canManageStaff(env,a)}:{}),platform_access:await platformAccess(env,a),operator_name:op?.name,phase:'address_only',digital_preview:digitalPreview(env),demo:demo(req,env),sandbox:sandbox(req,env)});
  }
  if(path==='/api/logout'&&method==='POST'){
   const token=req.headers.get('cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith('tsp_session='))?.slice(12)||'';
@@ -518,4 +520,4 @@ export default {async fetch(req:Request,env:Env,ctx?:Context):Promise<Response>{
  headers.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
  if(new URL(req.url).pathname.startsWith('/api/'))headers.set('Cache-Control','no-store');
  return new Response(response.body,{status:response.status,headers});
-},async scheduled(_event:unknown,env:Env){try{await processInbox(background(env));await dispatchOutbox(background(env));await dispatchInbox(background(env));await runRenewalTasks(background(env));}finally{await reconcile(env);}}};
+},async scheduled(_event:unknown,env:Env){try{await processInbox(background(env));await dispatchOutbox(background(env));await dispatchInbox(background(env));await runRenewalTasks(background(env));await scheduleSecurity(background(env));}finally{await reconcile(env);}}};

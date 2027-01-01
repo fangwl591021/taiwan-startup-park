@@ -33,6 +33,7 @@ function match(s:string){
  }
  return [...flags];
 }
+export async function candidateKinds(env:Env,op:string,message:string){return match(clean(message,await config(env,op)));}
 const prior=`(SELECT substr(previous.body,-240) FROM messages previous WHERE previous.operator_id=m.operator_id
  AND previous.conversation_id=m.conversation_id AND previous.rowid<m.rowid AND previous.status NOT IN ('removed','failed','blocked')
  ORDER BY previous.rowid DESC LIMIT 1)`;
