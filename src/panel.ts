@@ -1,3 +1,4 @@
+import {activityStamp,leadList,purchases,saleDate,interactions} from './customer-journey.js';
 import {panelLine,incomingCount} from './panel-line.js';
 import {panelOverview} from './panel-overview.js';
 import {campaigns} from './campaigns.js';
@@ -25,7 +26,14 @@ export async function panelRoute(req:Request,env:Env,session=false){
  const s=scope(a);
  await requireModule(env,a,'crm');
  if(d.action==='me')return json({name:a.name,admin});
- if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||(!(session&&['crmList','library','insights','overview','crmSyncStatus'].includes(String(d.action))&&d.room==='')&&!/^[UCR][a-f0-9]{32}$/.test(d.room)))fail(403,'請選擇台灣創業園聊天室');
+ if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||(!(session&&['crmList','library','insights','overview','crmSyncStatus','leadList','activityStamp'].includes(String(d.action))&&d.room==='')&&!/^[UCR][a-f0-9]{32}$/.test(d.room)))fail(403,'請選擇台灣創業園聊天室');
+ if(d.action==='leadList'||d.action==='activityStamp'){
+  if(!admin||!session)fail(403,'僅總管理員可檢視 LINE 新客統計');
+  if(d.action==='activityStamp')return activityStamp(env,a);
+  const offset=Number(d.entries??0);
+  if(!Number.isSafeInteger(offset)||offset<0||offset>10000000)fail(400,'頁碼錯誤');
+  return leadList(env,a,text(d.query??'all','篩選',20),offset);
+ }
  if(d.action==='crmSyncStatus'){
   if(!admin||!session)fail(403,'限總管理員');
   const data=d.entries as Row;
@@ -173,6 +181,23 @@ export async function panelRoute(req:Request,env:Env,session=false){
   if(official&&manual&&official.person_id!==manual.person_id)fail(409,'客戶對應不一致');
   return panelLine(env,a,d.action,key,d.room,d.entries);
  }
+ if(d.action==='crmFollowup'){
+  if(!session||!personal||!id||!admin||manual?.person_id!==id||d.person!==id)fail(403,'請重新核對此客戶');
+  const note=text(d.query,'跟進內容',500);
+  const requestId=text(d.entries,'請求識別',45);
+  if(!/^[a-f0-9-]{36}$/.test(requestId))fail(400,'跟進識別格式不符');
+  const at=now(),eventId=await digest([op,id,a.id,requestId].join('|'));
+  await stmt(env,`INSERT OR IGNORE INTO activity_events(id,operator_id,business_id,opportunity_id,actor_id,action,detail,created_at)
+   SELECT ?,p.operator_id,NULL,NULL,?,'crm_followup',?,? FROM crm_people p
+   JOIN panel_links l ON l.operator_id=p.operator_id AND l.person_id=p.id
+   WHERE p.id=? AND p.status='active' AND p.operator_id=? AND l.room_key=?`,
+   eventId,a.id,JSON.stringify({person_id:id,note}),at,id,op,key).run();
+  const saved=await stmt(env,`SELECT created_at FROM activity_events WHERE id=? AND operator_id=? AND actor_id=?
+   AND action='crm_followup' AND json_extract(detail,'$.person_id')=? AND json_extract(detail,'$.note')=?`,
+   eventId,op,a.id,id,note).first();
+  if(!saved)fail(409,'客戶已變更，請重新開啟詳情');
+  return json({ok:true,created_at:saved.created_at,actor:a.name});
+ }
  if(d.action==='crmClassify'){
   if(!admin||!session||!personal||!id||(official&&manual&&official.person_id!==manual.person_id))fail(403,'無法管理此客戶');
   const input=d.entries as Row;
@@ -272,9 +297,18 @@ export async function panelRoute(req:Request,env:Env,session=false){
  await audit(env,a,null,null,'panel_read',{room:key,person_id:person?.id||null}).run();
  if(!person)return json({available:false,canCreate:canCreate&&!id,linked:!!id,canLink:admin&&!id,manual:admin?manual?.person_id:null});
  const bid=person.business_id;
- const cases=bid?(await stmt(env,`SELECT o.title,o.stage,o.followup_at,o.next_action,u.name owner FROM opportunities o JOIN staff_users u ON u.operator_id=o.operator_id AND u.id=o.owner_id WHERE o.operator_id=? AND o.business_id=?`+(a.role==='operator_sales'?' AND o.owner_id=?':'')+' ORDER BY o.updated_at DESC LIMIT 8',op,bid,...(a.role==='operator_sales'?[a.id]:[])).all()).results:[];
+ const cases=bid?(await stmt(env,`SELECT o.title,o.stage,o.followup_at,o.next_action,u.name owner,
+  CASE WHEN o.stage='won' THEN ${saleDate} END won_at${!session||a.role==='operator_service'?'':',o.amount,o.payment_status'}
+  FROM opportunities o JOIN staff_users u ON u.operator_id=o.operator_id AND u.id=o.owner_id WHERE o.operator_id=? AND o.business_id=?`+(a.role==='operator_sales'?' AND o.owner_id=?':'')+' ORDER BY o.updated_at DESC',op,bid,...(a.role==='operator_sales'?[a.id]:[])).all()).results:[];
  const contracts=bid?(await stmt(env,`SELECT l.name,c.starts_on,c.ends_on,c.status FROM address_contracts c JOIN locations l ON l.operator_id=c.operator_id AND l.id=c.location_id WHERE c.operator_id=? AND c.business_id=? ORDER BY c.ends_on DESC LIMIT 5`,op,bid).all()).results:[];
  const signals=session&&personal?(await stmt(env,"SELECT kind,value,label_time,created_at FROM crm_line_signals WHERE operator_id=? AND person_id=? AND room_key=? AND (kind<>'risk' OR ?=1) ORDER BY created_at DESC",op,id,key,admin?1:0).all()).results:[];
  const preference=session&&admin?await stmt(env,'SELECT allowed FROM crm_marketing_preferences WHERE operator_id=? AND person_id=? AND line_uid=?',op,id,d.room).first():null;
- return json({person,cases,contracts,signals,admin,preference,manual:admin?manual?.person_id:null});
+ const bought=session?await purchases(env,a,bid):[];
+ const verified=session&&personal&&admin&&manual?.person_id===person.id;
+ const activity=verified?await interactions(env,a,person.id,key):null;
+ const notes=verified?(await stmt(env,`SELECT ev.created_at,u.name actor,json_extract(ev.detail,'$.note') note
+  FROM activity_events ev JOIN staff_users u ON u.operator_id=ev.operator_id AND u.id=ev.actor_id
+  WHERE ev.action='crm_followup' AND ev.operator_id=? AND json_extract(ev.detail,'$.person_id')=?
+  ORDER BY ev.created_at DESC LIMIT 50`,op,person.id).all()).results:[];
+ return json({person,cases,contracts,purchases:bought,activity,notes,canNote:!!verified,signals,admin,preference,manual:admin?manual?.person_id:null});
 }

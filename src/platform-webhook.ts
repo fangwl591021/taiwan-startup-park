@@ -6,6 +6,8 @@ type Account={webhook_key:string;messaging_channel_id:string;encrypted_messaging
 type Row=Record<string,any>;
 // Whitelist display metadata only. Text already has its own field.
 function messageDetail(event:Row){
+ if(event.type==='follow'&&typeof event.follow?.isUnblocked==='boolean')
+  return JSON.stringify({isUnblocked:event.follow.isUnblocked});
  if(event.type!=='message')return null;
  const m=event.message,type=m?.type;
  if(!['image','video','audio','file','sticker','location'].includes(type))return null;

@@ -25,8 +25,8 @@
 .ov-title{margin-bottom:18px;gap:6px}
 .ov-title small{font-size:12px}
 .ov-joined{--tone:#3973cc}
-.ov-registered{--tone:#088663}
-.ov-opened{--tone:#8960ca}
+.ov-first_in{--tone:#088663}
+.ov-purchased{--tone:#8960ca}
 .ov-won{--tone:#d58219}
 .ov-card{padding-block:16px}
 .ov-card .ov-title{margin-bottom:2px;font-weight:600;color:#46615a}

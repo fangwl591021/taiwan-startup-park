@@ -121,7 +121,7 @@ body:has(#desk:not([hidden]))>header{height:auto;padding:9px 16px}
 #client-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(520px,100vw);height:100dvh;max-height:none;max-width:100%;padding:0;border:0;color:inherit;box-shadow:-12px 0 38px #10332922}
 #client-drawer[open]{display:flex;flex-direction:column;animation:client-in .22s ease-out}
 #client-drawer::backdrop{background:#09291f47}
-#clients #client-drawer .row{margin:0;padding:16px 22px;border-bottom:1px solid #dae6df}
+#client-drawer>.row{margin:0;padding:16px 22px;border-bottom:1px solid #dae6df}
 #client-drawer #crm-info{min-height:0;max-height:none;padding:22px;overflow:auto;overflow-wrap:anywhere;border:0}
 #crm-info .crm-labels{display:flex;flex-wrap:wrap;gap:6px}
 #crm-info .crm-labels span{padding:4px 9px;border-radius:12px;background:#edf9f3}
@@ -218,3 +218,36 @@ button:disabled{cursor:default;opacity:.6}
 #timeline :is(audio,video),.crm-message :is(audio,video){display:block;width:min(310px,100%);max-height:290px;margin:8px 0}
 .api-preview{margin:6px 0}.api-preview button,.unavailable{display:block;margin-top:6px}
 #timeline .bubble .attachment[alt="表情符號"]{width:auto;max-height:34px}
+
+/* New customer queue stays independent of the directory and the selected LINE room. */
+#lead-work{min-width:0;max-width:100%;container:leads / inline-size}
+#lead-work>.row{gap:10px;margin:0 0 8px}
+#lead-work h3{margin:0}
+#lead-work small,.journey small,.order small{display:block;color:#536b64;font-size:13px}
+#lead-work button,#client-drawer button{border:0;color:white;background:#087451;border-radius:8px;padding:8px 14px;font-size:14px;font-weight:650}
+#client-drawer .row{align-items:center;gap:8px}
+#client-drawer h2{font-size:20px;margin:0}
+#lead-work button:hover,#client-drawer button:hover{background:#035a42}
+#crm-tabs,#lead-work .lead-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0}
+#crm-tabs{justify-content:start}
+#crm-tabs button[aria-pressed=false],#lead-work .lead-filters button[aria-pressed=false]{background:#edf5f2;color:#255c4e;border:0}
+#lead-work .lead-filters button{font-size:13px;padding:7px 11px}
+#lead-rows{max-height:370px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+#lead-note{color:#49685c;font-size:14px}
+.lead-item{display:grid;grid-template-columns:1.1fr 1.3fr .85fr 1.25fr 68px;align-items:center;gap:12px;padding:13px 4px;border-top:1px solid #e4eee8;font-size:14px}
+.lead-item>div{min-width:0}
+.lead-item b,.lead-item small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lead-item small{margin-top:4px}
+.lead-item:hover{background:#f8fcfa}
+.lead-status,.lead-wait{display:inline-block;font-size:13px;padding:3px 9px;border-radius:14px;color:#12624b;background:#e7f6ef}
+.lead-wait{color:#835416;background:#fff1d9}
+#lead-work #lead-pages{margin:12px 0 0}
+#client-drawer .journey{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;font-size:14px}
+#client-drawer .order{border-radius:10px;background:#f2f8f5;padding:12px;margin-top:10px}
+#client-drawer .order p{white-space:pre-wrap;margin:5px 0}
+#client-drawer textarea{min-height:72px;margin:0 0 10px}
+#client-drawer #crm-info{display:block}
+#activity-update{white-space:nowrap}
+body:not(.full) #activity-update{display:none}
+@container leads (max-width:780px){.lead-item{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.lead-item button{justify-self:start}.lead-item>div:nth-child(even){text-align:right}#lead-rows{max-height:455px}}
+@media(max-width:900px){.full header #activity-update{font-size:12px;padding:6px}.full header:has(#activity-update:not([hidden])) #sync-summary{display:none}}

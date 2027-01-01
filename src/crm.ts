@@ -2,6 +2,7 @@ import type {Actor,Env} from './types.js';
 import {stmt,uid,now,fail,digest,audit} from './shared.js';
 import {json,body,text,version,role,businessScope,requireModule} from './workspace-common.js';
 import {canManageStaff} from './employee.js';
+import {purchases,saleDate,interactions,leadList} from './customer-journey.js';
 import {incomingCount} from './panel-line.js';
 import {listPage} from './paging.js';
 import {processInbox} from './line.js';
@@ -20,15 +21,19 @@ async function detail(env:Env,a:Actor,p:Row){
   FROM crm_line_links l JOIN line_contacts c ON c.id=l.line_contact_id AND c.operator_id=l.operator_id
   JOIN line_connections n ON n.id=c.connection_id AND n.operator_id=c.operator_id WHERE l.operator_id=? AND l.person_id=?`,a.operator_id,p.id).all()).results;
  const caseWhere=a.role==='operator_sales'?' AND o.owner_id=?':'';
- const cases=p.business_id?(await stmt(env,`SELECT o.id,o.title,o.stage,o.owner_id,o.followup_at,o.next_action,o.payment_status,o.updated_at,u.name AS owner_name
-  FROM opportunities o JOIN staff_users u ON u.id=o.owner_id WHERE o.operator_id=? AND o.business_id=?${caseWhere} ORDER BY o.updated_at DESC LIMIT 50`,a.operator_id,p.business_id,...(a.role==='operator_sales'?[a.id]:[])).all()).results:[];
- const events=(await stmt(env,`SELECT ev.id,ev.action,ev.created_at,u.name AS actor_name FROM activity_events ev JOIN staff_users u ON u.id=ev.actor_id
-  WHERE ev.operator_id=? AND (json_extract(ev.detail,'$.person_id')=?${p.business_id?' OR (ev.business_id=? AND (ev.opportunity_id IS NULL OR ev.opportunity_id IN(SELECT id FROM opportunities WHERE operator_id=?'+(a.role==='operator_sales'?' AND owner_id=?':'')+')))':''}) ORDER BY ev.created_at DESC,ev.id DESC LIMIT 50`,a.operator_id,p.id,...(p.business_id?[p.business_id,a.operator_id,...(a.role==='operator_sales'?[a.id]:[])]:[])).all()).results;
+ const cases=p.business_id?(await stmt(env,`SELECT o.id,o.title,o.stage,o.owner_id,o.followup_at,o.next_action,o.payment_status,o.updated_at,u.name AS owner_name,
+  CASE WHEN o.stage='won' THEN ${saleDate} END won_at${a.role==='operator_service'?'':',o.amount'}
+  FROM opportunities o JOIN staff_users u ON u.id=o.owner_id WHERE o.operator_id=? AND o.business_id=?${caseWhere} ORDER BY o.updated_at DESC`,a.operator_id,p.business_id,...(a.role==='operator_sales'?[a.id]:[])).all()).results:[];
  const admin=p.status==='active'&&await canManageStaff(env,a);
+ const events=(await stmt(env,`SELECT ev.id,ev.action,ev.created_at,u.name AS actor_name,
+  CASE WHEN ev.action='crm_followup' AND json_extract(ev.detail,'$.person_id')=? THEN json_extract(ev.detail,'$.note') END followup FROM activity_events ev JOIN staff_users u ON u.id=ev.actor_id
+  WHERE ev.operator_id=? AND (json_extract(ev.detail,'$.person_id')=?${p.business_id?' OR (ev.business_id=? AND ev.action<>\'crm_followup\' AND (ev.opportunity_id IS NULL OR ev.opportunity_id IN(SELECT id FROM opportunities WHERE operator_id=?'+(a.role==='operator_sales'?' AND owner_id=?':'')+')))':''}) ORDER BY ev.created_at DESC,ev.id DESC LIMIT 50`,admin?p.id:null,a.operator_id,p.id,...(p.business_id?[p.business_id,a.operator_id,...(a.role==='operator_sales'?[a.id]:[])]:[])).all()).results;
  const panelUIDs=(await stmt(env,`SELECT customer.line_uid${admin?','+incomingCount:''} FROM (
   SELECT i.line_uid,l.person_id pid FROM crm_panel_uids i JOIN panel_links l USING(operator_id,room_key)
   WHERE l.operator_id=? AND l.person_id=?) customer`,a.operator_id,p.id).all()).results;
- return {...projection(p),panelUIDs,links,cases,events,identity_note:'LINE 身分以 OA／Provider 為範圍；不依姓名、電話或 Email 自動合併。'};
+ const bought=await purchases(env,a,p.business_id);
+ if(admin)for(const item of panelUIDs)item.activity=await interactions(env,a,p.id,await digest('U49da51a4939ff030504d002cd688dd0b|'+item.line_uid));
+ return {...projection(p),purchases:bought,panelUIDs,links,cases,events,identity_note:'LINE 身分以 OA／Provider 為範圍；不依姓名、電話或 Email 自動合併。'};
 }
 export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|null>{
  const url=new URL(req.url),path=url.pathname;if(!path.startsWith('/api/crm'))return null;
@@ -50,6 +55,12 @@ export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|nul
   const items=rows.slice(0,8);
   await audit(env,a,null,null,'assistant_search',{count:items.length,member_ids:items.map(p=>p.id)}).run();
   return json({items,more:rows.length>8});
+ }
+ if(path==='/api/crm/intake'&&req.method==='GET'){
+  if(!await canManageStaff(env,a))fail(403,'僅總管理員可檢視 LINE 新客統計');
+  const start=Number(url.searchParams.get('offset')||0);
+  if(!Number.isSafeInteger(start)||start<0||start>10000000)fail(400,'頁碼錯誤');
+  return leadList(env,a,url.searchParams.get('filter')||'all',start);
  }
  if(path==='/api/crm/people'&&req.method==='GET'){
   const s=scope(a),q=(url.searchParams.get('q')||'').slice(0,100),tag=(url.searchParams.get('tag')||'').slice(0,40),status=url.searchParams.get('status')||'active';

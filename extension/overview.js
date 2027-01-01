@@ -3,11 +3,11 @@ let overviewData=null,overviewRequest=0,overviewDays=7;
 const overviewNumber=n=>n==null?'—':n.toLocaleString('zh-TW');
 const overviewRate=d=>d.won+d.lost?(100*d.won/(d.won+d.lost)).toFixed(1).replace(/\.0$/,'')+'%':'—';
 const overviewDate=d=>d.date.slice(5).replace('-','/');
-const ovShortLabel={joined:'加入好友',registered:'新增建檔',opened:'新建案件',won:'成交'};
+const ovShortLabel={joined:'加入好友',first_in:'首次來訊',purchased:'購買服務',won:'成交'};
 const overviewFields=[
  ['joined','加入好友','人','M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M12.5 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M19 7v6M16 10h6'],
- ['registered','CRM 新增建檔','人','M5 3h15v18H5zM2 7h4M2 12h4M2 17h4M15 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M9 17q3.5-6 7 0'],
- ['opened','新建案件','件','M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2zM12 11v6M9 14h6'],
+ ['first_in','首次來訊','人','M5 3h15v18H5zM2 7h4M2 12h4M2 17h4M15 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M9 17q3.5-6 7 0'],
+ ['purchased','購買服務','項','M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2zM12 11v6M9 14h6'],
  ['won','成交案件','件','M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 12l3 3 5-6']
 ];
 function ovNode(parent,tag,cls='',text=''){
@@ -67,9 +67,8 @@ function ovCards(days,prior){
   if(n!==null)line(total,'span',unit);
   const foot=ovNode(card,'small');
   const known=days.filter(d=>d[k]!=null).length;
-  if(!known){foot.textContent=overviewData.connected?'本期未收到好友事件資料':'尚未串接 LINE 好友事件';continue;}
-  if(known<days.length){foot.textContent='僅有 '+known+' 天的好友事件資料';continue;}
-  if(k==='registered')card.title='包括同步匯入的舊客戶';
+  if(!known){foot.textContent=k==='first_in'?'本期尚無個人來訊資料':overviewData.connected?'本期未收到好友事件資料':'尚未串接 LINE 好友事件';continue;}
+  if(known<days.length){foot.textContent='今日 '+overviewNumber(days.at(-1)[k])+' · 有 '+known+' 天紀錄';continue;}
   const diff=n-prev;
   ovNode(foot,'span','','今日 '+overviewNumber(days.at(-1)[k])+unit);
   if(!prior.some(d=>d[k]==null)){
@@ -166,7 +165,7 @@ function renderOverview(){
  const body=$('#ov-breakdown tbody');body.replaceChildren();
  for(const d of [...days].reverse()){
   const row=line(body,'tr','');
-  for(const cell of [d.date,...['joined','registered','opened','won','lost'].map(k=>overviewNumber(d[k])),overviewRate(d),'NT$ '+overviewNumber(d.amount)])line(row,'td',cell);
+  for(const cell of [d.date,...['joined','first_in','purchased','registered','opened','won','lost'].map(k=>overviewNumber(d[k])),overviewRate(d),'NT$ '+overviewNumber(d.amount)])line(row,'td',cell);
  }
 }
 $('#ov-refresh').onclick=()=>loadOverview();

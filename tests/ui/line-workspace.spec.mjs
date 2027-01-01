@@ -23,3 +23,37 @@ for(const [name,width,height] of [['desktop',1440,1050],['mobile',390,844]]){
   expect((await page.request.get('http://127.0.0.1:8789/api/crm/people')).status()).toBe(403);expect((await page.request.get('http://127.0.0.1:8789/api/admin/risk')).status()).toBe(403);await expect(page.getByRole('button',{name:'工作聊天室',exact:true})).toHaveCount(0);
  });
 }
+
+for(const width of [1440,390])test('signed LINE intake and purchase history in CRM '+width,async({page})=>{
+ await page.setViewportSize({width,height:900});
+ await page.route('**/api/me',async r=>{
+  const res=await r.fetch();await r.fulfill({response:res,json:{...await res.json(),manage_staff:true}});
+ });
+ await page.route('**/api/crm/intake?*',r=>r.fulfill({json:{
+  counts:{all:1,waiting:0,reply:1,silent:0,followup:0,billing:0,won:1},
+  items:[{name:'虛構來客',pid:'fiction',joined:Date.now(),messages:2,first_in:Date.now(),last_in:Date.now(),owner:'測試主管',needs:'借址'}]
+ }}));
+ await page.route('**/api/crm/people/fiction',r=>r.fulfill({json:{
+  name:'虛構來客',id:'fiction',tags:[],status:'active',links:[],panelUIDs:[],events:[],cases:[{title:'借址案件',owner_name:'測試主管',stage:'won',amount:8000,payment_status:'unpaid'}],
+  purchases:[{name:'測試據點',starts_on:'2026-12-01',ends_on:'2027-11-30',amount:8000,status:'active'}]
+ }}));
+ await page.goto('http://127.0.0.1:8789/');
+ await page.getByLabel('示範身分').selectOption('owner-a');
+ await page.getByRole('button',{name:'進入示範工作台'}).click();
+ await expect(page.getByRole('heading',{name:'總覽',exact:true})).toBeVisible();
+ const nav=page.getByRole('button',{name:'開啟導覽'});
+ if(await nav.isVisible())await nav.click();
+ await page.getByRole('button',{name:'會員 CRM',exact:true}).click();
+ await page.locator('[data-lw-intake="all"]').click();
+ await expect(page.locator('#content')).toContainText('虛構來客');
+ await page.locator('[data-lw-intake="won"]').click();
+ await expect(page.locator('[data-lw-intake="won"]')).toHaveAttribute('aria-pressed','true');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.locator('[data-lw-person="fiction"]').click();
+ await expect(page.getByRole('heading',{name:'成交紀錄',exact:true})).toBeVisible();
+ await expect(page.getByText('測試據點',{exact:false})).toBeVisible();
+ await expect(page.getByText(/測試主管 · 待收款/)).toBeVisible();
+ await page.getByRole('button',{name:'關閉',exact:true}).click();
+ await page.locator('[data-lw-intake="back"]').click();
+ await expect(page.locator('#lw-search')).toBeVisible();
+});

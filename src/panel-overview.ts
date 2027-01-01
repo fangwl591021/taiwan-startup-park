@@ -1,6 +1,7 @@
 import type {Actor,Env} from './types.js';
 import {stmt,audit} from './shared.js';
 import {taipeiDay} from './operations.js';
+import {platformAccount,firstContact,services,activations} from './customer-journey.js';
 import {json} from './workspace-common.js';
 
 // Only aggregate the fixed OA and the same unambiguous, active UID links used by CRM.
@@ -8,7 +9,7 @@ import {json} from './workspace-common.js';
 export async function panelOverview(env:Env,a:Actor,oa:string,base:string,params:unknown[]){
  const op=a.operator_id,at=Date.now(),day=86400000;
  const days=Array.from({length:60},(_,i)=>({
-  date:taipeiDay(at-(59-i)*day),joined:null as number|null,registered:0,opened:0,won:0,lost:0,amount:0
+  date:taipeiDay(at-(59-i)*day),joined:null as number|null,first_in:null as number|null,purchased:0,registered:0,opened:0,won:0,lost:0,amount:0
  }));
  const from=days[0].date,to=days[59].date;
  const cases=base+`, linked_cases AS (
@@ -16,7 +17,20 @@ export async function panelOverview(env:Env,a:Actor,oa:string,base:string,params
   JOIN crm_case_requests r ON r.person_id=c.pid AND r.operator_id=?
   JOIN opportunities o ON o.id=r.opportunity_id AND o.operator_id=r.operator_id
  ) `;
- const [line,joins,newClients,activity,stages,signals]=await env.DB.batch([
+ const [account,events,bought,line,joins,newClients,activity,stages,signals]=await env.DB.batch([
+  stmt(env,`SELECT 1 enabled,a.last_webhook_at,(SELECT date(MIN(e.event_at)/1000,'unixepoch','+8 hours')
+   FROM platform_line_events e WHERE e.channel_id=a.messaging_channel_id AND e.account_id=a.id AND e.event_at>0) since
+   FROM platform_line_account a WHERE ${platformAccount}`),
+  stmt(env,`WITH contact AS (${firstContact}), daily AS (
+   SELECT date(joined/1000,'unixepoch','+8 hours') d,'joined' k FROM contact WHERE joined IS NOT NULL
+   UNION ALL SELECT date(first_in/1000,'unixepoch','+8 hours'),'first_in' FROM contact WHERE first_in IS NOT NULL
+  ) SELECT d,k,COUNT(*) n FROM daily WHERE d BETWEEN ? AND ? GROUP BY d,k`,from,to),
+  stmt(env,base+`, activated AS (${activations}), items AS (${services})
+   SELECT date(x.activated_at,'+8 hours') d,COUNT(*) n FROM activated x JOIN items i
+   ON i.operator_id=x.operator_id AND i.business_id=x.business_id AND x.item_id=i.id AND x.action=i.action
+   WHERE EXISTS(SELECT 1 FROM customers c JOIN crm_people p ON p.id=c.pid
+    WHERE p.business_id=x.business_id AND p.operator_id=x.operator_id)
+    AND date(x.activated_at,'+8 hours') BETWEEN ? AND ? GROUP BY d`,...params,op,from,to),
   stmt(env,`SELECT n.enabled,n.last_webhook_at,
    (SELECT date(MIN(e.event_at)/1000,'unixepoch','+8 hours') FROM line_events e
     WHERE e.connection_id=n.id AND e.operator_id=n.operator_id AND e.event_at>0) since
@@ -66,19 +80,23 @@ export async function panelOverview(env:Env,a:Actor,oa:string,base:string,params
    GROUP BY kind,value ORDER BY n DESC,value`,...params,op,op),
   audit(env,a,null,null,'panel_overview',{from,to})
  ]);
- const channel=line.results[0];
+ const platform=account.results[0];
+ const channel=platform||line.results[0];
  const since=channel?.since as string|undefined;
  const received=channel?.last_webhook_at as string|undefined;
  const last=received&&Number.isFinite(Date.parse(received))?taipeiDay(Date.parse(received)):null;
  const byDate=new Map(days.map(d=>[d.date,d]));
  for(const d of days){
-  if(since&&last&&d.date>=since&&d.date<=last)d.joined=0;
+  if(since&&last&&d.date>=since&&d.date<=last){d.joined=0;if(platform)d.first_in=0;}
  }
- for(const row of joins.results)byDate.get(String(row.d))!.joined=Number(row.n);
+ for(const row of bought.results)byDate.get(String(row.d))!.purchased=Number(row.n);
+ if(platform){
+  for(const row of events.results)byDate.get(String(row.d))![row.k==='joined'?'joined':'first_in']=Number(row.n);
+ }else for(const row of joins.results)byDate.get(String(row.d))!.joined=Number(row.n);
  for(const row of newClients.results)byDate.get(String(row.d))!.registered=Number(row.n);
  for(const row of activity.results){
   const d=byDate.get(String(row.d))!;
   for(const k of ['opened','won','lost','amount'] as const)d[k]=Number(row[k]);
  }
- return json({at,days,stages:stages.results[0],tags:signals.results,connected:!!channel?.enabled});
+ return json({at,days,stages:stages.results[0],tags:signals.results,platform:!!platform,connected:!!channel?.enabled});
 }

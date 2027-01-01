@@ -40,9 +40,10 @@ test('platform Verify needs raw-body Messaging signature, binds destination and 
 });
 test('platform events are durable, idempotent, honor unsends and isolated from every operator inbox',async t=>{
  const{db,post,as}=await fixture(t),admin=await as('platform'),operatorMessages=db.sqlite.prepare('SELECT COUNT(*) n FROM messages').get().n;
- const follow={type:'follow',webhookEventId:'follow1',timestamp:time,source:{type:'user',userId:user}};
+ const follow={type:'follow',follow:{isUnblocked:true},webhookEventId:'follow1',timestamp:time,source:{type:'user',userId:user}};
  assert.equal((await post([message(),follow])).status,200);assert.equal((await post([message(),follow])).status,200);
  assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM platform_line_events').get().n,2);
+ assert.deepEqual(JSON.parse(db.sqlite.prepare("SELECT message_detail FROM platform_line_events WHERE event_id='follow1'").get().message_detail),{isUnblocked:true});
  let items=(await admin('/platform/line-events')).data.items;assert.equal(items.length,2);assert.equal(items.find(r=>r.kind==='message').body,'平台自己的來訊');assert(!JSON.stringify(items).includes(user));
  for(const id of['owner-a','owner-b','sales-a1','service-a','finance-a','business-admin'])assert.equal((await (await as(id))('/platform/line-events')).status,403);
  assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM line_events').get().n,0);assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM messages').get().n,operatorMessages);

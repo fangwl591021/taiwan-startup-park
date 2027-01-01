@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台灣創業園｜人工客服</title><link rel="stylesheet" href="panel.css"><link rel="stylesheet" href="overview.css">
-<header><strong>園</strong><h1>台灣創業園<small>人工客服 · 自動回覆關閉　<span id="version"></span></small></h1><div id="sync-control"><button id="sync-all" disabled class="primary" title="依 LINE 清單同步，可能標記已讀，歷史分析依用量計費">同步全部聊天室</button><small id="sync-summary" role="status">確認登入狀態中</small></div><button id="expand" disabled>放大</button><button id="close">收合</button></header>
+<header><strong>園</strong><h1>台灣創業園<small>人工客服 · 自動回覆關閉　<span id="version"></span></small></h1><button id="activity-update" hidden>有新動態 · 查看</button><div id="sync-control"><button id="sync-all" disabled class="primary" title="依 LINE 清單同步，可能標記已讀，歷史分析依用量計費">同步全部聊天室</button><small id="sync-summary" role="status">確認登入狀態中</small></div><button id="expand" disabled>放大</button><button id="close">收合</button></header>
 <nav hidden><b>服務中心</b><button data-view="all">工作總覽</button><button data-view="monitor">AI 聊天室監控</button><button data-view="crm">客戶 CRM</button><button data-view="outcomes" hidden>成交與風險分析</button><button data-view="campaign" hidden>分眾推播</button><b>資料中心</b><button data-view="archive">對話知識庫</button><button data-view="stats">客服回覆統計</button><button data-view="web">官網知識庫</button><button data-view="current">目前對話資料</button><button data-view="draft">AI 建議與草稿</button></nav>
 <div id="desk" hidden>
 <aside><div class="row"><button id="back-panel">← 返回聊天室</button><button id="home">主控台</button></div>
@@ -12,7 +12,7 @@
 <div class="notice">人工客服 · 只讀監控，風險詞需人工確認</div><div id="timeline"></div></div><div id="desk-draft"></div></div>
 <main><div id="overview" hidden>
  <div class="ov-header">
-  <div><h2>工作總覽</h2><small id="ov-clock"></small></div>
+  <div><h2>新客工作台</h2><small id="ov-clock"></small></div>
   <div class="ov-tools">
    <div id="ov-ranges" role="group" aria-label="統計期間"><button data-days="7" aria-pressed="true">近 7 天</button><button data-days="14" aria-pressed="false">近 14 天</button><button data-days="30" aria-pressed="false">近 30 天</button></div>
    <button id="ov-refresh" class="primary" aria-label="更新統計"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>更新統計</button>
@@ -21,6 +21,7 @@
  <p id="ov-notice" role="status"></p>
  <div id="ov-data" hidden>
   <div id="ov-kpis"></div>
+  <div id="ov-leads"></div>
   <div class="ov-main">
    <div class="ov-box" id="ov-chart">
     <div class="ov-title"><h3>每日營運趨勢</h3><div id="ov-legend"></div></div>
@@ -37,8 +38,8 @@
    <div class="ov-box"><div class="ov-title"><h3>服務需求</h3><small>目前客戶・可複選</small></div><div id="ov-needs"></div></div>
    <div class="ov-box"><div class="ov-title"><h3>詢問來源</h3><small>目前客戶・可複選</small></div><div id="ov-sources"></div></div>
   </div>
-  <details id="ov-breakdown" class="ov-box"><summary>每日統計明細</summary><div tabindex="0"><table><thead><tr><th>日期</th><th>加入好友</th><th>新增建檔</th><th>新建案件</th><th>成交</th><th>未成交</th><th>成交率</th><th>成交金額</th></tr></thead><tbody></tbody></table></div></details>
-  <details class="ov-method"><summary>統計方式與資料來源</summary><p>以台北時間計算，含今天。加入好友以本帳號首次收到的 LINE 加好友事件按 UID 去重，可能包含首次觀測的解除封鎖。未接收事件的期間以「—」表示。</p><p>新增建檔依現有 LINE 客戶的 CRM 建立日計算，同一客戶只算一次，包含背景匯入的舊客。客戶進度依每個個人 UID 最近建立的案件分類，不含群組。</p><p>案件僅計入與這些客戶直接關聯的 CRM 案件。依建案日、成交或未成交紀錄的日期分列，重開案件不計入結案。缺少結案紀錄的案件不推估日期。成交金額加總目前的案件報價，與實收款項分開。成交率為成交件數除以成交與未成交件數總和。</p><p>服務需求和詢問來源依已整理的對話標籤及問卷統計。每項按 LINE 客戶去重，同一人可有多項，來源與需求各顯示前五名。</p></details>
+  <details id="ov-breakdown" class="ov-box"><summary>每日統計明細</summary><div tabindex="0"><table><thead><tr><th>日期</th><th>加入好友</th><th>首次來訊</th><th>購買服務</th><th>新增建檔</th><th>新建案件</th><th>成交</th><th>未成交</th><th>成交率</th><th>成交金額</th></tr></thead><tbody></tbody></table></div></details>
+  <details class="ov-method"><summary>統計方式與資料來源</summary><p>以台北時間計算，含今天。加入好友以本帳號首次收到的 LINE 加好友事件按 UID 去重，已排除明確標記的解除封鎖。舊紀錄可能無法區分。首次來訊以系統收到的第一則未收回個人訊息為準，未必是首次加入。購買服務按同一企業合約或訂閱首次啟用日計算，續約另計一項。未接收事件的期間以「—」表示。</p><p>新增建檔依現有 LINE 客戶的 CRM 建立日計算，同一客戶只算一次，包含背景匯入的舊客。客戶進度依每個個人 UID 最近建立的案件分類，不含群組。</p><p>案件僅計入與這些客戶直接關聯的 CRM 案件。依建案日、成交或未成交紀錄的日期分列，重開案件不計入結案。缺少結案紀錄的案件不推估日期。成交金額加總目前的案件報價，與實收款項分開。成交率為成交件數除以成交與未成交件數總和。</p><p>服務需求和詢問來源依已整理的對話標籤及問卷統計。每項按 LINE 客戶去重，同一人可有多項，來源與需求各顯示前五名。</p></details>
  </div>
 </div><section id="draft">
 <div id="guidance"><h2>AI 建議回覆</h2>
@@ -59,10 +60,18 @@
 <div class="row"><h2>客戶 CRM</h2><button id="crm-sync">只同步個人聊天室</button></div>
 <small>依 LINE UID 建檔，略過群組。同步會讀取客戶文字並整理待核對線索，可能標記已讀，不會發送訊息。</small>
 <p id="crm-progress" role="status"></p><div id="sync-metrics" hidden></div>
-<form id="crm-search"><input type="search" maxlength="100" aria-label="搜尋 LINE 客戶" placeholder="姓名、公司、電話、需求、地區、負責人或 UID"><button class="primary">搜尋</button><button type="button" id="crm-reset">全部</button></form>
+<div id="crm-tabs" class="row" hidden><button id="crm-everyone" aria-pressed="true">全部客戶</button><button id="crm-intake" aria-pressed="false">加入與互動</button></div>
+<div id="crm-leads" hidden></div>
+<div id="crm-directory"><form id="crm-search"><input type="search" maxlength="100" aria-label="搜尋 LINE 客戶" placeholder="姓名、公司、電話、需求、地區、負責人或 UID"><button class="primary">搜尋</button><button type="button" id="crm-reset">全部</button></form>
 <div class="row"><b id="crm-count" role="status"></b><button id="crm-refresh">更新名單</button></div>
-<div class="client-columns" aria-hidden="true"><span>LINE 客戶</span><span>UID 尾碼</span><span>負責人</span><span>案件狀態</span><span>客戶標籤</span><span>操作</span></div><div id="crm-list"></div><div class="row"><button id="crm-prev">上一頁</button><small id="crm-page"></small><button id="crm-next">下一頁</button></div><dialog id="client-drawer" aria-labelledby="drawer-title"><div class="row"><h2 id="drawer-title">客戶詳情</h2><button id="drawer-close" autofocus>關閉 ✕</button></div><div id="crm-info"></div></dialog>
-</section>
+<div class="client-columns" aria-hidden="true"><span>LINE 客戶</span><span>UID 尾碼</span><span>負責人</span><span>案件狀態</span><span>客戶標籤</span><span>操作</span></div><div id="crm-list"></div><div class="row"><button id="crm-prev">上一頁</button><small id="crm-page"></small><button id="crm-next">下一頁</button></div></div>
+</section><dialog id="client-drawer" aria-labelledby="drawer-title"><div class="row"><h2 id="drawer-title">客戶詳情</h2><button id="drawer-close" autofocus>關閉 ✕</button></div><div id="crm-info"></div></dialog>
+<div class="ov-box" id="lead-work" hidden>
+<div class="row"><h3>新客跟進清單</h3><button id="lead-refresh">更新動態</button></div>
+<small>依 LINE 個人事件整理，含舊客首次來訊。待回覆依已匯入的人工回覆時間判斷，請核對原對話。</small>
+<div class="lead-filters" id="lead-filters"></div><div id="lead-note" role="status"></div>
+<div id="lead-rows"></div><div class="row" id="lead-pages"><button id="lead-prev">上一頁</button><small id="lead-page"></small><button id="lead-next">下一頁</button></div>
+</div>
 <section id="crm"><div class="row"><b id="room">確認目前對話…</b><button id="refresh">更新</button></div>
 <small id="uid"></small>
 <p id="status" role="status"></p><div id="customer"></div>

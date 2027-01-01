@@ -43,12 +43,13 @@ async function showClient(c){
  if(!data?.person){box.textContent=data?.expired?'登入已到期，請重新登入。':'無法取得資料，請更新名單。';return;}
  box.replaceChildren();
  const p=data.person;
- line(box,'h2',p.name);line(box,'b',c.outcome||'未建案');line(box,'small',c.line_uid);
+ line(box,'h2',p.name);line(box,'b',c.outcome||stageName(c.stage));line(box,'small',c.line_uid);
  line(box,'p','負責人 · '+(p.assigned||'未指派'));
  if(p.company_name)line(box,'p',p.company_name);
+ showJourney(box,data,c,ticket);
  const labels=line(box,'div','');labels.className='crm-labels';
  for(const t of JSON.parse(c.labels||'[]'))line(labels,'span',t);
- if(data.admin){
+ if(data.admin&&!c.fromLead){
   const edit=line(box,'details','');
   line(edit,'summary','管理人工標籤與聯絡意願');
   const tags=line(edit,'input','');tags.value=JSON.parse(p.tags||'[]').join('、');tags.placeholder='例：潛在客戶、已報價';
@@ -63,10 +64,10 @@ async function showClient(c){
    const r=await send({action:'crmClassify',room,target:c.line_uid,entries});
    if(ticket!==detailRev)return;
    if(!r?.ok){note.textContent=r?.error||'儲存失敗';return;}
-   void loadClients();
+   closeClient();void loadClients();
   };
  }
- line(box,'p',c.blocked?'拒絕聯絡':c.allowed?'已記錄行銷同意':'未開放行銷聯絡');
+ if(!c.fromLead)line(box,'p',c.blocked?'拒絕聯絡':c.allowed?'已記錄行銷同意':'未開放行銷聯絡');
  if(data.admin)showClientThread(box,c.line_uid,ticket);
  showSignals(box,data.signals);
  line(box,'h3','借址與租約');
@@ -86,22 +87,26 @@ function refreshClientFaces(){
 async function loadClients(page=clientPage){
  if(!full||view!=='crm'||runner)return;
  const oldScroll=page===clientPage?$('#crm-list').scrollTop:0;
- clearClients();
- const rev=clientRev,query=$('#crm-search input').value.trim();
+ const rev=++clientRev,query=$('#crm-search input').value.trim();
  const count=$('#crm-count'),list=$('#crm-list');
- count.textContent='讀取名單中…';
+ if(!list.childElementCount)count.textContent='讀取名單中…';
  $('#crm-prev').disabled=$('#crm-next').disabled=true;
  const result=await send({action:'crmList',room,query,entries:page*25}).catch(()=>null);
- if(rev!==clientRev||disposed||drawer.open)return;
- if(!result?.items){count.textContent=result?.expired?'登入已到期，請重新登入。':result?.error||'名單載入失敗，請更新。';return;}
+ if(rev!==clientRev||disposed)return;
+ if(!result?.items){
+  if(result?.expired||result?.denied){invalidateDirectory();clearOverview();}
+  count.textContent=result?.expired?'登入已到期，請重新登入。':result?.error||'名單載入失敗，請更新。';
+  $('#crm-prev').disabled=!clientPage;$('#crm-next').disabled=true;return;
+ }
  if(!result.items.length&&page)return loadClients(0);
  clientPage=page;
  count.textContent=(query?'符合條件':'已建檔')+' · '+result.total+' 位 LINE 客戶';
  $('#crm-page').textContent='第 '+(page+1)+' / '+Math.max(1,Math.ceil(result.total/25))+' 頁';
  $('#crm-prev').disabled=!page;
  $('#crm-next').disabled=(page+1)*25>=result.total;
+ const fragment=document.createDocumentFragment();
  for(const c of result.items){
-  const b=line(list,'button','');b.dataset.uid=c.line_uid;
+  const b=line(fragment,'button','');b.dataset.uid=c.line_uid;
   b.setAttribute('aria-haspopup','dialog');
   const name=line(b,'b','');name.title=c.name;
   const icon=line(name,'i','');icon.className='face';icon.setAttribute('aria-hidden','true');
@@ -118,6 +123,7 @@ async function loadClients(page=clientPage){
   line(b,'strong','詳情 ›');
   b.onclick=()=>showClient(c);
  }
+ list.replaceChildren(fragment);
  list.scrollTop=oldScroll;
  if(!result.items.length)line(list,'p',query?'沒有符合條件的客戶。':'尚無可檢視的個人聊天室客戶。');
 }
@@ -125,7 +131,7 @@ $('#crm-search').onsubmit=e=>{e.preventDefault();void loadClients(0);};
 $('#crm-reset').onclick=()=>{$('#crm-search input').value='';void loadClients(0);};
 $('#crm-prev').onclick=()=>loadClients(clientPage-1);
 $('#crm-next').onclick=()=>loadClients(clientPage+1);
-$('#crm-refresh').onclick=()=>loadClients();
+$('#crm-refresh').onclick=()=>{monitorLoaded=false;void loadClients();};
 function updateSync(info){
  const c=info.counts,top=$('#sync-summary');
  $('#sync-all').textContent=info.running?'查看同步進度':'同步全部聊天室';
@@ -302,4 +308,156 @@ async function openCampaign(){
   note.textContent='已儲存草稿，尚未發送。';reset();void refresh();
  };
  void refresh();void preview();
+}
+
+const stageName=k=>({contact:'接觸中',onboarding:'導入中',billing:'待收費',won:'成交',lost:'未成交',paused:'暫緩'}[k]||'未建案');
+const localDate=value=>{
+ const at=typeof value==='number'?value:Date.parse(value);
+ return value&&Number.isFinite(at)?new Date(at+28800000).toISOString().slice(0,16).replace('T',' '):'—';
+};
+const amountText=v=>typeof v==='number'?' · NT$ '+v.toLocaleString('zh-TW'):'';
+function showJourney(box,data,c,ticket){
+ const a=data.activity;
+ if(a){
+  line(box,'h3','加入與互動');
+  const fields=line(box,'div','');fields.className='journey';
+  for(const [label,value] of [['加入好友',localDate(a.joined)],['首次來訊',localDate(a.first_in)],['最近來訊',localDate(a.last_in)],['已核對來訊',a.messages+' 則']]){
+   const el=line(fields,'div','');line(el,'small',label);line(el,'b',value);
+  }
+ }
+ line(box,'h3','成交紀錄');
+ const sales=(data.cases||[]).filter(v=>v.stage==='won');
+ if(!sales.length)line(box,'small','尚無已登錄的成交案件');
+ for(const v of sales){
+  const sale=line(box,'div','');sale.className='order';
+  line(sale,'b',v.title+amountText(v.amount));
+  line(sale,'small',[v.won_at?localDate(v.won_at):'成交日期待核對',v.owner,v.payment_status==='paid'?'已收款':v.payment_status==='unpaid'?'待收款':''].filter(Boolean).join(' · '));
+ }
+ line(box,'h3','企業購買服務');
+ if(!data.purchases?.length)line(box,'small','尚無已啟用的合約或訂閱');
+ for(const v of data.purchases||[]){
+  const order=line(box,'div','');order.className='order';
+  line(order,'b',v.name+amountText(v.amount));
+  line(order,'small',v.starts_on+' 至 '+v.ends_on+' · '+(v.renewal?'續約':'首期')+' · '+({active:'已啟用',ended:'已終止',paused:'暫停',cancelled:'已取消'}[v.status]||v.status));
+ }
+ if(!data.canNote)return;
+ line(box,'h3','內部跟進紀錄');
+ const input=line(box,'textarea','');input.rows=2;input.maxLength=500;input.placeholder='記錄客戶需求、報價或下次跟進安排';
+ const add=line(box,'button','加入紀錄');add.disabled=true;
+ const state=line(box,'small','只寫入 CRM，不會傳送 LINE 訊息。'),log=line(box,'div','');
+ const show=v=>{
+  const n=line(log,'div','');n.className='order';
+  line(n,'small',localDate(v.created_at)+' · '+v.actor);line(n,'p',v.note);
+  return n;
+ };
+ for(const n of data.notes||[])show(n);
+ let key='';
+ input.oninput=()=>{key='';add.disabled=!input.value.trim();};
+ add.onclick=async()=>{
+  if(!input.value.trim()||add.disabled||ticket!==detailRev)return;
+  add.disabled=true;input.disabled=true;
+  const note=input.value.trim();
+  key||=crypto.randomUUID();
+  const r=await send({action:'crmFollowup',room,target:c.line_uid,person:data.person.id,query:note,entries:key}).catch(()=>null);
+  if(ticket!==detailRev||!drawer.open)return;
+  input.disabled=false;
+  if(!r?.ok){add.disabled=false;state.textContent=r?.error||'未確認儲存，請重試。';return;}
+  log.prepend(show({...r,note}));input.value='';key='';state.textContent='已加入跟進紀錄';
+ };
+}
+const leadFilters={all:'全部',reply:'待核對回覆',silent:'加入未來訊',followup:'待跟進',billing:'待收費',won:'已成交',waiting:'待核對身分'};
+let leadPage=0,leadMode='all',leadRev=0,activityVersion='',activityBusy=false,activityAt=0;
+function clearLeads(){
+ leadRev++;leadPage=0;leadMode='all';
+ $('#lead-work').hidden=true;
+ for(const id of ['lead-filters','lead-note','lead-rows','lead-page'])$('#'+id).replaceChildren();
+}
+function notifyActivity(){
+ if(!runner&&full&&library)$('#activity-update').hidden=false;
+}
+async function checkActivity(){
+ if(activityBusy||Date.now()-activityAt<15000)return;
+ activityBusy=true;activityAt=Date.now();
+ try{
+  const res=await send({action:'activityStamp',room});
+  if(disposed||runner)return;
+  if(res?.expired||res?.denied){
+   invalidateDirectory();invalidateOverview();resetLineView();library=null;
+   threads.clear();directory.clear();renderList();renderThread();return;
+  }
+  if(!res?.stamp)return;
+  if(activityVersion&&activityVersion!==res.stamp)notifyActivity();
+  activityVersion=res.stamp;
+ }catch{}finally{activityBusy=false;}
+}
+function showLeads(page){
+ clearLeads();
+ $('#crm-tabs').hidden=!library;
+ $('#crm-directory').hidden=false;$('#crm-leads').hidden=true;
+ $('#crm-intake').setAttribute('aria-pressed','false');$('#crm-everyone').setAttribute('aria-pressed','true');
+ if(page==='all'){
+  $('#ov-leads').append($('#lead-work'));void loadLeads();
+ }
+}
+function changeLeadView(intake){
+ $('#crm-directory').hidden=intake;$('#crm-leads').hidden=!intake;
+ $('#crm-intake').setAttribute('aria-pressed',String(intake));
+ $('#crm-everyone').setAttribute('aria-pressed',String(!intake));
+ clearLeads();
+ if(intake){$('#crm-leads').append($('#lead-work'));void loadLeads();}
+}
+$('#crm-intake').onclick=()=>changeLeadView(true);
+$('#crm-everyone').onclick=()=>changeLeadView(false);
+$('#lead-prev').onclick=()=>loadLeads(leadMode,leadPage-1);
+$('#lead-next').onclick=()=>loadLeads(leadMode,leadPage+1);
+$('#lead-refresh').onclick=()=>loadLeads(leadMode,leadPage);
+$('#activity-update').onclick=()=>{
+ $('#activity-update').hidden=true;monitorLoaded=false;
+ if(view==='crm'){changeLeadView(true);return;}
+ if(view!=='all')display('all');else{void loadOverview();void loadLeads();}
+};
+async function loadLeads(mode='all',page=0){
+ if(!full||runner||page<0||!['all','crm'].includes(view))return;
+ const rev=++leadRev,notice=$('#lead-note'),root=$('#lead-work');
+ root.hidden=false;notice.textContent='正在核對 LINE 動態…';
+ const result=await send({action:'leadList',room,query:mode,entries:25*page}).catch(()=>null);
+ if(disposed||rev!==leadRev)return;
+ if(!result?.counts||!Array.isArray(result.items)){
+  if(result?.expired||result?.denied){invalidateDirectory();invalidateOverview();return;}
+  notice.textContent=result?.error||'目前無法取得新客動態，請更新。';return;
+ }
+ if(page&&!result.items.length)return loadLeads(mode,0);
+ leadPage=page;leadMode=mode;
+ const total=result.counts[mode],filters=$('#lead-filters'),body=$('#lead-rows');
+ notice.textContent=total?'':'此分類沒有紀錄';
+ filters.replaceChildren();
+ for(const [key,label] of Object.entries(leadFilters)){
+  const button=line(filters,'button',label+' '+result.counts[key]);
+  button.setAttribute('aria-pressed',String(mode===key));
+  button.onclick=()=>loadLeads(key);
+ }
+ const frag=document.createDocumentFragment();
+ for(const v of result.items){
+  const row=line(frag,'div','');row.className='lead-item';
+  const info=line(row,'div','');line(info,'b',v.name||'LINE 新客 · 待核對身分');
+  line(info,'small',v.origin||'來源待確認');
+  const dates=line(row,'div','');
+  line(dates,'span',v.joined?'加入 '+localDate(v.joined).slice(5):'加入時間未提供');
+  line(dates,'small',v.messages?'最近來訊 '+localDate(v.last_in).slice(5)+' · '+v.messages+' 則':'尚未來訊');
+  const stage=line(row,'div','');
+  const waiting=v.last_in&&(!v.last_reply||v.last_reply<v.last_in);
+  line(stage,'span',waiting?'待核對回覆':v.stage?stageName(v.stage):v.messages?'已有回覆':'已加入').className=waiting?'lead-wait':'lead-status';
+  line(stage,'small',v.owner||v.assigned||'未指派');
+  const next=line(row,'div','');
+  line(next,'b',v.needs||'需求待確認');
+  line(next,'small',[v.followup_at&&localDate(v.followup_at).slice(5),v.next_action||stageName(v.stage)].filter(Boolean).join(' · '));
+  if(v.line_uid){
+   const open=line(row,'button','詳情');
+   open.onclick=()=>showClient({...v,fromLead:true});
+  }else line(row,'small','待對應').title='需核對聊天室相同的 LINE 訊息 ID，才可查看個資及對話。';
+ }
+ body.replaceChildren(frag);
+ $('#lead-pages').hidden=total<=25;
+ $('#lead-page').textContent=(page+1)+' / '+Math.max(1,Math.ceil(total/25))+' 頁';
+ $('#lead-prev').disabled=page===0;$('#lead-next').disabled=(page+1)*25>=total;
 }

@@ -161,12 +161,14 @@ async function handle(msg,id){
  if(room&&tab.active&&msg.room===room&&msg.action==='localMedia'){
   return chrome.tabs.sendMessage(id,{action:'localMedia',room,message:msg.message},{frameId:0});
  }
+ if((atList||room)&&tab.active&&['leadList','activityStamp','crmList','crmDetail','crmFollowup'].includes(msg.action)){
+  const detail=msg.action==='crmDetail'||msg.action==='crmFollowup';
+  if(detail&&!/^U[a-f0-9]{32}$/.test(msg.target))return {stale:true};
+  return request({action:msg.action==='crmDetail'?'lookup':msg.action,oa:'U49da51a4939ff030504d002cd688dd0b',
+   room:detail?msg.target:'',query:msg.query,entries:msg.entries,person:msg.person});
+ }
  if((atList||room)&&msg.action==='overview'&&tab.active)return request({action:'overview',room:'',oa:'U49da51a4939ff030504d002cd688dd0b'});
  if(atList&&['library','insights'].includes(msg.action))return request({action:msg.action,room:'',oa:'U49da51a4939ff030504d002cd688dd0b'});
- if(atList&&msg.action==='crmDetail'&&tab.active&&/^U[a-f0-9]{32}$/.test(msg.target))return request({action:'lookup',oa:'U49da51a4939ff030504d002cd688dd0b',room:msg.target});
- if(atList&&msg.action==='crmList'){
-  return request({action:'crmList',room:'',oa:'U49da51a4939ff030504d002cd688dd0b',entries:msg.entries,query:msg.query});
- }
  if(msg.action==='context'){const j=await job();return {room,runner:j.id===id,crmOnly:j.id===id&&!!j.crmOnly};}
  if(['start','stop','report','status'].includes(msg.action))return (room||atList)?serial(()=>control(msg,tab,room)):{stale:true};
  if(['checkpoint','rooms','older','select','restore','history','vision','asset'].includes(msg.action)&&(tab.active||(await job()).id!==id))return {error:'僅供背景掃描'};
@@ -191,8 +193,6 @@ async function handle(msg,id){
   }
  }
  if(msg.action==='crmClassify'&&tab.active&&/^U[a-f0-9]{32}$/.test(msg.target))return request({action:'crmClassify',oa:m[1],room:msg.target,entries:msg.entries});
- if(msg.action==='crmDetail'&&tab.active&&/^U[a-f0-9]{32}$/.test(msg.target))
-  return request({action:'lookup',oa:m[1],room:msg.target});
  if(msg.action==='registerListed'){
   if(msg.room!==room||tab.active||(await job()).id!==id)return {error:'非背景作業'};
   const page=await chrome.tabs.sendMessage(id,{action:'rooms',room,mode:'read'},{frameId:0});
@@ -221,7 +221,7 @@ async function handle(msg,id){
   displayName=contact.displayName||'';
   if(auto&&!displayName&&msg.verifiedRoom===room&&typeof msg.listName==='string'&&msg.listName.length<=100&&!/[…]|\.\.\.|[\r\n]/.test(msg.listName)&&msg.listName!==room)displayName=msg.listName.trim();
  }
- if(!['insights','campaigns','audience','campaignSave','campaignApprove','campaignReview','campaignSend','signals','crmList','checkpoint','autoCreate','create','lookup','search','link','unlink','case','history','library','documents','vision','hint','learn'].includes(msg.action))return {error:'未開放此功能'};
+ if(!['insights','campaigns','audience','campaignSave','campaignApprove','campaignReview','campaignSend','signals','checkpoint','autoCreate','create','lookup','search','link','unlink','case','history','library','documents','vision','hint','learn'].includes(msg.action))return {error:'未開放此功能'};
  const body={action:msg.action,oa:m[1],room,displayName:displayName||undefined,entries:msg.entries,query:msg.query,person:msg.person,answer:msg.answer,speaker:msg.speaker,time:msg.time};
  if(msg.action==='vision')Object.assign(body,{message:msg.message,page:msg.page,image:msg.image});
  return request(body);
@@ -239,5 +239,5 @@ async function request(body){
   return {id:body.entries,mime:res.headers.get('content-type'),payload};
  }
  const data=await res.json();
- return res.ok?data:{error:data.error||'未能取得資料'};
+ return res.ok?data:{denied:res.status===403,error:data.error||'未能取得資料'};
 }
