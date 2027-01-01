@@ -111,3 +111,20 @@ body:has(#desk:not([hidden]))>header{height:auto;padding:9px 16px}
 #campaign-log small{display:block}
 #outcome-data .crm-labels span{padding:16px;font-size:18px}
 #outcome-data button{background:#fff6e6;width:100%;text-align:left}
+#clients{max-width:none;min-width:0}
+#clients .client-columns,#crm-list button{display:grid;grid-template-columns:minmax(0,2fr) 86px minmax(0,.8fr) 78px minmax(0,1.6fr) 62px;align-items:center;gap:12px;padding:13px 14px;white-space:nowrap}
+#clients .client-columns{background:#eff6f3;color:#426557;font-weight:600;border-radius:10px 10px 0 0}
+#crm-list button{margin:0;border:0;border-bottom:1px solid #e1ebe6;border-radius:0;min-height:54px}
+#crm-list button>*{overflow:hidden;text-overflow:ellipsis;min-width:0}
+#crm-list button strong{color:#007653}
+#crm-list button:hover,#crm-list button:focus-visible{background:#edf9f3}
+#client-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(520px,100vw);height:100dvh;max-height:none;max-width:100%;padding:0;border:0;color:inherit;box-shadow:-12px 0 38px #10332922}
+#client-drawer[open]{display:flex;flex-direction:column;animation:client-in .22s ease-out}
+#client-drawer::backdrop{background:#09291f47}
+#clients #client-drawer .row{margin:0;padding:16px 22px;border-bottom:1px solid #dae6df}
+#client-drawer #crm-info{min-height:0;max-height:none;padding:22px;overflow:auto;overflow-wrap:anywhere;border:0}
+#crm-info .crm-labels{display:flex;flex-wrap:wrap;gap:6px}
+#crm-info .crm-labels span{padding:4px 9px;border-radius:12px;background:#edf9f3}
+@keyframes client-in{from{transform:translateX(100%)}to{transform:none}}
+@media(prefers-reduced-motion:reduce){#client-drawer[open]{animation:none}}
+@media(max-width:1000px){#clients .client-columns,#crm-list button{grid-template-columns:minmax(0,1fr) 72px 58px;gap:6px;padding:12px 6px}#clients .client-columns span:is(:nth-child(2),:nth-child(3),:nth-child(5)),#crm-list button>:is(:nth-child(2),:nth-child(3),:nth-child(5)){display:none}}

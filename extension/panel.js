@@ -295,7 +295,7 @@ async function reportStatus(command='status',manual=false,only=false){
   tell(startError||info.note||(library?.policy?.cutoff?'已達飽和，只學習新對話':'背景掃描尚未啟動'));
   $('#batch').textContent=$('#batch-main').textContent=remoteRunning?'停止背景掃描':library?.policy?.cutoff?'更新新對話':'繼續背景掃描';
   const change=info.run+'|'+info.running+'|'+(info.version||0);
-  if(remoteRunning&&full&&view==='crm'&&Date.now()-lastClientsRefresh>20000&&clientPage===0&&!$('#crm-search input').value&&!$('#crm-info').contains(document.activeElement)&&!$('#crm-info details[open]')){
+  if(remoteRunning&&full&&view==='crm'&&!$('#client-drawer').open&&Date.now()-lastClientsRefresh>20000&&clientPage===0&&!$('#crm-search input').value&&!$('#crm-info').contains(document.activeElement)&&!$('#crm-info details[open]')){
    lastClientsRefresh=Date.now();void loadClients();
   }
   if(info.run&&change!==lastReport&&(!remoteRunning||full)){
@@ -312,7 +312,7 @@ async function reportStatus(command='status',manual=false,only=false){
    if(rev!==generation)return;
    lastReport=change;renderList();renderThread();
    if(!remoteRunning){
-    if(full&&view==='crm')void loadClients();
+    if(full&&view==='crm'&&!$('#client-drawer').open)void loadClients();
     await refreshLibrary(rev);
     if(rev===generation&&!$('#find input').value&&!$('#results').childElementCount)void load('lookup');
    }

@@ -5,7 +5,18 @@ function clearMarketing(){
  for(const id of ['campaign-text','campaign-name','audience-key'])$('#'+id).value='';
  $('#save-draft').disabled=true;
 }
+const drawer=$('#client-drawer');
+function closeClient(){
+ detailRev++;
+ drawer.close();
+ $('#crm-info').replaceChildren();
+ for(const b of $('#crm-list').children)b.setAttribute('aria-pressed','false');
+}
+$('#drawer-close').onclick=closeClient;
+drawer.oncancel=e=>{e.preventDefault();closeClient();};
+drawer.onclick=e=>{if(e.target===drawer&&e.clientX<drawer.getBoundingClientRect().left)closeClient();};
 function clearClients(){
+ if(drawer.open)closeClient();
  clientRev++;detailRev++;
  for(const id of ['crm-list','crm-count','crm-info','crm-page'])$('#'+id).replaceChildren();
 }
@@ -24,6 +35,7 @@ async function showClient(c){
  const ticket=++detailRev,box=$('#crm-info');
  for(const b of $('#crm-list').children)b.setAttribute('aria-pressed',String(b.dataset.uid===c.line_uid));
  box.textContent='正在取得客戶資料…';
+ drawer.showModal();box.scrollTop=0;
  const data=await send({action:'crmDetail',room,target:c.line_uid}).catch(()=>null);
  if(ticket!==detailRev||disposed)return;
  if(!data?.person){box.textContent=data?.expired?'登入已到期，請重新登入。':'無法取得資料，請更新名單。';return;}
@@ -63,13 +75,14 @@ async function showClient(c){
 }
 async function loadClients(page=clientPage){
  if(!full||view!=='crm'||runner)return;
+ const oldScroll=page===clientPage?$('#crm-list').scrollTop:0;
  clearClients();
  const rev=clientRev,query=$('#crm-search input').value.trim();
  const count=$('#crm-count'),list=$('#crm-list');
  count.textContent='讀取名單中…';
  $('#crm-prev').disabled=$('#crm-next').disabled=true;
  const result=await send({action:'crmList',room,query,entries:page*25}).catch(()=>null);
- if(rev!==clientRev||disposed)return;
+ if(rev!==clientRev||disposed||drawer.open)return;
  if(!result?.items){count.textContent=result?.expired?'登入已到期，請重新登入。':result?.error||'名單載入失敗，請更新。';return;}
  if(!result.items.length&&page)return loadClients(0);
  clientPage=page;
@@ -79,14 +92,18 @@ async function loadClients(page=clientPage){
  $('#crm-next').disabled=(page+1)*25>=result.total;
  for(const c of result.items){
   const b=line(list,'button','');b.dataset.uid=c.line_uid;
-  line(b,'b',c.name);line(b,'small','UID …'+c.line_uid.slice(-6)+' · '+(c.assigned||'未指派'));
-  const labels=line(b,'div','');labels.className='crm-labels';
-  line(labels,'span',c.outcome||'未建案');
-  for(const t of JSON.parse(c.labels||'[]').slice(0,4))line(labels,'span',t);
+  b.setAttribute('aria-haspopup','dialog');
+  line(b,'b',c.name).title=c.name;
+  line(b,'small','…'+c.line_uid.slice(-6));
+  line(b,'span',c.assigned||'未指派');
+  line(b,'span',c.outcome||'未建案');
+  const tags=JSON.parse(c.labels||'[]').join('　/　')||'—';
+  line(b,'span',tags).title=tags;
+  line(b,'strong','詳情 ›');
   b.onclick=()=>showClient(c);
  }
- if(result.items.length)void showClient(result.items.find(c=>c.line_uid===room)||result.items[0]);
- else line(list,'p',query?'沒有符合條件的客戶。':'尚無可檢視的個人聊天室客戶。');
+ list.scrollTop=oldScroll;
+ if(!result.items.length)line(list,'p',query?'沒有符合條件的客戶。':'尚無可檢視的個人聊天室客戶。');
 }
 $('#crm-search').onsubmit=e=>{e.preventDefault();void loadClients(0);};
 $('#crm-reset').onclick=()=>{$('#crm-search input').value='';void loadClients(0);};
