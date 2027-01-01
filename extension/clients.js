@@ -144,7 +144,13 @@ async function startSync(only){
  main.disabled=button.disabled=true;syncInitialized=true;
  try{
   status.textContent='正在確認同步狀態…';
-  await refreshLibrary(generation);
+  // A newly expanded panel can still be resolving the LINE tab context.
+  for(let attempt=0;attempt<2&&!disposed;attempt++){
+   const rev=generation;
+   await refreshLibrary(rev);
+   if(rev===generation)break;
+  }
+  if(disposed||runner)return;
   if(!library){status.textContent='請以總管理員登入後再試';tell(status.textContent);return;}
   const state=await send({action:'status',room});
   if(state?.running){

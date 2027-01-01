@@ -1,6 +1,6 @@
-<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台灣創業園｜人工客服</title><link rel="stylesheet" href="panel.css">
-<header><strong>園</strong><h1>台灣創業園<small>人工客服 · 自動回覆關閉　<span id="version"></span></small></h1><div id="sync-control"><button id="sync-all" class="primary" title="依 LINE 清單同步，可能標記已讀，歷史分析依用量計費">同步全部聊天室</button><small id="sync-summary" role="status">確認登入狀態中</small></div><button id="expand">放大</button><button id="close">收合</button></header>
-<nav hidden><b>服務中心</b><button data-view="all">工作總覽</button><button data-view="monitor">AI 聊天室監控</button><button data-view="crm">客戶 CRM</button><button data-view="outcomes" hidden>成交與風險分析</button><button data-view="campaign" hidden>分眾推播</button><b>資料中心</b><button data-view="archive">對話知識庫</button><button data-view="stats">客服回覆統計</button><button data-view="web">官網知識庫</button><button data-view="draft">AI 建議與草稿</button></nav>
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台灣創業園｜人工客服</title><link rel="stylesheet" href="panel.css"><link rel="stylesheet" href="overview.css">
+<header><strong>園</strong><h1>台灣創業園<small>人工客服 · 自動回覆關閉　<span id="version"></span></small></h1><div id="sync-control"><button id="sync-all" disabled class="primary" title="依 LINE 清單同步，可能標記已讀，歷史分析依用量計費">同步全部聊天室</button><small id="sync-summary" role="status">確認登入狀態中</small></div><button id="expand" disabled>放大</button><button id="close">收合</button></header>
+<nav hidden><b>服務中心</b><button data-view="all">工作總覽</button><button data-view="monitor">AI 聊天室監控</button><button data-view="crm">客戶 CRM</button><button data-view="outcomes" hidden>成交與風險分析</button><button data-view="campaign" hidden>分眾推播</button><b>資料中心</b><button data-view="archive">對話知識庫</button><button data-view="stats">客服回覆統計</button><button data-view="web">官網知識庫</button><button data-view="current">目前對話資料</button><button data-view="draft">AI 建議與草稿</button></nav>
 <div id="desk" hidden>
 <aside><div class="row"><button id="back-panel">← 返回聊天室</button><button id="home">主控台</button></div>
 <h2>聊天室名單 <small id="room-count"></small></h2>
@@ -10,7 +10,37 @@
 <div id="reader"><div class="reader-head"><i class="face" id="thread-face" hidden></i><div><h2 id="thread-name">選取聊天室</h2><small id="thread-id"></small></div><b id="thread-state"></b><input type="search" id="message-filter" placeholder="搜尋本對話"></div>
 <div class="scan-strip"><details><summary>掃描說明</summary><small>先同步名單與對話，再每 5 間分析一批，優先補足較少的分類。達飽和即停，後續只更新新對話。案例、圖片及 PDF 交由阿里雲分析，依用量計費。文件僅總管理員可查，不匯入共用知識庫。</small></details><span id="batch-note"></span><button id="batch-main">智慧背景掃描</button></div>
 <div class="notice">人工客服 · 只讀監控，風險詞需人工確認</div><div id="timeline"></div></div><div id="desk-draft"></div></div>
-<main><div id="metrics" hidden></div><section id="draft">
+<main><div id="overview" hidden>
+ <div class="ov-header">
+  <div><h2>工作總覽</h2><small id="ov-clock"></small></div>
+  <div class="ov-tools">
+   <div id="ov-ranges" role="group" aria-label="統計期間"><button data-days="7" aria-pressed="true">近 7 天</button><button data-days="14" aria-pressed="false">近 14 天</button><button data-days="30" aria-pressed="false">近 30 天</button></div>
+   <button id="ov-refresh" class="primary" aria-label="更新統計"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>更新統計</button>
+  </div>
+ </div>
+ <p id="ov-notice" role="status"></p>
+ <div id="ov-data" hidden>
+  <div id="ov-kpis"></div>
+  <div class="ov-main">
+   <div class="ov-box" id="ov-chart">
+    <div class="ov-title"><h3>每日營運趨勢</h3><div id="ov-legend"></div></div>
+    <div id="ov-plot"></div>
+    <div id="ov-focus" aria-live="polite"></div>
+   </div>
+   <div class="ov-box">
+    <div class="ov-title"><h3>客戶進度</h3><small>目前全部客戶</small></div>
+    <div id="ov-ring"></div><div id="ov-progress"></div>
+   </div>
+  </div>
+  <div class="ov-bottom">
+   <div class="ov-box"><div class="ov-title"><h3>結案表現</h3><small id="ov-period"></small></div><div id="ov-close"></div></div>
+   <div class="ov-box"><div class="ov-title"><h3>服務需求</h3><small>目前客戶・可複選</small></div><div id="ov-needs"></div></div>
+   <div class="ov-box"><div class="ov-title"><h3>詢問來源</h3><small>目前客戶・可複選</small></div><div id="ov-sources"></div></div>
+  </div>
+  <details id="ov-breakdown" class="ov-box"><summary>每日統計明細</summary><div tabindex="0"><table><thead><tr><th>日期</th><th>加入好友</th><th>新增建檔</th><th>新建案件</th><th>成交</th><th>未成交</th><th>成交率</th><th>成交金額</th></tr></thead><tbody></tbody></table></div></details>
+  <details class="ov-method"><summary>統計方式與資料來源</summary><p>以台北時間計算，含今天。加入好友以本帳號首次收到的 LINE 加好友事件按 UID 去重，可能包含首次觀測的解除封鎖。未接收事件的期間以「—」表示。</p><p>新增建檔依現有 LINE 客戶的 CRM 建立日計算，同一客戶只算一次，包含背景匯入的舊客。客戶進度依每個個人 UID 最近建立的案件分類，不含群組。</p><p>案件僅計入與這些客戶直接關聯的 CRM 案件。依建案日、成交或未成交紀錄的日期分列，重開案件不計入結案。缺少結案紀錄的案件不推估日期。成交金額加總目前的案件報價，與實收款項分開。成交率為成交件數除以成交與未成交件數總和。</p><p>服務需求和詢問來源依已整理的對話標籤及問卷統計。每項按 LINE 客戶去重，同一人可有多項，來源與需求各顯示前五名。</p></details>
+ </div>
+</div><section id="draft">
 <div id="guidance"><h2>AI 建議回覆</h2>
 <p id="tip" role="status">等待客戶提問</p><small id="sources"></small></div>
 <h2>人工回覆草稿</h2><textarea rows="3" aria-label="人工回覆草稿" placeholder="僅供複製，切換對話即清除"></textarea><p id="warning"></p><button id="copy" class="primary">確認並複製</button><small>請核對後貼至 LINE 手動發送。近期文字遮蔽常見個資後交由阿里雲擬稿。</small><small id="copied"></small>
@@ -41,4 +71,4 @@
 <section id="stats" hidden><h2>客服回覆統計</h2><small>已掃描的聊天室 · 每則回覆只計一次 · 署名不代表授權身分</small><div id="totals"></div></section>
 <section id="web"><h2>官網知識庫</h2><div class="row"><input id="kb-query" type="search" placeholder="搜尋費用、地區或服務" aria-label="搜尋官網"><button id="kb-clear">清除</button></div><select id="kb-category" aria-label="分類"><option value="">全部分類</option></select><small id="kb-count"></small><div id="kb-results"></div></section>
 
-<button id="reload">重新整理面板</button></main><script src="lookup.js"></script><script src="media.js"></script><script src="signals.js"></script><script src="panel.js"></script><script src="clients.js"></script></html>
+<button id="reload">重新整理面板</button></main><script src="lookup.js"></script><script src="media.js"></script><script src="signals.js"></script><script src="panel.js"></script><script src="clients.js"></script><script src="overview.js"></script></html>

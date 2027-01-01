@@ -156,6 +156,14 @@ test('floating assistant reuses a staff session and separates case review from p
  assert.equal((await (await post({action:'crmList',room:''})).json()).total,list.total);
  assert.equal((await post({action:'autoCreate',room:''})).status,403);
  assert.equal(list.total,3);
+ const noLine=await (await post({action:'overview',room:''})).json();
+ assert.equal(noLine.stages.total,3);
+ assert.equal(noLine.days.length,60);
+ assert.equal(noLine.connected,false);
+ assert.ok(noLine.days.every(d=>d.joined===null));
+ assert.equal(noLine.days.at(-1).registered,3);
+ assert.equal((await post({action:'overview',oa:'U'+'0'.repeat(32)})).status,403);
+ assert.equal((await post({action:'overview'},'')).status,401);
  const signals={action:'signals',room:newRoom,entries:[{kind:'need',value:'公司設立',id:'m1'},{kind:'phone',value:'0912345678',id:'m2'}]};
  assert.equal((await (await post(signals)).json()).added,2);
  assert.equal((await (await post(signals)).json()).added,0);
@@ -318,6 +326,7 @@ test('floating assistant reuses a staff session and separates case review from p
  db.sqlite.exec('UPDATE platform_admin_grants SET active=0');
  assert.equal((await post(mark)).status,403);
  assert.equal((await post(metric)).status,403);
+ assert.equal((await post({action:'overview',room:''})).status,403);
  assert.equal((await post(audience)).status,403);
  assert.equal((await post(signals)).status,403);
  assert.equal((await post(hint)).status,200);
@@ -350,4 +359,52 @@ test('問卷與對話標籤、成交線索、拒絕聯絡及風險排除',async(
  const values=fields.map(v=>v.kind+':'+v.value);
  for(const key of ['company:青禾設計','region:台南','desired:台北','industry:設計','phone:0912345678','source:轉介','risk:客服疑似繞過公司','followup:拒絕聯絡','positive:據點便利','negative:時程不符'])assert.ok(values.includes(key),key);
  assert.equal(values.filter(v=>/^(positive|negative|risk):/.test(v)).length,3);
+});
+
+test('overview uses first LINE follow, Taipei days, scoped CRM, close events, unique cases and no customer fields',async t=>{
+ const {db,env,call,req}=setup(t);
+ await setEmployee(req(root,data),env,actor,actor.id);
+ const cookie=(await call('auth/employee',data)).headers.get('set-cookie').split(';')[0];
+ const oa='U49da51a4939ff030504d002cd688dd0b',room='U'+'8'.repeat(32),op=actor.operator_id;
+ const post=async()=>entry.fetch(new Request(staffOrigin+'/api/staff-panel-session',{method:'POST',
+  headers:{origin:'chrome-extension://'+'b'.repeat(32),cookie,'Content-Type':'application/json','X-Requested-With':'tsp-panel'},
+  body:JSON.stringify({oa,room,action:'overview'})}),{WORKSPACE:{fetch:r=>worker.fetch(r,env)}});
+ const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
+ const midnight=Date.parse(today+'T00:00:00+08:00');
+ const before=new Date(midnight-1).toISOString(),after=new Date(midnight).toISOString();
+ const insert=(sql,...args)=>db.sqlite.prepare(sql).run(...args);
+ for(const [id,dest] of [['line',oa],['other','U'+'b'.repeat(32)]]){
+  insert("INSERT INTO line_connections(id,operator_id,provider_id,channel_id,destination,enabled,last_webhook_at) VALUES(?,?,?,?,?,1,?)",id,op,'provider',id,dest,after);
+  insert("INSERT INTO line_contacts(id,operator_id,connection_id,user_id,created_at) VALUES(?,?,?,?,?)",id,op,id,room,before);
+  insert("INSERT INTO line_events(connection_id,event_id,operator_id,kind,user_id,event_at,received_at) VALUES(?,?,?,'follow',?,?,?)",id,'start',op,id==='line'?room:'U'+'c'.repeat(32),midnight-1,before);
+ }
+ insert("INSERT INTO line_events(connection_id,event_id,operator_id,kind,user_id,event_at,received_at) VALUES('line','again',?,'follow',?,?,?)",op,room,midnight,after);
+ insert("INSERT INTO businesses(id,operator_id,name,created_at) VALUES('b',?,'公司',?)",op,before);
+ for(const [id,stage] of [['w','won'],['l','lost'],['x','contact'],['other','won'],['reopened','billing']]){
+  insert("INSERT INTO opportunities(id,operator_id,business_id,title,stage,owner_id,amount,created_at,updated_at) VALUES(?,?,'b','測試',?,?,24000,?,?)",id,op,stage,actor.id,before,after);
+  insert("INSERT INTO crm_case_requests VALUES(?,?,?,'hash',?,'b',?)",op,id==='other'?'crm-line-other':'crm-line-line',id,id,before);
+ }
+ insert("INSERT INTO crm_case_requests VALUES(?,'crm-line-line','dup','hash','w','b',?)",op,before);
+ for(const [id,action,time] of [['w','opportunity_won',before],['other','opportunity_won',before],['w','payment_changed',after],['l','assignment_changed',after],['reopened','opportunity_updated',after]]){
+  insert("INSERT INTO activity_events VALUES(?,?,'b',?,?,?,?,?)",crypto.randomUUID(),op,id,actor.id,action,JSON.stringify({from_stage:'billing',to_stage:'lost'}),time);
+ }
+ for(const [kind,value] of [['phone','0912345678'],['source','廣告'],['need','借址登記']]){
+  insert("INSERT INTO crm_line_signals VALUES(?,'crm-line-line','key',?,?,'hash','',?)",op,kind,value,before);
+ }
+ const response=await post();assert.equal(response.status,200);
+ const result=await response.json();
+ assert.equal(result.stages.total,1);
+ assert.equal(result.connected,true);
+ assert.equal(result.days.at(-1).date,today);
+ assert.equal(result.days.at(-1).joined,0);
+ assert.equal(result.days.at(-2).joined,1);
+ assert.equal(result.days.at(-3).joined,null);
+ assert.equal(result.days.at(-2).registered,1);
+ assert.equal(result.days.at(-2).opened,4);
+ assert.equal(result.days.at(-2).won,1);
+ assert.equal(result.days.at(-2).amount,24000);
+ assert.equal(result.days.at(-1).amount,0);
+ assert.equal(result.days.at(-1).lost,1);
+ assert.equal(result.tags.length,2);
+ assert.doesNotMatch(JSON.stringify(result),/0912345678|crm-line-|U[0-9a-f]{32}/);
 });

@@ -410,7 +410,7 @@ async function reportStatus(command='status',manual=false,only=false){
    while(rev===generation&&!disposed){
     const res=await send({action:'transcripts',room,since:reportSeq});
     if(rev!==generation)return;
-    if(res?.expired){library=null;threads.clear();directory.clear();clearClients();drawLibrary();renderList();renderThread();return;}
+    if(res?.expired){invalidateOverview();library=null;threads.clear();directory.clear();clearClients();drawLibrary();renderList();renderThread();return;}
     if(!res?.items)return;
     for(const item of res.items){
      if(item.messages)rememberThread(item);else addCard(item);
@@ -803,7 +803,7 @@ async function load(action,extra={}){
   const context=await send({action:'context'});
   if(id!==request||rev!==generation)return;
   if(r.stale||context.room!==active){switchNow();return;}
-  if(r.expired){captured.clear();clearClients();clearMarketing();resetHint(true);reportSeq=0;lastReport='';threads.clear();directory.clear();renderList();renderThread();library=null;drawLibrary();status('請在同一瀏覽器登入員工後台，再按更新。');return;}
+  if(r.expired){invalidateOverview();captured.clear();clearClients();clearMarketing();resetHint(true);reportSeq=0;lastReport='';threads.clear();directory.clear();renderList();renderThread();library=null;drawLibrary();status('請在同一瀏覽器登入員工後台，再按更新。');return;}
   status(r.error||'',r.error?'error':'normal');
   if(r.error)return;
   if(action==='create'||action==='link'||action==='unlink')return load('lookup');
@@ -874,7 +874,11 @@ function onRoom(e){if(e.source===parent&&e.origin==='https://chat.line.biz'&&e.d
 window.addEventListener('message',onRoom);
 window.addEventListener('pagehide',shutdown,{once:true});
 
-sync();syncTimer=setInterval(()=>{if(runner||!document.hidden)sync();},700);
+window.addEventListener('DOMContentLoaded',()=>{
+ $('#expand').disabled=false;
+ void sync().finally(()=>{if(!disposed&&!runner)$('#sync-all').disabled=false;});
+},{once:true});
+syncTimer=setInterval(()=>{if(runner||!document.hidden)sync();},700);
 
 function redact(value){
  return value.replace(/(?:聯絡人|姓名|負責人|收件人|聯絡電話|手機|信箱|電郵|戶名|帳戶|公司名稱|抬頭|住址|統一編號|LINE\s*ID)\s*[:：是為]?\s*[^,，。!！?？\n]+|[\u4e00-\u9fff]{2,18}(?:有限公司|企業社|事務所)|[\u4e00-\u9fff]{2,4}(?:先生|小姐|女士)/gi,'〔已遮蔽〕').replace(/(?:我叫|我是|姓名[：:]?)\s*[一-龥]{2,4}|[A-Za-z]+(?=您好|你好)|(?:LINE|電話|手機|地址|統編|戶名|信箱)[:：]\s*[^，。\n]+/gi,'〔已遮蔽〕').replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+|[A-Z][12]\d{8}|\d[\d\s-]{5,}\d|[\u4e00-\u9fff]{2,8}(?:先生|小姐|有限公司)|[\u4e00-\u9fff]+(?:路|街|巷)\S*號/gi,'〔已遮蔽〕');
@@ -896,10 +900,12 @@ function display(next){
   renderList();renderThread();
  }else $('main').insertBefore(editor,$('#crm'));
  if((desk?selected:room)!==hintRoom){resetHint(true);hintRoom='';}
- if(!runner&&room&&view!=='crm'&&(!desk||selected===room)){suggest(room,[...rows.values()]);void scan();}
- $('#metrics').hidden=!full||view!=='all';
- $('main').classList.toggle('overview',view==='all');
- for(const s of document.querySelectorAll('main section'))s.hidden=full?view!=='all'&&s.id!==view:['stats','archive'].includes(s.id);
+ if(!runner&&room&&view!=='crm'&&!(full&&view==='all')&&(!desk||selected===room)){suggest(room,[...rows.values()]);void scan();}
+ const overview=full&&view==='all';
+ $('#overview').hidden=!overview;
+ $('main').classList.toggle('overview',overview);
+ for(const s of document.querySelectorAll('main section'))s.hidden=full?s.id!==(view==='current'?'crm':view):['stats','archive'].includes(s.id);
+ if(overview)void loadOverview();else clearOverview();
  $('#clients').hidden=!(full&&view==='crm');
  if(full&&view==='crm')$('#crm').hidden=true;
  for(const page of ['campaign','outcomes'])$('#'+page).hidden=!full||view!==page||!library;
@@ -938,7 +944,7 @@ function drawLibrary(){
   if(!library)$('#'+page).hidden=true;
  }
  if(!library&&!runner)$('#sync-summary').textContent='需總管理員登入';
- const cases=$('#cases'),totals=$('#totals'),metrics=$('#metrics');
+ const cases=$('#cases'),totals=$('#totals');
  const summary=$('#coverage');summary.replaceChildren();
  if(library?.coverage){
   line(summary,'strong',library.policy?.cutoff?'已飽和 · 僅更新新對話':'累積真實流程中');
@@ -953,10 +959,7 @@ function drawLibrary(){
    line(draft,'small','示範流程，非客戶案例。核對規定後再另行採用，不供 AI 擬稿。');
   }
  }
- cases.replaceChildren();totals.replaceChildren();metrics.replaceChildren();
- for(const [title,value] of [['已整理問答',library?.total??'—'],['目前訊息',rows.size],['名單比對',library?library.labels.length+' 筆':'—'],['AI 回覆','關閉']]){
-  const card=line(metrics,'div','');line(card,'small',title);line(card,'b',value);
- }
+ cases.replaceChildren();totals.replaceChildren();
  if(!library){cases.textContent=totals.textContent='請以總管理員登入員工後台後按更新。';return;}
  for(const label of [...library.labels,'署名未確認']){
   const count=library.counts.find(c=>c.speaker===label);
@@ -973,6 +976,7 @@ $('#search-library').oninput=drawLibrary;
 async function refreshLibrary(rev){
  const result=await send({action:'library',room}).catch(()=>null);
  if(rev!==generation)return;
+ if(result?.expired)invalidateOverview();
  library=result?.labels?result:null;drawLibrary();
 }
 const normalize=s=>s.normalize('NFKC').replace(/\s/g,'');
@@ -1062,7 +1066,7 @@ async function scan(manual=false,inside=false){
   if(rev!==generation)return;
   const changed=profileChanged||list.some(r=>!rows.has(r.id)||rows.get(r.id).name!==r.name||r.media?.thumb&&!rows.get(r.id)?.media?.thumb);
   collect(list);
-  if(!runner&&view!=='crm'&&(!full||view!=='monitor'||selected===room))suggest(room,list);
+  if(!runner&&view!=='crm'&&!(full&&view==='all')&&(!full||view!=='monitor'||selected===room))suggest(room,list);
   if(!library){started=true;if(!full){threads.clear();directory.clear();selected=room;}organize();keepThread();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}
   if(!runner){
    if((changed||manual||!started)&&library&&room.startsWith('U')&&$('#status').dataset.tone==='linked')await capture(active,list,rev);

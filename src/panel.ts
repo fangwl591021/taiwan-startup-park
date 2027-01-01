@@ -1,3 +1,4 @@
+import {panelOverview} from './panel-overview.js';
 import {campaigns} from './campaigns.js';
 import {checkpoint,scanState,coverage} from './scan-policy.js';
 import {learn} from './dialogue-learning.js';
@@ -23,7 +24,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
  const s=scope(a);
  await requireModule(env,a,'crm');
  if(d.action==='me')return json({name:a.name,admin});
- if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||(!(session&&['crmList','library','insights','crmSyncStatus'].includes(String(d.action))&&d.room==='')&&!/^[UCR][a-f0-9]{32}$/.test(d.room)))fail(403,'請選擇台灣創業園聊天室');
+ if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||(!(session&&['crmList','library','insights','overview','crmSyncStatus'].includes(String(d.action))&&d.room==='')&&!/^[UCR][a-f0-9]{32}$/.test(d.room)))fail(403,'請選擇台灣創業園聊天室');
  if(d.action==='crmSyncStatus'){
   if(!admin||!session)fail(403,'限總管理員');
   const data=d.entries as Row;
@@ -41,12 +42,12 @@ export async function panelRoute(req:Request,env:Env,session=false){
  const key=await digest(d.oa+'|'+d.room);
  const campaign=['campaigns','audience','campaignSave','campaignApprove','campaignReview','campaignSend'].includes(String(d.action));
  if(campaign&&!admin)fail(403,'僅限總管理員');
- if(d.action==='crmList'||d.action==='insights'||campaign){
+ if(d.action==='crmList'||d.action==='insights'||d.action==='overview'||campaign){
   if(!session)fail(403,'請登入員工後台');
   const q=text(d.query??'','搜尋',100,true);
   const offset=campaign?0:Number(d.entries??0);
   if(!Number.isSafeInteger(offset)||offset<0||offset>10000000)fail(400,'頁碼錯誤');
-  const base=` WITH links AS (
+  const links=` WITH links AS (
    SELECT u.line_uid AS line_uid,l.person_id FROM crm_panel_uids u
    JOIN panel_links l ON l.operator_id=u.operator_id AND l.room_key=u.room_key
    WHERE u.operator_id=? AND u.oa=?
@@ -57,7 +58,15 @@ export async function panelRoute(req:Request,env:Env,session=false){
   ), unique_links AS (
    SELECT line_uid,MIN(person_id) pid FROM links WHERE length(line_uid)=33 AND substr(line_uid,1,1)='U'
    AND substr(line_uid,2) NOT GLOB '*[^0-9a-f]*' AND line_uid<>? GROUP BY line_uid HAVING COUNT(*)=1
-  ), clients AS (
+  ) `;
+  const params=[op,d.oa,op,d.oa,d.oa,...s.args];
+  if(d.action==='overview'){
+   if(!admin)fail(403,'僅限總管理員');
+   return panelOverview(env,a,d.oa,links+`, customers AS (
+    SELECT l.line_uid,p.id pid,p.created_at FROM unique_links l JOIN crm_people p ON p.id=l.pid
+    WHERE p.status='active' AND `+s.sql+`) `,params);
+  }
+  const base=links+`, clients AS (
    SELECT l.line_uid,p.id pid,p.name,p.company_name,p.created_at,u.name assigned,
     (SELECT CASE o.stage WHEN 'won' THEN '成交' WHEN 'lost' THEN '未成交' ELSE '洽談中' END FROM crm_case_requests r JOIN opportunities o ON o.operator_id=r.operator_id AND o.id=r.opportunity_id WHERE r.operator_id=p.operator_id AND r.person_id=p.id ORDER BY r.created_at DESC,r.opportunity_id DESC LIMIT 1) outcome,
     COALESCE((SELECT allowed FROM crm_marketing_preferences m WHERE m.operator_id=p.operator_id AND m.person_id=p.id AND m.line_uid=l.line_uid),0) allowed,
@@ -79,7 +88,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
    JOIN crm_people p ON p.id=l.pid LEFT JOIN staff_users u ON u.operator_id=p.operator_id AND u.id=p.assigned_id
    WHERE p.status='active' AND `+s.sql+` AND (instr(lower(p.name),lower(?)) OR instr(lower(p.company_name),lower(?)) OR instr(lower(l.line_uid),lower(?)) OR instr(lower(u.name),lower(?)) OR instr(p.phone,?) OR instr(lower(labels),lower(?)) OR EXISTS(SELECT 1 FROM crm_line_signals v WHERE v.operator_id=p.operator_id AND v.person_id=p.id AND v.kind<>'risk' AND instr(lower(v.value),lower(?))))
   ) `;
-  const args=[op,d.oa,op,d.oa,d.oa,...s.args,q,q,q,q,q,q,q];
+  const args=[...params,q,q,q,q,q,q,q];
   if(d.action==='insights'){
    if(!admin)fail(403,'僅限總管理員');
    const summary=await stmt(env,base+" SELECT COALESCE(outcome,'未建案') stage,COUNT(*) n FROM clients GROUP BY outcome",...args).all();

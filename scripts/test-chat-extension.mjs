@@ -9,7 +9,7 @@ const marks=new Map();
 let saturate=false,cutoff=null;
 const learned=[],hints=[],vision=[],events=[],saved=[],creates=[],automatic=[];
 const syncMetrics=[];
-let slow=false,backgroundHTML='',firstPage='';
+let overviewOffline=false,slow=false,backgroundHTML='',firstPage='';
 const server=http.createServer(async(req,res)=>{
  if(req.method==='GET'&&req.url.endsWith('/chat/U'+'3'.repeat(32))&&backgroundHTML===firstPage){
   res.setHeader('Content-Type','text/html; charset=utf-8');
@@ -26,6 +26,12 @@ const server=http.createServer(async(req,res)=>{
  if(d.action==='crmSyncStatus'){syncMetrics.push(d.entries);return res.end('{"ok":true}');}
  if(d.action==='signals')return res.end('{"ok":true,"added":1}');
  if(d.action==='campaigns')return res.end('{"items":[],"enabled":false}');
+ if(d.action==='overview'){
+  const days=Array.from({length:60},(_,i)=>({date:new Date(Date.UTC(2026,10,3+i)).toISOString().slice(0,10),joined:i%13+4,registered:i%9+3,opened:i%6+1,won:i%3+1,lost:i%2,amount:10000*(i%3+1)}));
+  if(overviewOffline)for(const v of days){v.joined=null;v.won=v.lost=v.amount=0;}
+  return res.end(JSON.stringify({days,at:Date.UTC(2027,0,1,4,12),connected:!overviewOffline,stages:{won:38,open:42,lost:9,idle:31,total:120},
+   tags:[['source','廣告',40],['need','借址登記',39],['need','公司設立',31],['source','社群',25],['need','續約',15],['source','轉介',11],['need','詢價',7],['source','自然搜尋',3]].map(([kind,value,n])=>({kind,value,n}))}));
+ }
  if(d.action==='insights')return res.end('{"summary":[{"stage":"成交","n":1}],"factors":[{"stage":"成交","value":"據點便利","n":1}],"risks":[{"name":"公司甲","value":"客服疑似引導私聯"}]}');
  if(['crmList','audience'].includes(d.action))return res.end(JSON.stringify({total:2,eligible:1,options:[{tag:'借址'}],items:[{name:'公司甲',line_uid:a,labels:'["借址"]',allowed:1},{name:'公司丙',line_uid:'U'+'3'.repeat(32),blocked:1}]}));
  if(d.action==='learn'){
@@ -185,6 +191,45 @@ try{
  await el('#crm-list button').last().click();
  await el('#drawer-close').press('Escape');
  await expect(el('#client-drawer')).not.toBeVisible();
+ await el('[data-view=all]').click();
+ await expect(el('#ov-data')).toBeVisible();
+ await expect(el('main section:visible')).toHaveCount(0);
+ await expect(el('#ov-kpis .ov-card')).toHaveCount(4);
+ await expect(el('#ov-plot .ov-day')).toHaveCount(7);
+ await expect(el('#ov-plot .ov-day i')).toHaveCount(28);
+ await expect(el('#ov-ring b')).toHaveText('120');
+ await expect(el('#ov-refresh')).toHaveCSS('color','rgb(255, 255, 255)');
+ const fit=async()=>expect(await frame().evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.setViewportSize({width:1610,height:1040});
+ await fit();
+ if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/work-overview215.png'});
+ await el('#ov-plot button').first().click();
+ await expect(el('#ov-focus')).toContainText('12/26');
+ await el('#ov-plot button').first().press('ArrowRight');
+ await expect(el('#ov-focus')).toContainText('12/27');
+ await el('[data-days="14"]').click();
+ await expect(el('#ov-breakdown tbody tr')).toHaveCount(14);
+ await el('[data-days="30"]').click();
+ await expect(el('#ov-plot .ov-day')).toHaveCount(30);
+ await el('#ov-breakdown summary').click();
+ await expect(el('#ov-breakdown tbody tr').first()).toBeVisible();
+ await expect(el('#ov-breakdown tbody tr').first()).toContainText('2027-01-01');
+ await el('#ov-breakdown summary').click();
+ await page.setViewportSize({width:390,height:844});
+ await fit();
+ if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/work-narrow215.png',fullPage:true});
+ await page.setViewportSize(view);
+ overviewOffline=true;
+ await el('#ov-refresh').click();
+ await expect(el('.ov-card.ov-joined')).toContainText('尚未串接');
+ await expect(el('#ov-close>b')).toHaveText('—');
+ await expect(el('#ov-plot .ov-day i')).toHaveCount(90);
+ await el('[data-days="7"]').click();
+ if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/work-offline215.png'});
+ await el('[data-view=current]').click();
+ await expect(el('#crm')).toBeVisible();
+ await expect(el('#overview')).not.toBeVisible();
+ console.log('PASS daily overview, range, keyboard, responsive, no false zero, current conversation');
  await el('[data-view=outcomes]').click();
  await expect(el('#outcome-data')).toContainText('據點便利');
  await expect(el('#outcome-data')).toContainText('疑似引導私聯');
@@ -223,7 +268,7 @@ try{
  await expect(el('#customer')).toContainText('公司甲');
  await expect(el('#signatures')).not.toContainText('測試客服');
  expect(ctx.pages().length).toBe(1);
- expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn','signals','crmList','insights','campaigns','audience'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
+ expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn','signals','crmList','insights','overview','campaigns','audience'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
  expect(ctx.pages().length).toBe(1);
  await el('#close').click();
  await expect.poll(()=>!!frame()).toBe(false);
@@ -288,7 +333,8 @@ try{
  await page.mouse.click(view.width-60,view.height-100);
  await expect.poll(()=>!!frame()).toBe(true);
  await el('#expand').click();
- await expect(el('#sync-all')).toBeVisible();
+ await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(view.width);
+ await expect(el('#sync-all')).toBeEnabled();
  await el('#sync-all').click();
  await expect.poll(()=>ctx.pages().length,{timeout:12000}).toBe(2);
  const bg=ctx.pages().find(p=>p!==page);

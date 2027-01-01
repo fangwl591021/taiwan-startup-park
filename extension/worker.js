@@ -150,6 +150,7 @@ async function handle(msg,id){
   if(msg.action==='openVisible'&&tab.active&&(await job()).id!==id)
    return chrome.tabs.sendMessage(id,{action:'openVisible',room,uid:msg.uid,key:msg.key},{frameId:0});
  }
+ if((atList||room)&&msg.action==='overview'&&tab.active)return request({action:'overview',room:'',oa:'U49da51a4939ff030504d002cd688dd0b'});
  if(atList&&['library','insights'].includes(msg.action))return request({action:msg.action,room:'',oa:'U49da51a4939ff030504d002cd688dd0b'});
  if(atList&&msg.action==='crmDetail'&&tab.active&&/^U[a-f0-9]{32}$/.test(msg.target))return request({action:'lookup',oa:'U49da51a4939ff030504d002cd688dd0b',room:msg.target});
  if(atList&&msg.action==='crmList'){
