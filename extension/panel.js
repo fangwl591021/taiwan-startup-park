@@ -65,8 +65,11 @@ function addCard(d){
  const t=threads.get(id);
  if(t){
   if(d.name&&(!t.name||t.name.startsWith('LINE 客戶')))t.name=d.name;
-  t.avatar||=d.avatar;
- }else directory.set(id,{...d,localKey:d.localKey||directory.get(id)?.localKey});
+  if(d.avatar&&(d.localKey||!t.avatar))t.avatar=d.avatar;
+ }else{
+  const old=directory.get(id);
+  directory.set(id,{...d,name:d.name||old?.name,avatar:d.avatar||old?.avatar,localKey:d.localKey||old?.localKey});
+ }
 }
 let monitorSeq=0;
 async function loadMonitorClients(){
@@ -83,7 +86,7 @@ async function loadMonitorClients(){
    return;
   }
   for(const c of r.items){
-   if(!threads.has(c.line_uid)&&!directory.has(c.line_uid))addCard({key:c.line_uid,uid:c.line_uid,name:c.name});
+   if(!threads.has(c.line_uid)&&!directory.has(c.line_uid))addCard({key:c.line_uid,uid:c.line_uid,name:c.name,crmOnly:true});
   }
   offset+=r.items.length;
   renderList();
@@ -92,13 +95,19 @@ async function loadMonitorClients(){
  }
 }
 async function showVisible(){
- if(runner||!room||!full||view!=='monitor')return;
+ if(runner||!full||view!=='monitor')return;
  const rev=generation;
  const res=await send({action:'visible',room});
  const cards=await Promise.all((res?.items||[]).map(async d=>({...await listCard(d),localKey:d.key})));
  if(rev!==generation||disposed)return;
- for(const card of cards)addCard(card);
- renderList();renderThread();
+ let changed=false;
+ for(const card of cards){
+  const old=threads.get(card.uid)||directory.get(card.key);
+  if(!old||old.crmOnly||!old.localKey&&!threads.has(card.uid)||card.avatar&&old.avatar!==card.avatar){
+   addCard(card);changed=true;
+  }
+ }
+ if(changed){renderList();renderThread();}
 }
 async function* discover(){
  const pending=[],seen=new Set();
@@ -190,17 +199,20 @@ function rememberThread(t){
  threads.set(t.uid,t);
  if(runner&&threads.size>10)threads.delete(threads.keys().next().value);
 }
-function keepThread(){
- if(!room||!rows.size)return;
- const entry=runner?activeEntry:directory.get(room);
+function formatThread(source){
  let remaining=220000;
- const messages=[...rows.values()].reverse().map(r=>{
+ const messages=[...source].reverse().map(r=>{
   const media=r.media&&{...r.media,id:r.id};
   if(media?.thumb){if(media.thumb.length>remaining)delete media.thumb;else remaining-=media.thumb.length;}
   return {id:r.id,role:r.role,media,text:media?mediaLabel(media):redact(r.text)||'〔非文字訊息〕',time:r.time,who:r.role==='agent'?match(r.name):r.role==='auto'?'自動回應':'客戶'};}).reverse();
  const last=messages.at(-1);
  const risk=messages.some(m=>m.role==='agent'&&/私下|私人帳|加我|個人帳戶|轉到我/.test(m.text));
- rememberThread({name:currentProfile.displayName||entry?.name||currentProfile.crmName,avatar:currentProfile.avatar||entry?.avatar,uid:room,messages,pending:last.role==='customer',risk});
+ return {messages,pending:last.role==='customer',risk};
+}
+function keepThread(){
+ if(!room||!rows.size)return;
+ const entry=runner?activeEntry:directory.get(room);
+ rememberThread({name:currentProfile.displayName||entry?.name||currentProfile.crmName,avatar:currentProfile.avatar||entry?.avatar,uid:room,...formatThread(rows.values())});
  if(!selected||(!batch&&!threads.has(selected)&&!directory.has(selected)))selected=room;
  renderList();renderThread();
 }
@@ -272,11 +284,12 @@ async function batchRun(){
    if(skipHistory){
     if(target.startsWith('U')){
      const rev=generation;
-     const data=await send({action:'scan',room:target}).catch(()=>null);
+     const data=await send({action:'scan',room:target,profile:true}).catch(()=>null);
      if(rev===generation&&target===room&&data?.rows?.length){
       if(!library)await refreshLibrary(rev);
       if(rev!==generation||target!==room){errors.add(entry.key);continue;}
       if(!library)throw Error('無法驗證登入狀態');
+      if(data.profile?.avatar)currentProfile.avatar=data.profile.avatar;
       processed.add(target);
       collect(data.rows);
       await publishThread();
@@ -407,6 +420,45 @@ async function runHidden(){
  finally{if(!disposed)await send({action:'report',done:true,note:note||'背景掃描結束'}).catch(()=>{});}
 }
 
+let previewId='',previewError='',previewSeq=0;
+function resetPreview(){
+ if(previewId)void send({action:'cancelPreview',room}).catch(()=>{});
+ previewId='';previewError='';previewSeq++;
+}
+async function selectRoom(id,t){
+ resetPreview();
+ const ticket=previewSeq,rev=generation;
+ const current=()=>!disposed&&rev===generation&&ticket===previewSeq&&selected===id;
+ selected=id;$('#message-filter').value='';
+ const loaded=threads.has(id);
+ if(!loaded)previewId=id;
+ renderList();renderThread();
+ if(loaded)return;
+ try{
+  if(id===room){
+   await scan(true);
+   if(!threads.has(id))throw Error('LINE 尚未載入訊息，請檢查原對話。');
+   return;
+  }
+  if(t.localKey||!t.crmOnly){
+   const opened=await send({action:'openVisible',room,uid:t.uid,key:t.localKey}).catch(()=>null);
+   if(!current())return;
+   if(opened?.ok){
+    for(let i=0;i<10&&current();i++)await pause(200);
+    if(!current())return;
+   }
+  }
+  if(!/^U[a-f0-9]{32}$/.test(t.uid)||id!==t.uid)throw Error('找不到這個 LINE 對話，請重新整理名單。');
+  const data=await send({action:'readPersonal',room,uid:id});
+  if(!current()||threads.has(id))return;
+  if(data?.uid!==id||!data.rows?.length)throw Error(data?.error||'無法讀取這個 LINE 對話。');
+  rememberThread({uid:id,name:data.profile?.displayName||t.name,avatar:data.profile?.avatar||t.avatar,preview:true,...formatThread(data.rows)});
+ }catch(error){
+  if(current())previewError=error.message;
+ }finally{
+  if(current()){previewId='';renderList();renderThread();}
+ }
+}
 function drawAvatar(icon,t){
  icon.replaceChildren();icon.hidden=!t;
  if(!t)return;
@@ -422,27 +474,30 @@ function renderList(){
  const box=$('#rooms'),search=$('#room-filter').value.trim().toLowerCase();
  const all=new Map(threads);
  const top=box.scrollTop;
- for(const d of directory.values())if(!all.has(d.uid||d.key))all.set(d.uid||d.key,{...d,messages:[]});
+ for(const d of directory.values())if(!d.crmOnly&&!all.has(d.uid||d.key))all.set(d.uid||d.key,{...d,messages:[]});
+ const crm=[...directory.values()].filter(d=>d.crmOnly&&!all.has(d.uid));
+ const lineCount=all.size;
+ for(const d of crm)all.set(d.uid,{...d,messages:[]});
+ let divider=false,shown=0;
  box.replaceChildren();
  for(const [id,t] of all){
   if(filter==='pending'&&!t.pending||filter==='risk'&&!t.risk)continue;
   if(search&&![t.name,t.uid,...t.messages.map(m=>m.who+m.text)].join(' ').toLowerCase().includes(search))continue;
+  if(t.crmOnly&&!divider){
+   divider=true;line(box,'h3','CRM 客戶 · 點選讀取，可能標記已讀').className='crm-divider';
+  }
+  if(!t.crmOnly)shown++;
   const b=line(box,'button','');b.className='room-card'+(selected===id?' picked':'');
   const icon=line(b,'i','');icon.className='face';drawAvatar(icon,t);
   const body=line(b,'div','');line(body,'b',t.name||'待掃描');line(body,'small',t.messages.at(-1)?.time||'');
-  line(body,'p',t.messages.at(-1)?.text||'尚未載入');
-  line(body,'span',t.messages.length?(t.pending?'待回覆':'已回覆')+' · '+t.messages.length+' 則':'待掃描');
+  if(t.messages.length){
+   line(body,'p',t.messages.at(-1).text);
+   line(body,'span',(t.pending?'待回覆':'已回覆')+' · '+t.messages.length+' 則');
+  }else line(body,'small',previewId===id?'讀取中…':t.crmOnly?'開啟對話 ›':'讀取 LINE 訊息 ›');
   if(t.risk)line(body,'em','高風險詞');
-  b.onclick=async()=>{
-   selected=id;$('#message-filter').value='';renderList();renderThread();
-   if(threads.has(id)||id===room||(!t.uid&&!t.localKey))return;
-   const rev=generation;
-   const result=await send({action:'openVisible',room,uid:t.uid,key:t.localKey}).catch(()=>null);
-   if(rev===generation&&selected===id&&!result?.ok&&!threads.has(id))
-    $('#timeline').textContent='此客戶不在 LINE 目前載入的清單中，等待背景掃描讀取。';
-  };
+  b.onclick=()=>selectRoom(id,t);
  }
- $('#room-count').textContent=box.childElementCount+' / '+all.size+' 間';
+ $('#room-count').textContent=lineCount?shown+' / '+lineCount+' 間':'尚未讀到 LINE 清單';
  box.scrollTop=top;
  if(!box.childElementCount)line(box,'p',search||filter!=='all'?'沒有符合的聊天室':room?'尚未讀到聊天室，請確認 LINE 清單已載入':'請先選取一個 LINE 對話');
 }
@@ -451,13 +506,14 @@ function renderThread(){
  const top=box.scrollTop,readingEarlier=box.dataset.id===selected&&box.scrollHeight-box.clientHeight-top>40;
  box.dataset.id=selected;
  if(full&&view==='monitor'){
-  if(selected!==room)suggest(selected,t?.messages||[]);
+  if(t?.preview&&selected!==room){if(hintRoom!==selected){resetHint(true);hintRoom=selected;clearAnalysis();}tip.textContent='唯讀預覽，請切換至 LINE 原對話後回覆。';}
+  else if(selected!==room)suggest(selected,t?.messages||[]);
   else if(hintRoom!==room)suggest(room,[...rows.values()]);
  }
  drawAvatar($('#thread-face'),card);
  $('#thread-name').textContent=card?.name||'選取聊天室';
  $('#thread-id').textContent=t?(t.total>t.messages.length?'顯示最近 '+t.messages.length+' / '+t.total:t.messages.length)+' 則訊息 · '+t.uid:'等待讀取 LINE 訊息';
- $('#thread-state').textContent=t?(t.pending?'待回覆':'已回覆'):'待掃描';
+ $('#thread-state').textContent=t?(t.pending?'待回覆':'已回覆'):previewId===selected?'讀取中':'待讀取';
  const search=$('#message-filter').value.trim();
  box.replaceChildren();
  for(const m of t?.messages||[]){
@@ -465,7 +521,10 @@ function renderThread(){
   const row=line(box,'div','');row.className='bubble '+m.role;
   line(row,'p',m.text);if(m.media)showMedia(row,m,t.uid);line(row,'small',[m.who,m.time].filter(Boolean).join(' · '));
  }
- if(!box.childElementCount)line(box,'p',t?'沒有符合的訊息':'等待讀取此聊天室的 LINE 訊息…');
+ if(!box.childElementCount){
+  line(box,'p',t?'沒有符合的訊息':previewId===selected?'正在讀取 LINE 頭貼與對話…':previewError||'等待讀取此聊天室的 LINE 訊息…');
+  if(!t&&card&&previewId!==selected)line(box,'button','重新讀取 LINE 對話').onclick=()=>selectRoom(selected,card);
+ }
  box.scrollTop=readingEarlier?top:box.scrollHeight;
 }
 $('#room-filter').oninput=renderList;$('#message-filter').oninput=renderThread;
@@ -646,6 +705,7 @@ function suggest(uid,list){
  },650);
 }
 function wipe(){
+ resetPreview();
  if(typeof clearMarketing==="function"){clearMarketing();clearClients();}
  clearAnalysis();
  resetHint(true);hintRoom='';
@@ -772,6 +832,7 @@ function redact(value){
 }
 let full=false,view='all',running=false,cancelled=false,library=null,rows=new Map(),uploads=new Set(),reading=false,started=false;
 function display(next){
+ if(!full||next!=='monitor')resetPreview();
  view=next;
  document.body.classList.toggle('full',full);
  const desk=full&&view==='monitor';
@@ -949,7 +1010,7 @@ async function scan(manual=false,inside=false){
   const changed=profileChanged||list.some(r=>!rows.has(r.id)||rows.get(r.id).name!==r.name);
   collect(list);
   if(!runner&&view!=='crm'&&(!full||view!=='monitor'||selected===room))suggest(room,list);
-  if(!library){started=true;threads.clear();if(!full)directory.clear();selected=room;organize();keepThread();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}
+  if(!library){started=true;if(!full){threads.clear();directory.clear();selected=room;}organize();keepThread();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}
   if(!runner){
    if((changed||manual||!started)&&library&&room.startsWith('U')&&$('#status').dataset.tone==='linked')await capture(active,list,rev);
    if(rev!==generation)return;
@@ -1059,4 +1120,4 @@ function renderPairs(){
  }
 }
 $('#dialog-filter').oninput=renderPairs;
-scanTimer=setInterval(()=>{if(room&&!runner&&!document.hidden){if(!countdown)void reportStatus();if(!$('#dialogues details[open]'))scan();}},3000);
+scanTimer=setInterval(()=>{if(!runner&&!document.hidden&&full&&view==='monitor')void showVisible().catch(()=>{});if(room&&!runner&&!document.hidden){if(!countdown)void reportStatus();if(!$('#dialogues details[open]'))scan();}},3000);

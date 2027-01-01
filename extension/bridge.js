@@ -171,7 +171,7 @@
  const thumbnails=new WeakMap();
  function avatar(node){
   if(!node)return '';
-  const img=node.querySelector('img.avatar,.avatar img,[class*="avatar"] img,img');
+  const img=node.matches('img')?node:node.querySelector('img.avatar,.avatar img,[class*="avatar"] img,img');
   const src=img?.currentSrc||img?.getAttribute('src')||img?.dataset.src||'';
   if(img?.complete&&img.naturalWidth&&img.naturalHeight&&src){
    const cached=thumbnails.get(img);
@@ -202,7 +202,11 @@
   const header=[...document.querySelectorAll('[data-chat-id],[data-room-id]')].find(n=>(n.dataset.chatId||n.dataset.roomId)===uid&&!n.closest('.chatroom')&&n.getClientRects().length);
   const title=header?.querySelector('.chat-title,[data-display-name]');
   const name=(title?.dataset.displayName||title?.title||title?.innerText||entry?.name||'').trim();
-  return {displayName:name.length<=100&&!/[…。]|\.\.\./.test(name)&&name!==uid?name:'',avatar:avatar(entry?.node)||avatar(header)};
+  // A direct room link need not have a mounted sidebar row. Only use
+  // an incoming message avatar for a one-to-one conversation.
+  const incoming=uid.startsWith('U')&&!root&&[...document.querySelectorAll('.chatroom .chat:not(.chat-reverse)')].find(n=>n.getClientRects().length&&n.querySelector('.chat-body[data-id]')&&n.querySelector('.chat-avatar img,.avatar img,img.avatar'));
+  const face=incoming&&incoming.querySelector('.chat-avatar img,.avatar img,img.avatar');
+  return {displayName:name.length<=100&&!/[…。]|\.\.\./.test(name)&&name!==uid?name:'',avatar:avatar(entry?.node)||avatar(header)||(face?avatar(face):'')};
  }
  // Only send category hints from the list, never the preview text.
  const topics=[
@@ -245,7 +249,15 @@
    reply(true);return;
   }
   if(m.action==='toggle'){open=!open;draw();reply(true);}
-  if(!open||location.pathname!==oa+'/chat/'+m.room||last!==location.pathname)return;
+  const path=location.pathname.replace(/\/$/,'');
+  if(m.action==='preview'&&path===oa+'/chat/'+m.room&&last===location.pathname){
+   const rows=scan().slice(-200);
+   reply({uid:m.room,rows,profile:profile(m.room)});return;
+  }
+  if(!open||last!==location.pathname)return;
+  if(!m.room&&(path===oa||path===oa+'/chat')&&['rooms','openVisible'].includes(m.action)){
+   if(m.action==='rooms'){reply(listPage('read'));return;}
+  }else if(path!==oa+'/chat/'+m.room)return;
   if(m.action==='contact'){reply(profile(m.room));return;}
   if(m.action==='rooms')reply(listPage(m.mode,m.offset));
   if(m.action==='select')reply(selectChat(m.key));

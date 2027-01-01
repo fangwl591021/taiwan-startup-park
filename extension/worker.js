@@ -91,10 +91,61 @@ chrome.runtime.onMessage.addListener((msg,s,reply)=>{
  if(s.id!==chrome.runtime.id||s.url!==chrome.runtime.getURL('panel.html')||!s.tab)return;
  handle(msg,s.tab.id).then(reply).catch(()=>reply({error:'連線失敗，請按更新再試。'}));return true;
 });
+// A CRM record may not be mounted in the virtual LINE list. Load only the
+// requested personal room in the same window/session, without starting a scan.
+const previews=new Map();
+async function readPersonal(tab,uid){
+ const oa='U49da51a4939ff030504d002cd688dd0b';
+ if(!tab.active||!/^U[a-f0-9]{32}$/.test(uid)||uid===oa||(await job()).id===tab.id)return {error:'無法開啟此對話'};
+ const key=Symbol();
+ previews.set(tab.id,key);
+ const current=()=>previews.get(tab.id)===key;
+ const url='https://chat.line.biz/'+oa+'/chat/'+uid;
+ let bg,owned=true;
+ const release=info=>{if(bg&&info.tabId===bg.id)owned=false;};
+ chrome.tabs.onActivated.addListener(release);
+ try{
+  const access=await request({action:'lookup',oa,room:uid});
+  if(!current())return {stale:true};
+  if(!access?.person)return {error:access?.expired?'請重新登入工作台':'此對話尚未連結可檢視的 CRM 客戶'};
+  bg=await chrome.tabs.create({windowId:tab.windowId,active:false,url});
+  const deadline=Date.now()+18000;
+  let ready=0;
+  while(current()&&owned&&Date.now()<deadline){
+   await new Promise(resolve=>setTimeout(resolve,300));
+   const state=await chrome.tabs.get(bg.id);
+   if(state.active||!owned){owned=false;return {stale:true};}
+   if(state.status!=='complete')continue;
+   if(state.url?.split(/[?#]/)[0].replace(/\/$/,'')!==url)return {error:'LINE 未開啟指定對話，請確認官方帳號與登入狀態'};
+   const data=await chrome.tabs.sendMessage(bg.id,{action:'preview',room:uid},{frameId:0}).catch(()=>null);
+   if(!current()||!owned)return {stale:true};
+   if(data?.uid!==uid||!data.rows?.length)continue;
+   if(!data.profile?.avatar&&++ready<7)continue;
+   const final=await chrome.tabs.get(bg.id);
+   if(final.url!==state.url||final.active||!owned||!current())return {stale:true};
+   return data;
+  }
+  return current()?{error:'LINE 尚未提供訊息，請確認對話是否仍可查看'}:{stale:true};
+ }finally{
+  if(current())previews.delete(tab.id);
+  if(bg&&owned){
+   const t=await chrome.tabs.get(bg.id).catch(()=>null);
+   if(t&&!t.active&&owned&&t.url?.startsWith('https://chat.line.biz/'))await chrome.tabs.remove(bg.id).catch(()=>{});
+  }
+  chrome.tabs.onActivated.removeListener(release);
+ }
+}
 async function handle(msg,id){
  const tab=await chrome.tabs.get(id),m=tab.url?.match(/^https:\/\/chat\.line\.biz\/(U49da51a4939ff030504d002cd688dd0b)\/chat\/([UCR][a-f0-9]{32})(?:[/?#]|$)/);
  const room=m?.[2]||'';
  const atList=!room&&tab.url?.split(/[?#]/)[0].replace(/\/$/,'').match(/\/U49da51a4939ff030504d002cd688dd0b(?:\/chat)?$/)&&tab.url.startsWith('https://chat.line.biz/');
+ if((atList||room)&&msg.room===room){
+  if(msg.action==='readPersonal')return readPersonal(tab,msg.uid);
+  if(msg.action==='cancelPreview'){previews.delete(id);return {ok:true};}
+  if(msg.action==='visible')return chrome.tabs.sendMessage(id,{action:'rooms',room,mode:'read'},{frameId:0});
+  if(msg.action==='openVisible'&&tab.active&&(await job()).id!==id)
+   return chrome.tabs.sendMessage(id,{action:'openVisible',room,uid:msg.uid,key:msg.key},{frameId:0});
+ }
  if(atList&&msg.action==='crmDetail'&&tab.active&&/^U[a-f0-9]{32}$/.test(msg.target))return request({action:'lookup',oa:'U49da51a4939ff030504d002cd688dd0b',room:msg.target});
  if(atList&&msg.action==='crmList'){
   return request({action:'crmList',room:'',oa:'U49da51a4939ff030504d002cd688dd0b',entries:msg.entries,query:msg.query});
@@ -124,9 +175,6 @@ async function handle(msg,id){
  if(msg.action==='crmClassify'&&tab.active&&/^U[a-f0-9]{32}$/.test(msg.target))return request({action:'crmClassify',oa:m[1],room:msg.target,entries:msg.entries});
  if(msg.action==='crmDetail'&&tab.active&&/^U[a-f0-9]{32}$/.test(msg.target))
   return request({action:'lookup',oa:m[1],room:msg.target});
- if(msg.action==='openVisible'&&tab.active&&(await job()).id!==id&&room){
-  return chrome.tabs.sendMessage(id,{action:'openVisible',room,uid:msg.uid,key:msg.key},{frameId:0});
- }
  if(msg.action==='registerListed'){
   if(!room||msg.room!==room||tab.active||(await job()).id!==id)return {error:'非背景作業'};
   const page=await chrome.tabs.sendMessage(id,{action:'rooms',room,mode:'read'},{frameId:0});
@@ -143,7 +191,6 @@ async function handle(msg,id){
   }
   return {results};
  }
- if(msg.action==='visible')return chrome.tabs.sendMessage(id,{action:'rooms',room,mode:'read'},{frameId:0});
  if(['asset','scan','older','restore','rooms','select'].includes(msg.action))return await chrome.tabs.sendMessage(id,{action:msg.action,room,message:msg.message,mode:msg.mode,key:msg.key,offset:msg.offset,profile:msg.profile},{frameId:0});
  let displayName='';
  const auto=msg.action==='autoCreate';

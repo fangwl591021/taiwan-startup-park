@@ -9,8 +9,14 @@ const marks=new Map();
 let saturate=false,cutoff=null;
 const learned=[],hints=[],vision=[],events=[],saved=[],creates=[],automatic=[];
 const syncMetrics=[];
-let slow=false,backgroundHTML='';
+let slow=false,backgroundHTML='',firstPage='';
 const server=http.createServer(async(req,res)=>{
+ if(req.method==='GET'&&req.url.endsWith('/chat/U'+'3'.repeat(32))&&backgroundHTML===firstPage){
+  res.setHeader('Content-Type','text/html; charset=utf-8');
+  return res.end(`<body><div class="chatroom"><div class="chat"><div class="chat-avatar"><img></div><div class="chat-body" data-id="remote1"><div class="chat-item">遠端借址費用？</div></div></div>
+  <div class="chat chat-reverse"><div class="chat-body" data-id="remote2"><div class="chat-item">已提供報價</div></div></div></div>
+  <script>setTimeout(()=>{const c=document.createElement('canvas');c.width=c.height=48;const p=c.getContext('2d');p.fillStyle='#6a45a1';p.fillRect(0,0,48,48);document.querySelector('img').src=c.toDataURL();},550)</script></body>`);
+ }
  if(req.method==='GET'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(backgroundHTML);return;}
  let raw='';for await(const chunk of req)raw+=chunk;
  const d=JSON.parse(raw);
@@ -63,7 +69,7 @@ try{
  const page=ctx.pages()[0];
  const errors=[];
  page.on('pageerror',e=>errors.push(e.message));
- backgroundHTML=initial;await page.goto(local+'/'+oa+'/chat/'+a);
+ firstPage=initial; backgroundHTML=initial;await page.goto(local+'/'+oa+'/chat/'+a);
  await page.waitForTimeout(900);
  const before=await page.evaluate(()=>document.body.clientWidth);
  expect(page.frames().length).toBe(1);
@@ -137,6 +143,29 @@ try{
  await el('#draft textarea').fill('private');
  await page.setViewportSize(view);
  console.log('PASS three independent columns and full height conversation');
+ await expect(el('.crm-divider')).toBeVisible();
+ await expect(el('#room-count')).toHaveText('1 / 1 間');
+ const personal=el('#rooms .room-card').filter({hasText:'公司丙'});
+ await personal.click();
+ await expect.poll(()=>ctx.pages().length,{intervals:[50,100]}).toBe(2);
+ await el('#rooms .room-card').filter({hasText:'公司甲'}).click();
+ await expect.poll(()=>ctx.pages().length).toBe(1);
+ await expect(el('#timeline')).toContainText('請核對資料');
+ await expect(el('#timeline')).not.toContainText('遠端借址費用');
+ await personal.click();
+ await expect(el('#timeline')).toContainText('遠端借址費用',{timeout:12000});
+ await expect(el('#timeline')).toContainText('已提供報價');
+ await expect(el('#timeline')).not.toContainText('請核對資料');
+ await expect.poll(()=>el('#thread-face img').evaluate(n=>n.naturalWidth)).toBe(96);
+ await expect.poll(()=>personal.locator('.face img').evaluate(n=>n.naturalWidth)).toBe(96);
+ await expect.poll(()=>ctx.pages().length).toBe(1);
+ expect(page.url()).toContain('/chat/'+a);
+ if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/remote234.png'});
+ await el('#rooms .room-card').filter({hasText:'公司甲'}).click();
+ await expect(el('#timeline')).toContainText('請核對資料');
+ await expect(el('#timeline')).not.toContainText('遠端借址費用');
+ await el('#draft textarea').fill('private');
+ console.log('PASS CRM-only UID absent from visible LINE list, delayed avatar in both locations, correct bubbles, no foreground navigation');
  await el('#go-stats').click();
  await expect(el('#totals .row')).toHaveCount(41);
  await el('[data-view=crm]').click();
