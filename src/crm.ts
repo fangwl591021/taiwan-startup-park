@@ -1,6 +1,8 @@
 import type {Actor,Env} from './types.js';
 import {stmt,uid,now,fail,digest,audit} from './shared.js';
 import {json,body,text,version,role,businessScope,requireModule} from './workspace-common.js';
+import {canManageStaff} from './employee.js';
+import {incomingCount} from './panel-line.js';
 import {listPage} from './paging.js';
 import {processInbox} from './line.js';
 type Row=Record<string,any>;
@@ -22,7 +24,10 @@ async function detail(env:Env,a:Actor,p:Row){
   FROM opportunities o JOIN staff_users u ON u.id=o.owner_id WHERE o.operator_id=? AND o.business_id=?${caseWhere} ORDER BY o.updated_at DESC LIMIT 50`,a.operator_id,p.business_id,...(a.role==='operator_sales'?[a.id]:[])).all()).results:[];
  const events=(await stmt(env,`SELECT ev.id,ev.action,ev.created_at,u.name AS actor_name FROM activity_events ev JOIN staff_users u ON u.id=ev.actor_id
   WHERE ev.operator_id=? AND (json_extract(ev.detail,'$.person_id')=?${p.business_id?' OR (ev.business_id=? AND (ev.opportunity_id IS NULL OR ev.opportunity_id IN(SELECT id FROM opportunities WHERE operator_id=?'+(a.role==='operator_sales'?' AND owner_id=?':'')+')))':''}) ORDER BY ev.created_at DESC,ev.id DESC LIMIT 50`,a.operator_id,p.id,...(p.business_id?[p.business_id,a.operator_id,...(a.role==='operator_sales'?[a.id]:[])]:[])).all()).results;
- const panelUIDs=(await stmt(env,'SELECT i.line_uid FROM crm_panel_uids i JOIN panel_links l ON l.operator_id=i.operator_id AND l.room_key=i.room_key WHERE l.operator_id=? AND l.person_id=?',a.operator_id,p.id).all()).results;
+ const admin=p.status==='active'&&await canManageStaff(env,a);
+ const panelUIDs=(await stmt(env,`SELECT customer.line_uid${admin?','+incomingCount:''} FROM (
+  SELECT i.line_uid,l.person_id pid FROM crm_panel_uids i JOIN panel_links l USING(operator_id,room_key)
+  WHERE l.operator_id=? AND l.person_id=?) customer`,a.operator_id,p.id).all()).results;
  return {...projection(p),panelUIDs,links,cases,events,identity_note:'LINE 身分以 OA／Provider 為範圍；不依姓名、電話或 Email 自動合併。'};
 }
 export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|null>{

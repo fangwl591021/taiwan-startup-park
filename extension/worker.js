@@ -150,12 +150,16 @@ async function handle(msg,id){
   if(msg.action==='openVisible'&&tab.active&&(await job()).id!==id)
    return chrome.tabs.sendMessage(id,{action:'openVisible',room,uid:msg.uid,key:msg.key},{frameId:0});
  }
- if((atList||room)&&tab.active&&msg.room===room&&['lineInbox','lineMatches','linePreview'].includes(msg.action)){
-  const target=msg.action==='lineMatches'?msg.target:room;
-  if(msg.action==='lineMatches'&&!/^U[a-f0-9]{32}$/.test(target))return {stale:true};
+ if((atList||room)&&msg.room===room&&['lineThread','linePreview','lineContent'].includes(msg.action)){
+  const target=msg.target;
+  const linking=msg.action==='lineThread'&&msg.entries?.linkOnly===true;
+  if(!/^U[a-f0-9]{32}$/.test(target)||(!tab.active&&!(linking&&room===target&&(await job()).id===id)))return {stale:true};
   const result=await request({action:msg.action,oa:'U49da51a4939ff030504d002cd688dd0b',room:target,entries:msg.entries});
   const current=await chrome.tabs.get(id);
-  return current.active&&current.url===tab.url?result:{stale:true};
+  return (current.active||linking)&&current.url===tab.url?result:{stale:true};
+ }
+ if(room&&tab.active&&msg.room===room&&msg.action==='localMedia'){
+  return chrome.tabs.sendMessage(id,{action:'localMedia',room,message:msg.message},{frameId:0});
  }
  if((atList||room)&&msg.action==='overview'&&tab.active)return request({action:'overview',room:'',oa:'U49da51a4939ff030504d002cd688dd0b'});
  if(atList&&['library','insights'].includes(msg.action))return request({action:msg.action,room:'',oa:'U49da51a4939ff030504d002cd688dd0b'});
@@ -224,8 +228,16 @@ async function handle(msg,id){
 }
 async function request(body){
  const vision=body.action==='vision';
- const res=await fetch(site+'/api/staff-panel-session',{method:'POST',headers:{...(vision?{'X-TSP-Document':'1'}:{}),'Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify(body),cache:'no-store',credentials:'include',redirect:'error',signal:AbortSignal.timeout(vision?50000:['hint','learn'].includes(body.action)?24000:15000)});
+ const res=await fetch(site+'/api/staff-panel-session',{method:'POST',headers:{...(vision?{'X-TSP-Document':'1'}:{}),'Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify(body),cache:'no-store',credentials:'include',redirect:'error',signal:AbortSignal.timeout(vision||body.action==='lineContent'?50000:['hint','learn'].includes(body.action)?24000:15000)});
  if(res.status===401)return {expired:true};
+ if(body.action==='lineContent'){
+  if(!res.ok)return {fallback:res.status===410,error:res.status===413?'原檔超過 32 MB，請至 LINE 開啟。':'LINE 未提供原檔，可能已收回或過期。'};
+  const bytes=new Uint8Array(await res.arrayBuffer());
+  if(!bytes.length||bytes.length>33554432)return {error:'請至 LINE 開啟原檔。'};
+  let payload='';
+  for(let i=0;i<bytes.length;i+=49152)payload+=btoa(String.fromCharCode(...bytes.subarray(i,i+49152)));
+  return {id:body.entries,mime:res.headers.get('content-type'),payload};
+ }
  const data=await res.json();
  return res.ok?data:{error:data.error||'未能取得資料'};
 }

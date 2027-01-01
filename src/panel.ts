@@ -1,4 +1,4 @@
-import {panelLine} from './panel-line.js';
+import {panelLine,incomingCount} from './panel-line.js';
 import {panelOverview} from './panel-overview.js';
 import {campaigns} from './campaigns.js';
 import {checkpoint,scanState,coverage} from './scan-policy.js';
@@ -25,11 +25,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
  const s=scope(a);
  await requireModule(env,a,'crm');
  if(d.action==='me')return json({name:a.name,admin});
- if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||(!(session&&['crmList','library','insights','overview','crmSyncStatus','lineInbox','linePreview'].includes(String(d.action))&&d.room==='')&&!/^[UCR][a-f0-9]{32}$/.test(d.room)))fail(403,'請選擇台灣創業園聊天室');
- if(d.action==='lineInbox'||d.action==='lineMatches'||d.action==='linePreview'){
-  if(!admin||!session)fail(403,'限平台總管理員檢視已驗簽來訊');
-  return panelLine(env,a,d.action,d.room,d.entries);
- }
+ if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||(!(session&&['crmList','library','insights','overview','crmSyncStatus'].includes(String(d.action))&&d.room==='')&&!/^[UCR][a-f0-9]{32}$/.test(d.room)))fail(403,'請選擇台灣創業園聊天室');
  if(d.action==='crmSyncStatus'){
   if(!admin||!session)fail(403,'限總管理員');
   const data=d.entries as Row;
@@ -109,7 +105,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
   }
   if(campaign)return campaigns(env,a,d,base,args);
   const total=await stmt(env,base+'SELECT COUNT(*) n FROM clients',...args).first<Row>();
-  const items=await stmt(env,base+'SELECT * FROM clients ORDER BY created_at DESC,line_uid LIMIT 25 OFFSET ?',...args,offset).all();
+  const items=await stmt(env,base+`SELECT customer.*${admin?','+incomingCount:'' } FROM (SELECT * FROM clients ORDER BY created_at DESC,line_uid LIMIT 25 OFFSET ?) customer ORDER BY created_at DESC,line_uid`,...args,offset).all();
   await audit(env,a,null,null,'panel_crm_list',{offset,count:items.results.length,filtered:!!q}).run();
   return json({total:total?.n||0,items:items.results});
  }
@@ -171,6 +167,12 @@ export async function panelRoute(req:Request,env:Env,session=false){
  const manual=await stmt(env,'SELECT person_id FROM panel_links WHERE operator_id=? AND room_key=?',op,key).first<Row>();
  const id=official?.person_id||manual?.person_id;
  const personal=d.room.startsWith('U')&&d.room!==d.oa;
+ if(d.action==='lineThread'||d.action==='lineContent'||d.action==='linePreview'){
+  if(!admin||!session)fail(403,'限平台總管理員檢視已驗簽來訊');
+  if(!personal)fail(400,'請指定個人對話');
+  if(official&&manual&&official.person_id!==manual.person_id)fail(409,'客戶對應不一致');
+  return panelLine(env,a,d.action,key,d.room,d.entries);
+ }
  if(d.action==='crmClassify'){
   if(!admin||!session||!personal||!id||(official&&manual&&official.person_id!==manual.person_id))fail(403,'無法管理此客戶');
   const input=d.entries as Row;

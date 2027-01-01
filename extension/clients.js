@@ -7,6 +7,7 @@ function clearMarketing(){
 }
 const drawer=$('#client-drawer');
 function closeClient(){
+ releaseClientMedia();
  detailRev++;
  drawer.close();
  $('#crm-info').replaceChildren();
@@ -32,6 +33,7 @@ function showSignals(box,signals=[]){
  line(box,'small','僅供內部核對，不代表成交或同意行銷。');
 }
 async function showClient(c){
+ releaseClientMedia();
  const ticket=++detailRev,box=$('#crm-info');
  for(const b of $('#crm-list').children)b.setAttribute('aria-pressed',String(b.dataset.uid===c.line_uid));
  box.textContent='正在取得客戶資料…';
@@ -65,6 +67,7 @@ async function showClient(c){
   };
  }
  line(box,'p',c.blocked?'拒絕聯絡':c.allowed?'已記錄行銷同意':'未開放行銷聯絡');
+ if(data.admin)showClientThread(box,c.line_uid,ticket);
  showSignals(box,data.signals);
  line(box,'h3','借址與租約');
  if(!data.contracts?.length)line(box,'small','沒有可檢視的租約');
@@ -104,7 +107,8 @@ async function loadClients(page=clientPage){
   const icon=line(name,'i','');icon.className='face';icon.setAttribute('aria-hidden','true');
   drawAvatar(icon,{name:c.name,avatar:threads.get(c.line_uid)?.avatar||directory.get(c.line_uid)?.avatar});
   line(name,'span',c.name);
-  line(b,'small','…'+c.line_uid.slice(-6));
+  const uid=line(b,'small','…'+c.line_uid.slice(-6));
+  if(c.line_incoming)line(uid,'span','來訊 '+c.line_incoming+' 則').className='incoming-count';
   line(b,'span',c.assigned||'未指派');
   line(b,'span',c.outcome||'未建案').className='stage';
   const tags=JSON.parse(c.labels||'[]').join('　/　')||'—';

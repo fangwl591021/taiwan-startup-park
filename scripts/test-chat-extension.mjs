@@ -9,6 +9,13 @@ const marks=new Map();
 let saturate=false,cutoff=null;
 const learned=[],hints=[],vision=[],events=[],saved=[],creates=[],automatic=[];
 const syncMetrics=[];
+// One second of synthetic VP9 frames, independent of headless tab throttling.
+const playableVideo=fs.readFileSync('tests/fixtures/line-media.webm');
+const speech=Buffer.alloc(44+16000);
+speech.write('RIFF');speech.writeUInt32LE(speech.length-8,4);speech.write('WAVEfmt ',8);
+speech.writeUInt32LE(16,16);speech.writeUInt16LE(1,20);speech.writeUInt16LE(1,22);
+speech.writeUInt32LE(8000,24);speech.writeUInt32LE(16000,28);speech.writeUInt16LE(2,32);
+speech.writeUInt16LE(16,34);speech.write('data',36);speech.writeUInt32LE(speech.length-44,40);
 let overviewOffline=false,slow=false,backgroundHTML='',firstPage='';
 const server=http.createServer(async(req,res)=>{
  if(req.method==='GET'&&req.url.endsWith('/chat/U'+'3'.repeat(32))&&backgroundHTML===firstPage){
@@ -22,16 +29,26 @@ const server=http.createServer(async(req,res)=>{
  const d=JSON.parse(raw);
  if(req.headers.cookie!=='staff=fixture'){res.writeHead(401);res.end('{}');return;}
  events.push([req.headers.origin,d.action||'login',req.url]);
- if(d.action==='lineMatches'){
-  const items=[
+ if(d.action==='lineThread'){
+  const items=d.room===a?[{id:'223456789012345670',text:'公司甲的來訊',at:1798787746000}]:
+   d.room==='U'+'9'.repeat(32)&&d.entries.ids.includes('123456789012345671')?[
    {id:'123456789012345671',text:'https://example.test/API-unique'},
    {id:'123456789012345672',removed:true},
-   {id:'123456789012345673',detail:{type:'image'}}
-  ].filter(x=>d.entries.includes(x.id));
-  return res.end(JSON.stringify({items:[...items,{id:'123456789012345690',text:'不應該出現的其他客戶'}]}));
+   {id:'123456789012345673',detail:{type:'image'}},
+   {id:'123456789012345674',detail:{type:'file',fileName:'測試.docx',fileSize:2048}},
+   {id:'123456789012345675',detail:{type:'audio',duration:73000}},
+   {id:'123456789012345676',detail:{type:'video',duration:78000}},
+   {id:'123456789012345677',detail:{type:'sticker',stickerId:'102'}},
+   {id:'123456789012345678',text:'測試原文 <b>測試</b>'},
+   {id:'123456789012345679',text:'https://media.nownews.com/test.webp?x=2'}
+  ].map((m,i)=>({...m,at:1798787746000+i})):[];
+  return res.end(JSON.stringify({room:d.room,linked:!!items.length,items:d.entries.linkOnly?[]:items}));
+ }
+ if(d.action==='lineContent'){
+  res.setHeader('content-type',d.entries.endsWith('5')?'audio/wav':d.entries.endsWith('6')?'video/webm':'application/octet-stream');
+  return res.end(d.entries.endsWith('5')?speech:d.entries.endsWith('6')?playableVideo:'test-fixture');
  }
  if(d.action==='linePreview')return res.end(JSON.stringify({id:d.entries,thumb:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4AWNgAAAAAgABc3UBGAAAAABJRU5ErkJggg=='}));
- if(d.action==='lineInbox')return res.end(JSON.stringify({items:[{id:'123456789012345671',at:1798787746000,text:'測試原文 <b>測試</b>'},{id:'123456789012345670',at:1798787746001,detail:{type:'file',fileName:'測試.docx'}}]}));
  if(d.action==='me')return res.end('{"admin":true}');
  if(d.action==='crmSyncStatus'){syncMetrics.push(d.entries);return res.end('{"ok":true}');}
  if(d.action==='signals')return res.end('{"ok":true,"added":1}');
@@ -43,7 +60,7 @@ const server=http.createServer(async(req,res)=>{
    tags:[['source','廣告',40],['need','借址登記',39],['need','公司設立',31],['source','社群',25],['need','續約',15],['source','轉介',11],['need','詢價',7],['source','自然搜尋',3]].map(([kind,value,n])=>({kind,value,n}))}));
  }
  if(d.action==='insights')return res.end('{"summary":[{"stage":"成交","n":1}],"factors":[{"stage":"成交","value":"據點便利","n":1}],"risks":[{"name":"公司甲","value":"客服疑似引導私聯"}]}');
- if(['crmList','audience'].includes(d.action))return res.end(JSON.stringify({total:2,eligible:1,options:[{tag:'借址'}],items:[{name:'公司甲',line_uid:a,labels:'["借址"]',allowed:1},{name:'公司丙',line_uid:'U'+'3'.repeat(32),blocked:1}]}));
+ if(['crmList','audience'].includes(d.action))return res.end(JSON.stringify({total:2,eligible:1,options:[{tag:'借址'}],items:[{name:'公司甲',line_uid:a,line_incoming:1,labels:'["借址"]',allowed:1},{name:'公司丙',line_uid:'U'+'3'.repeat(32),blocked:1}]}));
  if(d.action==='learn'){
   learned.push(d);
   return res.end(JSON.stringify({state:'ready',question:'【流程案例】借址流程',answer:'1. 核對資料\n待核對：文件是否齊備',approved:false}));
@@ -65,7 +82,7 @@ const server=http.createServer(async(req,res)=>{
  if(d.action==='library')return res.end(JSON.stringify({policy:{cursor:marks.get(d.room),cutoff},coverage:[{category:'續約與解約',n:0}],labels:['測試客服',...Array.from({length:39},(_,i)=>'員工'+i)],cases:[],counts:[],total:0}));
  if(d.action==='history'){saved.push(...d.entries);return res.end('{"ok":true}');}
  if(slow&&d.room===a)await new Promise(resolve=>setTimeout(resolve,1200));
- res.end(JSON.stringify(d.action?{person:{name:d.room===a?'公司甲':'群組乙'},contracts:[],cases:[]}:{token:'fixture',name:'測試人員'}));
+ res.end(JSON.stringify(d.action?{admin:true,person:{name:d.room===a?'公司甲':'群組乙'},contracts:[],cases:[]}:{token:'fixture',name:'測試人員'}));
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 let ctx;
@@ -83,6 +100,7 @@ try{
  ctx=await chromium.launchPersistentContext('',{headless:true,...(process.env.TSP_CHROMIUM?{executablePath:process.env.TSP_CHROMIUM}:{channel:'chromium'}),args:['--disable-extensions-except='+dir,'--load-extension='+dir]});
  await ctx.addCookies([{name:'staff',value:'fixture',url:'http://127.0.0.1:'+server.address().port+'/',sameSite:'Strict',httpOnly:true}]);
  const initial='<body><a href="/'+oa+'/chat/'+a+'">公司甲</a><div class="chatroom"><div class="chat-body" data-id="1" data-sender-role="customer"><div class="chat-item">登記流程 0912345678</div></div><div class="chat chat-reverse"><div class="chat-content"><div class="chat-header"><span>測試客服</span></div><div class="chat-body" data-id="2"><div class="chat-item">請核對資料</div></div></div></div></div><script>const room=document.querySelector(".chatroom");room.addEventListener("scroll",()=>{room.insertAdjacentHTML("afterbegin",`<div class="chat-body" data-id="3" data-sender-role="customer"><div class="chat-item">費用？</div></div><div class="chat-body" data-id="4" data-sender-role="agent"><span class="chat-name">測試客服</span><div class="chat-item">依據點</div></div>`)},{once:true})</script></body>';
+ await ctx.route(/^https:\/\/(media\.nownews\.com|stickershop\.line-scdn\.net)\//,route=>route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4AWNgAAAAAgABc3UBGAAAAABJRU5ErkJggg==','base64')}));
  const page=ctx.pages()[0];
  const errors=[];
  page.on('pageerror',e=>errors.push(e.message));
@@ -140,7 +158,8 @@ try{
  await expect(el('#expand')).toHaveText('縮小');
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(view.width);
  await expect(el('#desk')).toBeVisible();
- await expect(el('#timeline .bubble')).toHaveCount(5);
+ await expect(el('#timeline .bubble')).toHaveCount(6);
+ await expect(el('#timeline .bubble').filter({hasText:'公司甲的來訊'})).toHaveCount(1);
  const checkLayout=async()=>{
   const rect=await frame().evaluate(()=>['#desk aside','#timeline','#desk-draft','#guidance','#draft textarea','#analysis'].map(s=>document.querySelector(s).getBoundingClientRect().toJSON()));
   const [left,chat,right,guide,draft,analysis]=rect;
@@ -188,6 +207,7 @@ try{
  await el('[data-view=crm]').click();
  await expect(el('#crm-list button')).toHaveCount(2);
  await expect(el('#client-drawer')).not.toBeVisible();
+ await expect(el('#crm-list .incoming-count')).toHaveText('來訊 1 則');
  await expect(el('#crm-list strong').first()).toHaveCSS('color','rgb(255, 255, 255)');
  await expect(el('#crm-list strong').first()).toHaveCSS('background-color','rgb(8, 116, 81)');
  await expect(el('#crm-list .face img').last()).toHaveJSProperty('naturalWidth',96);
@@ -195,10 +215,12 @@ try{
  await el('#crm-list button').first().click();
  await expect(el('#crm-info')).toContainText('借址');
  await expect(el('#client-drawer')).toBeVisible();
+ await expect(el('#crm-info .crm-thread')).toContainText('公司甲的來訊');
  await expect.poll(()=>el('#client-drawer').evaluate(n=>Math.round(n.getBoundingClientRect().right)===innerWidth)).toBe(true);
  await el('#drawer-close').click();
  await expect(el('#client-drawer')).not.toBeVisible();
  await el('#crm-list button').last().click();
+ await expect(el('#crm-info .crm-thread')).not.toContainText('公司甲的來訊');
  await el('#drawer-close').press('Escape');
  await expect(el('#client-drawer')).not.toBeVisible();
  await el('[data-view=all]').click();
@@ -278,7 +300,7 @@ try{
  await expect(el('#customer')).toContainText('公司甲');
  await expect(el('#signatures')).not.toContainText('測試客服');
  expect(ctx.pages().length).toBe(1);
- expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn','signals','crmList','insights','overview','campaigns','audience'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
+ expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn','signals','crmList','insights','overview','campaigns','audience','lineThread','linePreview','lineContent'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
  expect(ctx.pages().length).toBe(1);
  await el('#close').click();
  await expect.poll(()=>!!frame()).toBe(false);
@@ -506,33 +528,57 @@ try{
   add('link101','<a href="https://example.test/secret">https://example.test/visible</a>');
  });
  await expect(el('#timeline')).toContainText('https://example.test/visible',{timeout:9000});
- await expect(el('#rooms .picked p')).toContainText('https://example.test/visible');
+ await expect(el('#rooms .picked p')).toContainText('media.nownews.com');
  await expect(el('#timeline')).toContainText('未接來電');
  await expect(el('#timeline')).toContainText('試算表.xlsx');
  await expect(el('#timeline')).toContainText('😊');
  await expect(el('#timeline')).toContainText('https://example.test/API-unique');
  await expect(el('#timeline')).toContainText('訊息已收回');
- await expect(el('#timeline img[alt="LINE 預覽"]')).toHaveCount(1);
+ await expect(el('#timeline img[alt="LINE 預覽"]')).toHaveCount(2);
+ await expect(el('#timeline img[alt="連結圖片"]')).toHaveJSProperty('naturalWidth',1);
+ await expect(el('#timeline img[alt="貼圖"]').last()).toHaveJSProperty('naturalWidth',1);
+ await expect(el('#timeline')).toContainText('測試原文 <b>測試</b>');
+ await expect(el('#timeline .bubble b')).toHaveCount(0);
+ await expect(el('#timeline')).toContainText('測試.docx');
+ await expect(el('#timeline')).toContainText('語音 · 1:13');
+ await expect(el('#timeline')).toContainText('影片 · 1:18');
+ await expect(el('#timeline .bubble').filter({hasText:'API-unique'})).toHaveCount(1);
+ await expect(el('#timeline')).not.toContainText('公司甲的來訊');
+ const attached=el('#timeline .bubble').filter({hasText:'測試.docx'});
+ const downloaded=page.waitForEvent('download',{timeout:5000});
+ await attached.getByText('下載附件',{exact:true}).click();
+ const savedFile=await downloaded;
+ expect(savedFile.suggestedFilename()).toBe('測試.docx');
+ expect(fs.readFileSync(await savedFile.path(),'utf8')).toBe('test-fixture');
+ await expect(attached.locator('a[download]')).toHaveAttribute('download','測試.docx');
+ for(const [name,control] of [['語音 · 1:13','載入語音'],['影片 · 1:18','載入影片']]){
+  const media=el('#timeline .bubble').filter({hasText:name});
+  await media.getByText(control,{exact:true}).click();
+  await expect(media.locator('a[download]')).toHaveAttribute('href',/^blob:/);
+  const player=media.locator('video,audio');
+  await expect(player).toHaveCount(1);
+  await player.evaluate(async p=>{p.muted=true;await p.play();});
+  await expect.poll(()=>player.evaluate(p=>p.currentTime)).toBeGreaterThan(0);
+  await player.evaluate(p=>p.pause());
+ }
  expect(await el('#timeline').textContent()).toContain('請看\n這裡');
  expect(await el('#timeline').textContent()).not.toMatch(/〔非文字訊息〕|引用舊對話|隱藏內容|已撤回的測試|不應該出現的其他客戶|example.test\/secret/);
  await page.evaluate(()=>document.querySelector('[data-id=lazy101] .chat-item').textContent='稍後載入的內容');
  await expect(el('#timeline')).toContainText('稍後載入的內容',{timeout:8000});
  await expect(el('#timeline')).not.toContainText('LINE 尚未載入內容');
  expect(JSON.stringify([hints,saved,learned])).not.toMatch(/example.test|試算表.xlsx|API-unique/);
- if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/faithful2151.png'});
+ if(process.env.TSP_PREVIEW){
+  await el('#timeline video').scrollIntoViewIfNeeded();
+  await page.screenshot({path:'reports/faithful216.png'});
+ }
  const removedAfterSwitch=await frame().evaluate(()=>{
   const id=selected,msg=threads.get(id).messages.find(v=>v.id==='123456789012345672');
   resetLineView();
   return [displayText(msg,id),msg.display,msg.text,displayText({...msg,media:null,display:'其他對話',text:'其他對話'},'U'+'6'.repeat(32))];
  });
  expect(removedAfterSwitch).toEqual(['訊息已收回','','','其他對話']);
- await el('#line-inbox').click();
- await expect(el('.line-inbox')).toContainText('測試原文 <b>測試</b>');
- await expect(el('.line-inbox')).toContainText('測試.docx');
- await expect(el('.line-inbox article b')).toHaveCount(0);
- await el('.line-inbox button').first().click();
- await expect(el('.line-inbox')).toHaveCount(0);
- console.log('PASS link-only messages, inline emoji, attachment labels, late text, admin API inbox, exact message IDs and unsends');
+ await expect(el('#line-inbox,.line-inbox')).toHaveCount(0);
+ console.log('PASS per-room LINE messages in CRM and chat, deduplication, files, audio, video, links, stickers, previews and unsends');
  await expect(el('#thread-name')).toHaveText('待載入測試客戶');
  await expect(el('#timeline')).not.toContainText('回覆 1');
  await el('#expand').click();
