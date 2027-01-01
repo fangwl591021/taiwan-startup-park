@@ -160,6 +160,11 @@ test('floating assistant reuses a staff session and separates case review from p
  assert.equal((await post({...signals,room:'C'+'1'.repeat(32)})).status,403);
  assert.equal((await (await post({action:'crmList',query:'0912345678'})).json()).total,1);
  await post({...signals,entries:[{kind:'risk',value:'客服疑似引導私聯',id:'r1'},{kind:'negative',value:'據點不符',id:'r2'}]});
+ const metric={action:'crmSyncStatus',entries:{state:'running',run:123,found:5,checked:2,secret:'must-drop'}};
+ assert.equal((await post(metric)).status,200);
+ const summaryRow=JSON.parse(db.sqlite.prepare("SELECT detail FROM activity_events WHERE action='crm_sync_status'").get().detail);
+ assert.equal(summaryRow.checked,2);assert.equal(summaryRow.secret,undefined);
+ assert.equal((await post({...metric,entries:{state:'running',checked:'invalid'}})).status,400);
  const crmStats=await (await post({action:'insights'})).json();
  assert.equal(crmStats.risks[0].line_uid,newRoom);
  assert.ok(crmStats.summary.some(v=>v.stage==='未建案'));
@@ -302,6 +307,7 @@ test('floating assistant reuses a staff session and separates case review from p
  assert.equal((await (await post(learn)).json()).cached,true);
  db.sqlite.exec('UPDATE platform_admin_grants SET active=0');
  assert.equal((await post(mark)).status,403);
+ assert.equal((await post(metric)).status,403);
  assert.equal((await post(audience)).status,403);
  assert.equal((await post(signals)).status,403);
  assert.equal((await post(hint)).status,200);

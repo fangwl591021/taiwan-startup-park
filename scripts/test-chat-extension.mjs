@@ -8,6 +8,7 @@ const oa='U49da51a4939ff030504d002cd688dd0b',a='U'+'1'.repeat(32),b='C'+'2'.repe
 const marks=new Map();
 let saturate=false,cutoff=null;
 const learned=[],hints=[],vision=[],events=[],saved=[],creates=[],automatic=[];
+const syncMetrics=[];
 let slow=false,backgroundHTML='';
 const server=http.createServer(async(req,res)=>{
  if(req.method==='GET'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(backgroundHTML);return;}
@@ -15,6 +16,7 @@ const server=http.createServer(async(req,res)=>{
  const d=JSON.parse(raw);
  if(req.headers.cookie!=='staff=fixture'){res.writeHead(401);res.end('{}');return;}
  events.push([req.headers.origin,d.action||'login',req.url]);
+ if(d.action==='crmSyncStatus'){syncMetrics.push(d.entries);return res.end('{"ok":true}');}
  if(d.action==='signals')return res.end('{"ok":true,"added":1}');
  if(d.action==='campaigns')return res.end('{"items":[],"enabled":false}');
  if(d.action==='insights')return res.end('{"summary":[{"stage":"成交","n":1}],"factors":[{"stage":"成交","value":"據點便利","n":1}],"risks":[{"name":"公司甲","value":"客服疑似引導私聯"}]}');
@@ -359,6 +361,19 @@ try{
  await expect(el('#timeline')).not.toContainText('回覆 1');
  await el('#expand').click();
  console.log('PASS select unscanned customer in same page');
+ await el('#expand').click();
+ await el('#home').click();
+ await el('[data-view=crm]').click();
+ const beforeCRM=automatic.length;
+ await frame().evaluate(()=>{polling=true;setTimeout(()=>{polling=false;},1000);});
+ await el('#crm-sync').click();
+ await expect(el('#crm-progress')).toContainText('CRM 同步結束',{timeout:55000});
+ expect(new Set(automatic.slice(beforeCRM).map(d=>d.room))).toEqual(new Set([a,third]));
+ await el('#expand').click();
+ await expect.poll(()=>syncMetrics.at(-1)?.state).toBe('completed');
+ expect(syncMetrics.at(-1).checked).toBe(2);
+ expect(syncMetrics[0].state).toBe('started');
+ console.log('PASS CRM sync click while polling, all personal rooms, no groups');
  // Interrupt pending history reads with synchronous and asynchronous invalidation.
  for(const kind of ['throw','reject']){
   await frame().evaluate(kind=>{

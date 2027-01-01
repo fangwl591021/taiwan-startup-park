@@ -208,6 +208,7 @@ async function batchRun(){
  $('#batch').textContent=$('#batch-main').textContent='停止掃描';
  let reason='',added=0,existing=0,missing=0,failed=0;
  const registered=new Set();
+ const progress=state=>runner&&crmOnly?send({action:'report',progress:{state,found:directory.size,checked:registered.size,added,existing,failed,missing,errors:errors.size,signals:signalCount,signalFailures}}).catch(()=>null):null;
  const totals=()=> ' · CRM 新增 '+added+'、已有 '+existing+'、待補名稱 '+missing+'、失敗 '+failed+' · 新線索 '+signalCount+'、線索未完成 '+signalFailures;
  try{
   for await(const chunk of discover()){
@@ -249,6 +250,7 @@ async function batchRun(){
    if(!library&&!stopBatch&&room===target)throw Error('工作階段已失效');
    }
    if(stopBatch||disposed)break;
+   if(crmOnly)await progress('running');
    tell(currentBatch+'已分析 '+visited.size+' 間 · 未完成 '+errors.size+totals()+historySummary());
   }
  }catch(e){reason=e.message||'掃描中斷';}
@@ -261,23 +263,36 @@ async function batchRun(){
   }catch{}
   batch=false;cancelled=false;
   $('#batch').textContent=$('#batch-main').textContent='繼續背景掃描';
+  if(crmOnly)await progress(stopBatch||reason?'stopped':!directory.size||failed||errors.size||signalFailures?'partial':'completed');
   tell((stopBatch?'已停止':reason||(crmOnly?'CRM 同步結束':incremental?'增量更新結束':'本輪結束'))+(crmOnly?' · 清單 '+directory.size+' 間':' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 略過分析 '+unchanged)+' · 未完成 '+errors.size+totals()+historySummary());
   if(room&&!runner){await refreshLibrary(generation);void load('lookup');if(restored&&!rows.size)void scan();}
   renderList();renderThread();
  }
 }
 let lastClientsRefresh=0,runner=false,remoteRunning=false,startedRunner=false,lastReport='',polling=false,reportRun=0,reportSeq=0;
+let startError='';
 async function reportStatus(command='status',manual=false,only=false){
+ if(command==='start'){
+  startError='';
+  const since=Date.now();
+  while(polling&&!disposed&&Date.now()-since<16000)await pause(100);
+  if(polling||!room||!library){startError=polling?'進度查詢逾時，請重新點同步':'請先選取 LINE 對話並確認管理員登入';tell(startError);return;}
+ }
  if(disposed||runner||!room||!library||polling)return;
  polling=true;
  const rev=generation;
  try{
   const info=await send({action:command,room,manual,crmOnly:only});
-  if(disposed||rev!==generation||!info)return;
+  if(disposed||rev!==generation)return;
+  if(!info||info.error||info.stale||command==='start'&&!info.running){
+   startError=info?.error||info?.note||'無法啟動或讀取背景作業，請確認 LINE 對話及登入狀態';
+   tell(startError);return;
+  }
+  if(info.running)startError='';
   remoteRunning=!!info.running;
   $('#crm-sync').textContent=remoteRunning?'停止背景作業':'同步全部個人聊天室';
   $('#crm-sync').hidden=!library;
-  tell(info.note||(library?.policy?.cutoff?'已達飽和，只學習新對話':'背景掃描尚未啟動'));
+  tell(startError||info.note||(library?.policy?.cutoff?'已達飽和，只學習新對話':'背景掃描尚未啟動'));
   $('#batch').textContent=$('#batch-main').textContent=remoteRunning?'停止背景掃描':library?.policy?.cutoff?'更新新對話':'繼續背景掃描';
   const change=info.run+'|'+info.running+'|'+(info.version||0);
   if(remoteRunning&&full&&view==='crm'&&Date.now()-lastClientsRefresh>20000&&clientPage===0&&!$('#crm-search input').value&&!$('#crm-info').contains(document.activeElement)&&!$('#crm-info details[open]')){

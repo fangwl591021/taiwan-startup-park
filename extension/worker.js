@@ -6,7 +6,13 @@ let lock=Promise.resolve(),transcripts=new Map(),listing=new Map(),sequence=0;
 function serial(fn){
  const pending=lock.then(fn,fn);lock=pending.catch(()=>{});return pending;
 }
+async function track(j,state){
+ if(!j.crmOnly||!j.originRoom)return;
+ const entries={...j.counts,run:j.run,state};
+ await request({action:'crmSyncStatus',room:j.originRoom,oa:'U49da51a4939ff030504d002cd688dd0b',entries}).catch(()=>null);
+}
 async function finish(j,note){
+ await track(j,j.terminal||'stopped');
  const id=j.id;
  await storeJob({note,running:false,run:j.run,version:sequence});
  if(id){
@@ -16,6 +22,7 @@ async function finish(j,note){
 }
 chrome.tabs.onRemoved.addListener(id=>serial(async()=>{
  const j=await job();
+ if(j.id===id)await track(j,"stopped");
  if(j.id===id)await storeJob({running:false,run:j.run,note:'背景分頁已關閉，掃描停止'});
 }));
 chrome.tabs.onActivated.addListener(({tabId})=>serial(async()=>{
@@ -38,8 +45,9 @@ async function control(msg,tab,room){
   const url=new URL(tab.url);
   url.hash='';url.search='';
   const bg=await chrome.tabs.create({windowId:tab.windowId,active:false,url:url.href});
-  const state={crmOnly:!!msg.crmOnly,id:bg.id,run:Date.now(),running:true,note:'正在載入背景聊天室…'};
+  const state={originRoom:room,crmOnly:!!msg.crmOnly,id:bg.id,run:Date.now(),running:true,note:'正在載入背景聊天室…'};
   transcripts.clear();listing.clear();sequence=0;await storeJob(state);
+  await track(state,'started');
   await chrome.tabs.sendMessage(bg.id,{action:'runner'},{frameId:0}).catch(()=>{});
   return state;
  }
@@ -47,6 +55,13 @@ async function control(msg,tab,room){
   await finish(j,'背景掃描已停止');return job();
  }
  if(msg.action==='report'&&j.id===tab.id){
+  if(msg.progress&&j.crmOnly){
+   const {state,...counts}=msg.progress;
+   j.counts=counts;
+   if(state!=='running')j.terminal=state;
+   await storeJob(j);
+   if(!j.terminal)await track(j,'running');
+  }
   if(Array.isArray(msg.list)){
    for(const item of msg.list){
     if(!item.key)continue;

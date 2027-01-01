@@ -96,7 +96,11 @@ $('#crm-refresh').onclick=()=>loadClients();
 $('#crm-sync').onclick=async()=>{
  if(remoteRunning)return toggleBatch();
  countdown=false;automatic=true;
- await reportStatus('start',true,true);
+ const button=$('#crm-sync');
+ button.disabled=true;
+ tell('正在啟動 CRM 同步…');
+ try{await reportStatus('start',true,true);}
+ finally{button.disabled=false;}
 };
 
 let statsSeq=0,adSeq=0;

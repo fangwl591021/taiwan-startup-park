@@ -24,6 +24,19 @@ export async function panelRoute(req:Request,env:Env,session=false){
  await requireModule(env,a,'crm');
  if(d.action==='me')return json({name:a.name,admin});
  if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||!/^[UCR][a-f0-9]{32}$/.test(d.room))fail(403,'請選擇台灣創業園聊天室');
+ if(d.action==='crmSyncStatus'){
+  if(!admin||!session)fail(403,'限總管理員');
+  const data=d.entries as Row;
+  if(!data||!['started','running','completed','partial','stopped'].includes(data.state))fail(400,'無效同步狀態');
+  const detail:Row={state:data.state};
+  for(const k of ['run','found','checked','added','existing','failed','missing','errors','signals','signalFailures']){
+   const n=data[k]??0;
+   if(!Number.isSafeInteger(n)||n<0)fail(400,'無效同步數量');
+   detail[k]=n;
+  }
+  await audit(env,a,null,null,'crm_sync_status',detail).run();
+  return json({ok:true});
+ }
  const key=await digest(d.oa+'|'+d.room);
  const campaign=['campaigns','audience','campaignSave','campaignApprove','campaignReview','campaignSend'].includes(String(d.action));
  if(campaign&&!admin)fail(403,'僅限總管理員');
