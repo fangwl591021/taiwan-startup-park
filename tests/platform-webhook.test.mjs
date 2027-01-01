@@ -55,6 +55,19 @@ test('platform events are durable, idempotent, honor unsends and isolated from e
  assert(!db.sqlite.prepare("SELECT 1 FROM platform_line_events WHERE event_id='bad'").get());
  assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM line_outbox').get().n,0);
 });
+test('signed group events use their conversation identifier independently of the sender',async t=>{
+ const {db,post}=await fixture(t);
+ const c='C'+'a'.repeat(32),r='R'+'a'.repeat(32);
+ const inputs=[{type:'group',groupId:c},{type:'room',roomId:r},{type:'group',groupId:r},{type:'user',groupId:c},{type:'room',roomId:user},{type:'group'}];
+ const events=inputs.map((s,i)=>({...message('chat'+i,'mid'+i),source:{...s,userId:user}}));
+ assert.equal((await post(events,{signature:'invalid'})).status,401);
+ assert.equal((await post(events)).status,200);
+ assert.equal((await post(events)).status,200);
+ const stored=db.sqlite.prepare('SELECT group_uid,user_id FROM platform_line_events ORDER BY event_id').all();
+ assert.deepEqual(stored.map(x=>x.group_uid),[c,r,null,null,null,null]);
+ assert.ok(stored.every(x=>x.user_id===user));
+ assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM line_outbox').get().n,0);
+});
 test('configuration races and persistence failures never acknowledge or discard a platform event',async t=>{
  const{db,env,post}=await fixture(t);const batch=db.batch.bind(db);let change=true;
  db.batch=async statements=>{if(change){change=false;db.sqlite.prepare('UPDATE platform_line_account SET version=version+1 WHERE id=1').run();}return batch(statements);};

@@ -1,4 +1,4 @@
-import {activityStamp,leadList,purchases,saleDate,interactions} from './customer-journey.js';
+import {activityStamp,leadList,purchases,saleDate,interactions,platformAccount} from './customer-journey.js';
 import {panelLine,incomingCount} from './panel-line.js';
 import {panelOverview} from './panel-overview.js';
 import {campaigns} from './campaigns.js';
@@ -26,7 +26,41 @@ export async function panelRoute(req:Request,env:Env,session=false){
  const s=scope(a);
  await requireModule(env,a,'crm');
  if(d.action==='me')return json({name:a.name,admin});
- if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||(!(session&&['crmList','library','insights','overview','crmSyncStatus','leadList','activityStamp'].includes(String(d.action))&&d.room==='')&&!/^[UCR][a-f0-9]{32}$/.test(d.room)))fail(403,'請選擇台灣創業園聊天室');
+ if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||(!(session&&['crmList','groupList','library','insights','overview','crmSyncStatus','leadList','activityStamp'].includes(String(d.action))&&d.room==='')&&!/^[UCR][a-f0-9]{32}$/.test(d.room)))fail(403,'請選擇台灣創業園聊天室');
+ if(d.action==='groupList'||d.action==='rememberGroup'){
+  if(!admin||!session)fail(403,'僅總管理員可檢視群組名單');
+  await requireModule(env,a,'monitor');
+  if(d.action==='rememberGroup'){
+   if(!/^[CR][a-f0-9]{32}$/.test(d.room))fail(400,'請指定 LINE 群組');
+   const name=text(d.displayName??'','群組名稱',100,true).replace(/[\u0000-\u001f\u007f]/g,'').trim();
+   const value=name===d.room||/…|\.\.\./.test(name)?'':name;
+   await env.DB.batch([
+    stmt(env,`INSERT INTO panel_groups(operator_id,oa,room_id,name) VALUES(?,?,?,?)
+     ON CONFLICT(operator_id,oa,room_id) DO UPDATE SET name=excluded.name
+     WHERE excluded.name<>'' AND name<>excluded.name`,op,d.oa,d.room,value),
+    audit(env,a,null,null,'panel_group_seen',{room:await digest(d.oa+'|'+d.room)},true)
+   ]);
+   return json({ok:true});
+  }
+  // Keyset pagination keeps the list stable when new events arrive. Never
+  // return sender IDs or bodies, or join groups to CRM via their participants.
+  const after=text(d.query??'','群組游標',33,true);
+  if(after&&!/^[CR][a-f0-9]{32}$/.test(after))fail(400,'無效群組游標');
+  const groups=await stmt(env,`WITH records AS (
+    SELECT room_id uid,name,0 last_event FROM panel_groups WHERE operator_id=? AND oa=? AND room_id>?
+    UNION ALL
+    SELECT e.group_uid,'',MAX(e.event_at) FROM platform_line_events e
+    JOIN platform_line_account a ON a.id=e.account_id AND a.messaging_channel_id=e.channel_id
+    WHERE ${platformAccount} AND e.group_uid IS NOT NULL AND e.group_uid>?
+     AND ((e.source_type='group' AND substr(e.group_uid,1,1)='C') OR (e.source_type='room' AND substr(e.group_uid,1,1)='R'))
+     AND length(e.group_uid)=33 AND substr(e.group_uid,2) NOT GLOB '*[^0-9a-f]*'
+    GROUP BY e.group_uid
+   ) SELECT uid,MAX(name) name,MAX(last_event) last_event FROM records GROUP BY uid ORDER BY uid LIMIT 201`,
+    op,d.oa,after,after).all();
+  const items=groups.results.slice(0,200);
+  await audit(env,a,null,null,'panel_group_list',{count:items.length}).run();
+  return json({items,more:groups.results.length>200});
+ }
  if(d.action==='leadList'||d.action==='activityStamp'){
   if(!admin||!session)fail(403,'僅總管理員可檢視 LINE 新客統計');
   if(d.action==='activityStamp')return activityStamp(env,a);

@@ -161,7 +161,15 @@ async function handle(msg,id){
  if(room&&tab.active&&msg.room===room&&msg.action==='localMedia'){
   return chrome.tabs.sendMessage(id,{action:'localMedia',room,message:msg.message},{frameId:0});
  }
- if((atList||room)&&tab.active&&['leadList','activityStamp','crmList','crmDetail','crmFollowup'].includes(msg.action)){
+ if(msg.action==='rememberGroup'&&msg.room===room&&/^[CR][a-f0-9]{32}$/.test(room)){
+  const scanning=(await job()).id===id;
+  if(scanning===tab.active)return {stale:true};
+  const contact=await chrome.tabs.sendMessage(id,{action:'contact',room},{frameId:0});
+  const current=await chrome.tabs.get(id);
+  if(!contact||current.url!==tab.url||current.active!==tab.active)return {stale:true};
+  return request({action:'rememberGroup',oa:m[1],room,displayName:contact.displayName||''});
+ }
+ if((atList||room)&&tab.active&&['leadList','activityStamp','crmList','groupList','crmDetail','crmFollowup'].includes(msg.action)){
   const detail=msg.action==='crmDetail'||msg.action==='crmFollowup';
   if(detail&&!/^U[a-f0-9]{32}$/.test(msg.target))return {stale:true};
   return request({action:msg.action==='crmDetail'?'lookup':msg.action,oa:'U49da51a4939ff030504d002cd688dd0b',

@@ -139,10 +139,10 @@ body:has(#desk:not([hidden]))>header{height:auto;padding:9px 16px}
 body:not(.full) #sync-control{order:5;flex:1 0 100%}
 body:not(.full) #sync-all{order:0;flex:1}
 body:not(.full) header{flex-wrap:wrap;padding:10px 12px}
-header button,#clients button:not(#crm-list button),#outcomes button,#desk #batch-main,#crm button,#campaign button,#reload,#archive button,#monitor button,#web button,#desk .tools button,#desk #home,#desk #back-panel,#timeline button{
+header button,#clients button:not(#crm-list button,#group-list button),#outcomes button,#desk #batch-main,#crm button,#campaign button,#reload,#archive button,#monitor button,#web button,#desk .tools button,#desk #home,#desk #back-panel,#timeline button{
  background:#087451;color:#fff;border-color:#087451;font-size:14px;font-weight:650;min-height:36px;transition:background-color .15s
 }
-:is(header,#clients,#outcomes,#campaign,#monitor,#crm,#web) button:not(#crm-list button):hover:not(:disabled),#crm-list button:is(:hover,:focus-visible) strong,#desk #batch-main:hover{background:#05583e;color:#fff}
+:is(header,#clients,#outcomes,#campaign,#monitor,#crm,#web) button:not(#crm-list button,#group-list button):hover:not(:disabled),#crm-list button:is(:hover,:focus-visible) strong,#desk #batch-main:hover{background:#05583e;color:#fff}
 button:focus-visible{outline:3px solid #55b996;outline-offset:2px}
 button:disabled{cursor:default;opacity:.6}
 #clients .row h2,#outcomes h2{margin:0;color:#143c32;font-size:21px}
@@ -251,3 +251,32 @@ button:disabled{cursor:default;opacity:.6}
 body:not(.full) #activity-update{display:none}
 @container leads (max-width:780px){.lead-item{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.lead-item button{justify-self:start}.lead-item>div:nth-child(even){text-align:right}#lead-rows{max-height:455px}}
 @media(max-width:900px){.full header #activity-update{font-size:12px;padding:6px}.full header:has(#activity-update:not([hidden])) #sync-summary{display:none}}
+/* Independent group directory. The whole row opens the read-only drawer. */
+#clients #crm-tabs{justify-content:flex-start;gap:6px;border-bottom:1px solid #deebe5;padding-bottom:12px;margin-block:16px}
+#clients #crm-tabs button[aria-pressed]{border-width:1px;border-style:solid;border-radius:9px;padding:8px 16px}
+#clients #crm-tabs button[aria-pressed=false]:not(:hover){background:#fff;color:#315c4c;border-color:#cce1d8}
+#clients #crm-tabs button:hover{color:white;background:#05583e;border-color:#05583e}
+#group-search{display:flex;gap:8px;align-items:center;background:#f2f7f5;border-radius:12px;padding:12px;margin-bottom:12px}
+#group-list,.group-columns{scrollbar-gutter:stable;overflow:auto}
+#group-list{max-height:clamp(210px,calc(100dvh - 450px),65dvh);overscroll-behavior:contain;margin-bottom:12px}
+#group-list>p{text-align:center;padding:36px 10px}
+#group-directory .group-columns,#clients #group-list button{
+ display:grid;grid-template-columns:minmax(0,1fr) 110px 167px 104px 68px;gap:12px;align-items:center;
+ padding:10px 14px;text-align:left;font-size:14px;white-space:nowrap
+}
+#group-directory .group-columns{background:#eff6f3;border-radius:10px 10px 0 0;font-weight:600;font-size:13px;color:#426557}
+.group-columns span:last-child{text-align:center}
+#clients #group-list button{background:white;color:#143c32;border:0;border-bottom:1px solid #e1ebe6;border-radius:0;width:100%;font-weight:450}
+#clients #group-list button:is(:focus-visible,:hover){background:#edf9f3;color:#143c32;outline-offset:-3px}
+#group-list button b{display:flex;align-items:center;gap:10px;min-width:0}
+#group-list b span{overflow:hidden;text-overflow:ellipsis}
+#group-list .face{width:34px;height:34px;flex-shrink:0;font-size:14px}
+#group-list strong{background:#087451;color:white;font-size:14px;text-align:center;line-height:1.4;padding:8px 5px;border-radius:8px}
+#group-list .group-size,.room-badge{justify-self:start;color:#14634e;background:#e4f6ed;display:inline-block;padding:3px 7px;border-radius:6px;font-size:12px;font-style:normal}
+#desk aside .room-kind select{width:auto;margin:0;font-size:13px;color:#075a45;padding:4px 8px}
+.room-badge{margin-right:6px;vertical-align:1px;line-height:1.25}
+@media(max-width:1100px){
+ #group-directory .group-columns,#clients #group-list button{grid-template-columns:minmax(0,1fr) 76px 60px;padding-inline:8px;gap:6px}
+ .group-columns span:is(:nth-child(2),:nth-child(3)),#group-list button>:is(:nth-child(2),:nth-child(3)){display:none}
+ #clients #crm-tabs button{font-size:13px;padding:7px 9px}
+}

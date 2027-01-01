@@ -48,7 +48,11 @@ export async function receivePlatformWebhook(req:Request,env:Env,id:string){
  for(const event of payload.events){
   const mid=event.type==='unsend'?event.unsend.messageId:typeof event.message?.id==='string'?event.message.id.slice(0,100):null;
   const text=event.type==='message'&&event.message?.type==='text'?event.message.text:null;
-  commands.push(stmt(env,'INSERT OR IGNORE INTO platform_line_events(channel_id,event_id,kind,source_type,user_id,provider_message_id,body,event_at,received_at,message_detail) SELECT ?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM platform_line_unsends WHERE channel_id=? AND provider_message_id=?) THEN NULL ELSE ? END,?,?,CASE WHEN EXISTS(SELECT 1 FROM platform_line_unsends WHERE channel_id=? AND provider_message_id=?) THEN NULL ELSE ? END WHERE '+guard,c.messaging_channel_id,event.webhookEventId,event.type,String(event.source?.type||'').slice(0,20),typeof event.source?.userId==='string'?event.source.userId.slice(0,100):'',mid,c.messaging_channel_id,mid,text,event.timestamp,at,c.messaging_channel_id,mid,messageDetail(event),...args));
+  // A user in a group is the sender, never the conversation identity.
+  const from=event.source;
+  const group=from?.type==='group'&&typeof from.groupId==='string'&&/^C[0-9a-f]{32}$/.test(from.groupId)?from.groupId:
+   from?.type==='room'&&typeof from.roomId==='string'&&/^R[0-9a-f]{32}$/.test(from.roomId)?from.roomId:null;
+  commands.push(stmt(env,'INSERT OR IGNORE INTO platform_line_events(channel_id,event_id,kind,source_type,user_id,provider_message_id,body,event_at,received_at,message_detail,group_uid) SELECT ?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM platform_line_unsends WHERE channel_id=? AND provider_message_id=?) THEN NULL ELSE ? END,?,?,CASE WHEN EXISTS(SELECT 1 FROM platform_line_unsends WHERE channel_id=? AND provider_message_id=?) THEN NULL ELSE ? END,? WHERE '+guard,c.messaging_channel_id,event.webhookEventId,event.type,String(event.source?.type||'').slice(0,20),typeof event.source?.userId==='string'?event.source.userId.slice(0,100):'',mid,c.messaging_channel_id,mid,text,event.timestamp,at,c.messaging_channel_id,mid,messageDetail(event),group,...args));
  }
  const result=await env.DB.batch(commands);
  if(!result[0].meta.changes)fail(409,'平台 LINE 設定已變更，請重新驗證');

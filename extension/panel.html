@@ -5,7 +5,7 @@
 <aside><div class="row"><button id="back-panel">← 返回聊天室</button><button id="home">主控台</button></div>
 <h2>聊天室名單 <small id="room-count"></small></h2>
 <div class="row tools"><button id="go-stats">客服統計</button><button id="go-library">對話知識庫</button></div>
-<label>聊天室搜尋<input id="room-filter" type="search" placeholder="搜尋客戶、ID、訊息或客服"></label>
+<div class="row room-kind"><label for="room-filter">聊天室搜尋</label><select aria-label="聊天室類型" id="room-kind"><option value="all">全部類型</option><option value="person">個人</option><option value="group">群組</option><option value="unknown">待辨識</option></select></div><input id="room-filter" type="search" placeholder="搜尋名稱、ID、訊息或客服">
 <div class="filters"><button class="active" data-filter="all">全部</button><button data-filter="pending">待回覆</button><button data-filter="risk">高風險詞</button></div><div id="rooms"></div></aside>
 <div id="reader"><div class="reader-head"><i class="face" id="thread-face" hidden></i><div><h2 id="thread-name">選取聊天室</h2><small id="thread-id"></small></div><b id="thread-state"></b><input type="search" id="message-filter" placeholder="搜尋本對話"></div>
 <div class="scan-strip"><details><summary>掃描說明</summary><small>先同步名單與對話，再每 5 間分析一批，優先補足較少的分類。達飽和即停，後續只更新新對話。案例、圖片及 PDF 交由阿里雲分析，依用量計費。文件僅總管理員可查，不匯入共用知識庫。</small></details><span id="batch-note"></span><button id="batch-main">智慧背景掃描</button></div>
@@ -58,13 +58,26 @@
 <h3>3　核對名單與審核</h3><div id="campaign-log"></div></div></div></section>
 <section id="clients" hidden>
 <div class="row"><h2>客戶 CRM</h2><button id="crm-sync">只同步個人聊天室</button></div>
-<small>依 LINE UID 建檔，略過群組。同步會讀取客戶文字並整理待核對線索，可能標記已讀，不會發送訊息。</small>
-<p id="crm-progress" role="status"></p><div id="sync-metrics" hidden></div>
-<div id="crm-tabs" class="row" hidden><button id="crm-everyone" aria-pressed="true">全部客戶</button><button id="crm-intake" aria-pressed="false">加入與互動</button></div>
+<div id="crm-tabs" class="row" role="group" aria-label="CRM 名單" hidden>
+ <button id="crm-everyone" aria-controls="crm-directory" aria-pressed="true">個人客戶</button>
+ <button id="crm-groups" aria-controls="group-directory" aria-pressed="false">群組聊天室</button>
+ <button id="crm-intake" aria-controls="crm-leads" aria-pressed="false">個人加入與互動</button>
+</div>
+<div id="group-directory" hidden>
+ <form id="group-search"><input type="search" aria-label="搜尋群組" placeholder="群組名稱或群組 ID" maxlength="100"><button>搜尋</button><button type="button" id="group-reset">全部</button></form>
+ <div class="row"><b id="group-count" role="status"></b><button id="group-refresh">更新名單</button></div>
+ <div class="group-columns" aria-hidden="true"><span>群組名稱</span><span>群組 ID 尾碼</span><span>最近動態</span><span>對話紀錄</span><span>操作</span></div>
+ <div id="group-list"></div>
+ <div class="row" id="group-pages"><button id="group-prev">上一頁</button><small id="group-page"></small><button id="group-next">下一頁</button></div>
+ <small>群組依 LINE 群組 ID 去重，不計入個人客戶、新客統計或分眾推播。若缺少名稱或對話，可用頂列「同步全部聊天室」補齊。</small>
+</div>
 <div id="crm-leads" hidden></div>
-<div id="crm-directory"><form id="crm-search"><input type="search" maxlength="100" aria-label="搜尋 LINE 客戶" placeholder="姓名、公司、電話、需求、地區、負責人或 UID"><button class="primary">搜尋</button><button type="button" id="crm-reset">全部</button></form>
+<div id="crm-directory">
+<small>依 LINE 個人 UID 建檔。同步會讀取客戶文字並整理待核對線索，可能標記已讀，不會發送訊息。</small>
+<p id="crm-progress" role="status"></p><div id="sync-metrics" hidden></div>
+<form id="crm-search"><input type="search" maxlength="100" aria-label="搜尋 LINE 客戶" placeholder="姓名、公司、電話、需求、地區、負責人或 UID"><button class="primary">搜尋</button><button type="button" id="crm-reset">全部</button></form>
 <div class="row"><b id="crm-count" role="status"></b><button id="crm-refresh">更新名單</button></div>
-<div class="client-columns" aria-hidden="true"><span>LINE 客戶</span><span>UID 尾碼</span><span>負責人</span><span>案件狀態</span><span>客戶標籤</span><span>操作</span></div><div id="crm-list"></div><div class="row"><button id="crm-prev">上一頁</button><small id="crm-page"></small><button id="crm-next">下一頁</button></div></div>
+<div class="client-columns" aria-hidden="true"><span>個人客戶</span><span>UID 尾碼</span><span>負責人</span><span>案件狀態</span><span>客戶標籤</span><span>操作</span></div><div id="crm-list"></div><div class="row"><button id="crm-prev">上一頁</button><small id="crm-page"></small><button id="crm-next">下一頁</button></div></div>
 </section><dialog id="client-drawer" aria-labelledby="drawer-title"><div class="row"><h2 id="drawer-title">客戶詳情</h2><button id="drawer-close" autofocus>關閉 ✕</button></div><div id="crm-info"></div></dialog>
 <div class="ov-box" id="lead-work" hidden>
 <div class="row"><h3>新客跟進清單</h3><button id="lead-refresh">更新動態</button></div>

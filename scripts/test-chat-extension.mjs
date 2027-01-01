@@ -54,6 +54,12 @@ const server=http.createServer(async(req,res)=>{
  if(d.action==='signals')return res.end('{"ok":true,"added":1}');
  if(d.action==='campaigns')return res.end('{"items":[],"enabled":false}');
  if(d.action==='activityStamp')return res.end('{"stamp":"initial"}');
+ if(d.action==='rememberGroup')return res.end(JSON.stringify({ok:true}));
+ if(d.action==='groupList'){
+  const other='R'+'2'.repeat(32);
+  const items=d.query?[{uid:other,name:'公司甲',last_event:1798787746000}]:[{uid:b,name:'顧問群組',last_event:1798787100000}];
+  return res.end(JSON.stringify({items,more:!d.query}));
+ }
  if(d.action==='leadList'){
   const items=[{name:'測試商行',joined:1798787000000,last_in:1798787746000,messages:1,line_uid:a,stage:'won',needs:'借址登記',origin:'轉介',owner:'測試專員'},
    {joined:1798789000000,messages:0}];
@@ -341,7 +347,7 @@ try{
  await expect(el('#customer')).toContainText('公司甲');
  await expect(el('#signatures')).not.toContainText('測試客服');
  expect(ctx.pages().length).toBe(1);
- expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn','signals','crmList','insights','overview','campaigns','audience','lineThread','linePreview','lineContent','leadList','activityStamp','crmFollowup'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
+ expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn','signals','crmList','groupList','rememberGroup','insights','overview','campaigns','audience','lineThread','linePreview','lineContent','leadList','activityStamp','crmFollowup'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
  expect(ctx.pages().length).toBe(1);
  await el('#close').click();
  await expect.poll(()=>!!frame()).toBe(false);
@@ -465,6 +471,13 @@ try{
  await el('dialog.private-page button').click();
  const firstPhoto=await el('#thread-face img').getAttribute('src');
  expect(firstPhoto.startsWith('data:image/')).toBe(true);
+ await el('#room-kind').selectOption('person');
+ await expect(el('#rooms .room-card')).toHaveCount(2);
+ await expect(el('#rooms')).not.toContainText('顧問群組');
+ await el('#room-kind').selectOption('group');
+ await expect(el('#rooms .room-card')).toHaveCount(1);
+ await expect(el('#rooms .room-badge')).toHaveText('群組');
+ await el('#room-kind').selectOption('all');
  await el('#room-filter').fill('顧問');
  await expect(el('#rooms .room-card')).toHaveCount(1);
  await el('#rooms .room-card').click();
@@ -478,6 +491,68 @@ try{
  await el('#room-filter').fill('');
  if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/avatar251.png'});
  console.log('PASS foreground and background LINE avatars, blob thumbnail after tab close, missing avatar fallback and header switch');
+ await el('#home').click();
+ await el('[data-view=crm]').click();
+ await expect(el('#crm-count')).toContainText('2 位 LINE 個人客戶');
+ await expect(el('#crm-list')).not.toContainText('顧問群組');
+ await el('#crm-search input').fill('個人篩選');
+ await el('#crm-groups').click();
+ await expect(el('#group-count')).toHaveText('共 2 個群組');
+ await expect(el('#group-list button')).toHaveCount(2);
+ await expect(el('#crm-list')).toBeHidden();
+ await expect(el('#crm-sync')).toBeHidden();
+ expect(events.some(([,action])=>action==='rememberGroup')).toBe(true);
+ await expect(el('#group-list .face img')).toHaveCount(1);
+ await expect(el('#group-list strong').first()).toHaveCSS('color','rgb(255, 255, 255)');
+ await expect(el('#group-list button').first()).toHaveCSS('background-color','rgb(255, 255, 255)');
+ await expect(el('#sync-metrics')).toBeHidden();
+ if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/groups218.png',animations:'disabled'});
+ await el('#group-search input').fill('顧問');
+ await el('#group-search input').press('Enter');
+ await expect(el('#group-list button')).toHaveCount(1);
+ await el('#group-list button').click();
+ await expect(el('#drawer-title')).toHaveText('群組詳情');
+ await expect(el('#crm-info .crm-thread')).toContainText('回覆 1');
+ await expect(el('#crm-info')).not.toContainText('回覆 0');
+ await expect(el('#crm-info')).not.toContainText('管理人工標籤');
+ await expect(el('#crm-info textarea')).toHaveCount(0);
+ if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/group-drawer218.png',animations:'disabled'});
+ await el('#drawer-close').click();
+ await el('#group-reset').click();
+ await el('#group-list button').filter({hasText:'公司甲'}).click();
+ await expect(el('#crm-info')).toContainText('尚未載入對話');
+ await expect(el('#crm-info')).not.toContainText('公司甲的來訊');
+ await el('#drawer-close').click();
+ await frame().evaluate(()=>{
+  for(let i=0;i<25;i++){
+   const uid='C'+String(i).padStart(32,'0');
+   addCard({uid,key:uid,name:'範例群組 '+i});
+  }
+  addCard({key:'row:unknown',name:'未辨識群組'});
+  renderGroups();
+ });
+ await expect(el('#group-count')).toHaveText('共 27 個群組');
+ await expect(el('#group-list button')).toHaveCount(25);
+ await el('#group-next').click();
+ await expect(el('#group-list button')).toHaveCount(2);
+ await el('#group-refresh').click();
+ await expect(el('#group-page')).toHaveText('第 2 / 2 頁');
+ await frame().evaluate(()=>{
+  for(const [id,g] of directory)if(g.name.startsWith('範例群組')||id==='row:unknown')directory.delete(id);
+  renderGroups();
+ });
+ await expect(el('#group-pages')).toBeHidden();
+ await el('#crm-everyone').click();
+ await expect(el('#crm-search input')).toHaveValue('個人篩選');
+ await expect(el('#crm-list button')).toHaveCount(2);
+ await expect(el('#group-list')).toBeHidden();
+ await expect(el('#crm-sync')).toBeVisible();
+ await el('#crm-list button').first().click();
+ await expect(el('#drawer-title')).toHaveText('客戶詳情');
+ await expect(el('#crm-info')).not.toContainText('回覆 1');
+ await el('#drawer-close').click();
+ await el('[data-view=monitor]').click();
+ console.log('PASS separate group and personal lists, exact ID, same name, C/R, drawer, avatars and no personal actions');
  await el('#back-panel').click();
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(390);
  expect(ctx.pages().length).toBe(1);
@@ -623,9 +698,13 @@ try{
  await expect(el('#thread-name')).toHaveText('待載入測試客戶');
  await expect(el('#timeline')).not.toContainText('回覆 1');
  await el('#expand').click();
+ // Resizing the LINE overlay crosses the iframe boundary via postMessage.
+ await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(390);
  console.log('PASS select unscanned customer in same page');
  await el('#expand').click();
+ await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(view.width);
  await el('#home').click();
+ await expect(el('nav')).toBeVisible();
  await el('[data-view=crm]').click();
  await page.evaluate(()=>{history.pushState({},'',location.pathname.replace(/U9{32}$/,'U'+'8'.repeat(32)));});
  await expect.poll(()=>frame().evaluate(()=>room)).toBe('U'+'8'.repeat(32));

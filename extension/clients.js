@@ -9,7 +9,7 @@ const drawer=$('#client-drawer');
 function closeClient(){
  releaseClientMedia();
  detailRev++;
- drawer.close();
+ drawer.close();$('#drawer-title').textContent='客戶詳情';
  $('#crm-info').replaceChildren();
  for(const b of $('#crm-list').children)b.setAttribute('aria-pressed','false');
 }
@@ -18,7 +18,7 @@ drawer.oncancel=e=>{e.preventDefault();closeClient();};
 drawer.onclick=e=>{if(e.target===drawer&&e.clientX<drawer.getBoundingClientRect().left)closeClient();};
 function clearClients(){
  if(drawer.open)closeClient();
- clientRev++;detailRev++;
+ clientRev++;detailRev++;clearGroups();
  for(const id of ['crm-list','crm-count','crm-info','crm-page'])$('#'+id).replaceChildren();
 }
 function showSignals(box,signals=[]){
@@ -100,7 +100,7 @@ async function loadClients(page=clientPage){
  }
  if(!result.items.length&&page)return loadClients(0);
  clientPage=page;
- count.textContent=(query?'符合條件':'已建檔')+' · '+result.total+' 位 LINE 客戶';
+ count.textContent=(query?'符合條件':'已建檔')+' · '+result.total+' 位 LINE 個人客戶';
  $('#crm-page').textContent='第 '+(page+1)+' / '+Math.max(1,Math.ceil(result.total/25))+' 頁';
  $('#crm-prev').disabled=!page;
  $('#crm-next').disabled=(page+1)*25>=result.total;
@@ -390,30 +390,163 @@ async function checkActivity(){
   activityVersion=res.stamp;
  }catch{}finally{activityBusy=false;}
 }
-function showLeads(page){
+// The API directory and local scan may both know a room. Only a complete,
+// validated C/R identifier can join the two. No sender or display-name joins.
+let groupPage=0,groupRev=0,groupQuery='',groupIndex=new Map(),groupReady=false;
+function clearGroups(){
+ if(drawer.open&&!$('#group-directory').hidden)closeClient();
+ groupRev++;groupPage=0;groupQuery='';groupIndex.clear();groupReady=false;
+ $('#group-directory').hidden=true;$('#group-refresh').disabled=false;
+ $('#group-search').reset();
+ $('#group-count').textContent='';$('#group-list').replaceChildren();$('#group-list')._signature='';
+ $('#group-pages').hidden=true;
+}
+function groupRows(){
+ const merged=new Map(groupIndex);
+ function merge(card){
+  if(!isGroup(card.uid))return;
+  const previous=merged.get(card.uid);
+  const label=card.name&&!card.name.startsWith('LINE 客戶 · ')&&(!previous?.name||!/…|\.\.\./.test(card.name))?card.name:'';
+  merged.set(card.uid,{...previous,...card,name:label||previous?.name||'',avatar:card.avatar||previous?.avatar});
+ }
+ for(const card of directory.values())merge(card);
+ for(const card of threads.values())merge(card);
+ if(isGroup(room)&&!merged.has(room))merge({uid:room,name:currentProfile.displayName,avatar:currentProfile.avatar});
+ return [...merged.values()];
+}
+function groupName(g){
+ return g.name||((g.uid.startsWith('R')?'多人聊天室':'LINE 群組')+' · '+g.uid.slice(-6));
+}
+function lastGroupActivity(g){
+ const local=g.messages?.at(-1)?.time,api=localDate(g.last_event);
+ if(!local||api==='—')return local||api;
+ if(!/^\d{4}-/.test(local))return api;
+ const stamp=local.replace(/ (\d):/,' 0$1:');
+ return stamp>api?local:api;
+}
+function showGroup(g){
+ if(!groupReady||!library||!full||view!=='crm'||$('#group-directory').hidden)return;
+ releaseClientMedia();
+ const state=clientView=Object.assign(newLineView(g.uid),{ticket:++detailRev});
+ const box=$('#crm-info');
+ $('#drawer-title').textContent='群組詳情';
+ box.replaceChildren();drawer.showModal();box.scrollTop=0;
+ line(box,'h2',groupName(g));
+ line(box,'small','群組 ID · '+g.uid);
+ line(box,'p','最近動態 · '+lastGroupActivity(g));
+ if(g.last_event)line(box,'small','LINE API 最近事件 · '+localDate(g.last_event));
+ const messages=threads.get(g.uid)?.messages||[];
+ line(box,'h3','群組對話紀錄'+(messages.length?' · 已載入 '+messages.length+' 則':''));
+ if(!messages.length){
+  line(box,'small','尚未載入對話。請於 LINE 開啟該群組，或使用「同步全部聊天室」補齊。');
+  return;
+ }
+ const list=line(box,'div','');list.className='crm-thread';
+ for(const m of [...messages].reverse()){
+  const row=line(list,'article','');row.className='crm-message '+m.role;
+  renderIncoming(row,m,g.uid,state);
+ }
+}
+function renderGroups(page=groupPage){
+ if(!groupReady||!library||!full||view!=='crm'||$('#group-directory').hidden)return;
+ const all=groupRows(),list=$('#group-list');
+ const matches=all.filter(g=>[groupName(g),g.uid].some(s=>s.toLowerCase().includes(groupQuery)));
+ const pages=Math.max(1,Math.ceil(matches.length/25));
+ page=Math.max(0,Math.min(page,pages-1));
+ const scroll=page===groupPage?list.scrollTop:0;
+ groupPage=page;
+ $('#group-count').textContent=groupQuery?'符合 '+matches.length+' / '+all.length+' 個群組':'共 '+all.length+' 個群組';
+ $('#group-pages').hidden=pages<=1;
+ $('#group-prev').disabled=page===0;$('#group-next').disabled=page+1>=pages;
+ $('#group-page').textContent='第 '+(page+1)+' / '+pages+' 頁';
+ const current=matches.slice(25*page,25*(page+1));
+ const signature=JSON.stringify(current.map(g=>[g.uid,g.name,g.avatar,lastGroupActivity(g),g.messages?.length,g.last_event]));
+ if(list._signature===signature&&list.childElementCount&&current.length)return;
+ list._signature=signature;
+ const focus=list.contains(document.activeElement)?document.activeElement.dataset.uid:'';
+ const frag=document.createDocumentFragment();
+ for(const g of current){
+  const b=line(frag,'button','');b.dataset.uid=g.uid;b.setAttribute('aria-haspopup','dialog');
+  const name=line(b,'b','');name.title=groupName(g);
+  const icon=line(name,'i','');icon.className='face';icon.setAttribute('aria-hidden','true');
+  drawAvatar(icon,{...g,name:name.title});line(name,'span',name.title);
+  line(b,'small',g.uid[0]+'…'+g.uid.slice(-6));
+  line(b,'span',lastGroupActivity(g));
+  line(b,'span',g.messages?.length?g.messages.length+' 則':'待同步').className='group-size';
+  line(b,'strong','詳情 ›');
+  b.onclick=()=>showGroup(g);
+ }
+ if(!current.length)line(frag,'p',groupQuery?'沒有符合的群組。':'尚未辨識到群組聊天室。');
+ list.replaceChildren(frag);list.scrollTop=scroll;
+ if(focus)list.querySelector('[data-uid="'+focus+'"]')?.focus({preventScroll:true});
+}
+async function loadGroups(){
+ if(!library||disposed||runner||view!=='crm'||!full||$('#group-directory').hidden)return;
+ const ticket=++groupRev,active=()=>ticket===groupRev&&!disposed&&full&&view==='crm'&&library&&!$('#group-directory').hidden;
+ const button=$('#group-refresh'),notice=$('#group-count'),index=new Map();
+ button.disabled=true;notice.textContent='讀取群組中…';
+ let after='';
+ try{
+  for(;;){
+   const result=await send({action:'groupList',room,query:after});
+   if(!active())return;
+   if(result?.expired||result?.denied){
+    if(drawer.open)closeClient();
+    clearGroups();$('#group-directory').hidden=false;
+    notice.textContent=result.expired?'登入已到期，請重新登入。':'沒有群組名單存取權限。';
+    return;
+   }
+   if(!Array.isArray(result?.items))throw Error();
+   for(const g of result.items)if(isGroup(g.uid))index.set(g.uid,g);
+   if(!result.more)break;
+   const next=result.items.at(-1)?.uid;
+   if(!isGroup(next)||next<=after)throw Error();
+   after=next;
+  }
+  groupIndex=index;groupReady=true;renderGroups();
+  // Read only mounted rows. No scroll, navigation, or start of a scan.
+  void showVisible().catch(()=>{});
+ }catch{
+  if(active())notice.textContent='群組名單讀取失敗，請按「更新名單」重試。';
+ }finally{if(ticket===groupRev)button.disabled=false;}
+}
+$('#group-search').onsubmit=e=>{e.preventDefault();groupQuery=$('#group-search input').value.trim().toLowerCase();renderGroups(0);};
+$('#group-reset').onclick=()=>{$('#group-search').reset();groupQuery='';renderGroups(0);};
+$('#group-prev').onclick=()=>renderGroups(groupPage-1);
+$('#group-next').onclick=()=>renderGroups(groupPage+1);
+$('#group-refresh').onclick=loadGroups;
+function selectDirectory(tab){
+ const groups=tab==='groups',intake=tab==='intake';
+ if((groups||intake)&&!library)return;
+ if(drawer.open)closeClient();
+ groupRev++;$('#group-refresh').disabled=false;
+ $('#crm-directory').hidden=groups||intake;$('#crm-leads').hidden=!intake;
+ $('#group-directory').hidden=!groups;
+ $('#crm-sync').hidden=groups||intake;
+ for(const id of ['everyone','groups','intake'])$('#crm-'+id).setAttribute('aria-pressed',String(tab===id));
  clearLeads();
+ if(intake){$('#crm-leads').append($('#lead-work'));void loadLeads();}
+ if(groups)void loadGroups();
+}
+function showLeads(page){
  $('#crm-tabs').hidden=!library;
- $('#crm-directory').hidden=false;$('#crm-leads').hidden=true;
- $('#crm-intake').setAttribute('aria-pressed','false');$('#crm-everyone').setAttribute('aria-pressed','true');
+ selectDirectory('everyone');
  if(page==='all'){
   $('#ov-leads').append($('#lead-work'));void loadLeads();
  }
 }
-function changeLeadView(intake){
- $('#crm-directory').hidden=intake;$('#crm-leads').hidden=!intake;
- $('#crm-intake').setAttribute('aria-pressed',String(intake));
- $('#crm-everyone').setAttribute('aria-pressed',String(!intake));
- clearLeads();
- if(intake){$('#crm-leads').append($('#lead-work'));void loadLeads();}
-}
-$('#crm-intake').onclick=()=>changeLeadView(true);
-$('#crm-everyone').onclick=()=>changeLeadView(false);
+$('#crm-intake').onclick=()=>selectDirectory('intake');
+$('#crm-everyone').onclick=()=>{
+ selectDirectory('everyone');
+ if(!$('#crm-list').childElementCount)void loadClients(0);
+};
+$('#crm-groups').onclick=()=>selectDirectory('groups');
 $('#lead-prev').onclick=()=>loadLeads(leadMode,leadPage-1);
 $('#lead-next').onclick=()=>loadLeads(leadMode,leadPage+1);
 $('#lead-refresh').onclick=()=>loadLeads(leadMode,leadPage);
 $('#activity-update').onclick=()=>{
  $('#activity-update').hidden=true;monitorLoaded=false;
- if(view==='crm'){changeLeadView(true);return;}
+ if(view==='crm'){selectDirectory('intake');return;}
  if(view!=='all')display('all');else{void loadOverview();void loadLeads();}
 };
 async function loadLeads(mode='all',page=0){

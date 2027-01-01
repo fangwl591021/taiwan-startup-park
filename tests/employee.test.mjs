@@ -410,6 +410,49 @@ test('overview uses first LINE follow, Taipei days, scoped CRM, close events, un
  assert.doesNotMatch(JSON.stringify(result),/0912345678|crm-line-|U[0-9a-f]{32}/);
 });
 
+test('CRM groups enforce admin scope, stay separate from individuals and deduplicate C and R IDs',async t=>{
+ const {db,env,call,req}=setup(t);
+ await setEmployee(req(root,data),env,actor,actor.id);
+ const login=await call('auth/employee',data),cookie=login.headers.get('set-cookie').split(';')[0];
+ const oa='U49da51a4939ff030504d002cd688dd0b',room='C'+'8'.repeat(32),multi='R'+room.slice(1),person='U'+room.slice(1);
+ const post=async(action,entries,extra={})=>entry.fetch(new Request(staffOrigin+'/api/staff-panel-session',{method:'POST',
+  headers:{origin:'chrome-extension://'+'b'.repeat(32),cookie,'Content-Type':'application/json','X-Requested-With':'tsp-panel'},
+  body:JSON.stringify({oa,room,action,entries,...extra})}),{WORKSPACE:{fetch:r=>worker.fetch(r,env)}});
+ const query=async extra=>{const r=await post('groupList',null,{room:'',...extra});assert.equal(r.status,200);return r.json();};
+ const save=displayName=>post('rememberGroup',null,{displayName});
+ assert.equal((await post('rememberGroup',null,{room:person})).status,400);
+ assert.equal((await post('groupList',null,{oa:person})).status,403);
+ assert.equal((await post('groupList',null,{query:person})).status,400);
+ assert.equal((await post('create')).status,403);
+ assert.equal((await post('autoCreate',null,{room:multi})).status,403);
+ assert.equal((await post('create',null,{room:person,displayName:'同名公司'})).status,200);
+ assert.equal((await save('同名公司')).status,200);
+ assert.equal((await save('同名…')).status,200);
+ db.sqlite.prepare("INSERT INTO panel_groups VALUES('foreign',?,?,'foreign')").run(oa,'C'+'f'.repeat(32));
+ db.sqlite.prepare("INSERT INTO panel_groups VALUES('tsp-primary-operator',?,?,'other')").run(person,'C'+'b'.repeat(32));
+ db.sqlite.prepare("UPDATE platform_line_account SET messaging_channel_id='2008257977',basic_id='@tw_boss',destination=?,last_webhook_at='now'").run('U'+'1'.repeat(32));
+ const insert=db.sqlite.prepare("INSERT INTO platform_line_events(channel_id,event_id,kind,source_type,user_id,body,event_at,received_at,group_uid) VALUES(?,?,'message',?,?,'PRIVATE',?,'now',?)");
+ for(const [i,id] of [room,room,multi,null,person,'C'+'b'.repeat(32)].entries())
+  insert.run(i===5?'other':'2008257977','id'+i,i===2?'room':'group',person,i+1,id);
+ assert.deepEqual(await query(),{items:[{uid:room,name:'同名公司',last_event:2},{uid:multi,name:'',last_event:3}],more:false});
+ assert.deepEqual((await query({query:room})).items,[{uid:multi,name:'',last_event:3}]);
+ assert.equal((await (await post('crmList',0)).json()).total,1);
+ assert.equal((await (await post('leadList',0)).json()).items.length,0);
+ assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM crm_people').get().n,1);
+ db.sqlite.exec("UPDATE platform_line_account SET basic_id='other'");
+ assert.deepEqual((await query()).items,[{uid:room,name:'同名公司',last_event:0}]);
+ const add=db.sqlite.prepare("INSERT INTO panel_groups VALUES('tsp-primary-operator',?,?,'repeat')");
+ for(let n=0;n<204;n++)add.run(oa,'R'+n.toString(16).padStart(32,'0'));
+ const first=await query(),second=await query({query:first.items.at(-1).uid});
+ assert.equal(first.items.length,200);assert.equal(first.more,true);assert.equal(second.more,false);
+ assert.equal(new Set([...first.items,...second.items].map(g=>g.uid)).size,205);
+ db.sqlite.exec("UPDATE workspace_modules SET enabled=0 WHERE module='monitor'");
+ assert.equal((await post('groupList')).status,403);
+ assert.equal((await save('blocked')).status,403);
+ db.sqlite.exec("UPDATE workspace_modules SET enabled=1 WHERE module='monitor';UPDATE platform_admin_grants SET active=0");
+ assert.equal((await post('groupList')).status,403);
+ assert.equal((await save('blocked')).status,403);
+});
 test('verified platform LINE messages are admin-only, channel-pinned and matched solely by exact message IDs',async t=>{
  const {db,env,call,req}=setup(t);
  await setEmployee(req(root,data),env,actor,actor.id);
