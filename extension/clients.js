@@ -73,6 +73,13 @@ async function showClient(c){
  if(!data.cases?.length)line(box,'small','沒有可檢視的案件');
  for(const v of data.cases||[])line(box,'p',[v.title,v.owner,v.followup_at,v.next_action].filter(Boolean).join(' · '));
 }
+function refreshClientFaces(){
+ for(const b of $('#crm-list').querySelectorAll('button[data-uid]')){
+  const icon=b.querySelector('.face'),uid=b.dataset.uid;
+  const thread=threads.get(uid),avatar=thread?.avatar||directory.get(uid)?.avatar;
+  if(icon&&avatar&&icon.querySelector('img')?.src!==avatar)drawAvatar(icon,{name:b.querySelector('b').title,avatar});
+ }
+}
 async function loadClients(page=clientPage){
  if(!full||view!=='crm'||runner)return;
  const oldScroll=page===clientPage?$('#crm-list').scrollTop:0;
@@ -93,12 +100,17 @@ async function loadClients(page=clientPage){
  for(const c of result.items){
   const b=line(list,'button','');b.dataset.uid=c.line_uid;
   b.setAttribute('aria-haspopup','dialog');
-  line(b,'b',c.name).title=c.name;
+  const name=line(b,'b','');name.title=c.name;
+  const icon=line(name,'i','');icon.className='face';icon.setAttribute('aria-hidden','true');
+  drawAvatar(icon,{name:c.name,avatar:threads.get(c.line_uid)?.avatar||directory.get(c.line_uid)?.avatar});
+  line(name,'span',c.name);
   line(b,'small','…'+c.line_uid.slice(-6));
   line(b,'span',c.assigned||'未指派');
-  line(b,'span',c.outcome||'未建案');
+  line(b,'span',c.outcome||'未建案').className='stage';
   const tags=JSON.parse(c.labels||'[]').join('　/　')||'—';
-  line(b,'span',tags).title=tags;
+  const labels=line(b,'span','');labels.className='list-tags';labels.title=tags;
+  if(tags==='—')labels.textContent='—';
+  else for(const tag of JSON.parse(c.labels).slice(0,3))line(labels,'span',tag);
   line(b,'strong','詳情 ›');
   b.onclick=()=>showClient(c);
  }
@@ -110,22 +122,50 @@ $('#crm-reset').onclick=()=>{$('#crm-search input').value='';void loadClients(0)
 $('#crm-prev').onclick=()=>loadClients(clientPage-1);
 $('#crm-next').onclick=()=>loadClients(clientPage+1);
 $('#crm-refresh').onclick=()=>loadClients();
-$('#crm-sync').onclick=async()=>{
- if(remoteRunning&&remoteCRM)return toggleBatch();
- countdown=false;automatic=true;
- const button=$('#crm-sync');
- button.disabled=true;
- tell('正在啟動 CRM 同步…');
+function updateSync(info){
+ const c=info.counts,top=$('#sync-summary');
+ $('#sync-all').textContent=info.running?'查看同步進度':'同步全部聊天室';
+ $('#crm-sync').textContent=info.running?(info.crmOnly?'停止個人同步':'改為只同步個人'):'只同步個人聊天室';
+ const box=$('#sync-metrics');box.hidden=!c;
+ if(!c){top.textContent=info.running?'背景同步啟動中':info.note||'可同步 LINE 名單';return;}
+ const status=info.running?(c.phase==='contacts'?'名單同步':'歷史分析'):({completed:'已完成',partial:'部分完成',stopped:'已停止'}[info.terminal]||'已停止');
+ top.textContent=status+' · '+(c.phase==='contacts'?c.processed:c.scanned)+' / '+c.found+' 間';
+ const signature=JSON.stringify([status,c,info.unconfirmed]);
+ if(box.dataset.state===signature)return;
+ box.dataset.state=signature;box.replaceChildren();
+ for(const [title,n] of [['已發現',c.found],['新增客戶',c.added],['既有客戶',c.existing],['已讀對話',c.threads],['已讀頭貼',c.avatars],['未完成',c.errors]]){
+  const badge=line(box,'div','');line(badge,'small',title);line(badge,'b',String(n??0));
+ }
+ line(box,'small',status+' · 本輪讀取 '+c.messages+' 則訊息 · 群組 '+c.groups+' 間不建檔 · 建檔失敗 '+c.failed+' 位 · 新線索 '+c.signals+' 筆'+(info.unconfirmed?' · 進度尚未回傳':''));
+}
+async function startSync(only){
+ const main=$('#sync-all'),button=$('#crm-sync'),status=$('#sync-summary');
+ if(main.disabled||button.disabled||runner)return;
+ main.disabled=button.disabled=true;syncInitialized=true;
  try{
-  if(remoteRunning){
+  status.textContent='正在確認同步狀態…';
+  await refreshLibrary(generation);
+  if(!library){status.textContent='請以總管理員登入後再試';tell(status.textContent);return;}
+  const state=await send({action:'status',room});
+  if(state?.running){
+   remoteRunning=true;remoteCRM=!!state.crmOnly;
+   if(!only){
+    if(!full){full=true;parent.postMessage('full','https://chat.line.biz');}
+    display('crm');updateSync(state);tell(state.note||'同步中');return;
+   }
+   if(remoteCRM){await toggleBatch();await reportStatus();return;}
    const stopped=await send({action:'stop',room}).catch(()=>null);
-   if(!stopped||stopped.error||stopped.running){tell('無法切換掃描模式，請檢查背景作業');return;}
+   if(!stopped||stopped.error||stopped.running){status.textContent='無法切換同步模式';return;}
    remoteRunning=false;
   }
-  await reportStatus('start',true,true);
- }
- finally{button.disabled=false;}
-};
+  status.textContent='啟動中…';
+  await reportStatus('start',true,only);
+  if(startError)status.textContent=startError;
+ }catch{status.textContent='未能連線，請再試一次';}
+ finally{main.disabled=button.disabled=false;}
+}
+$('#sync-all').onclick=()=>startSync(false);
+$('#crm-sync').onclick=()=>startSync(true);
 
 let statsSeq=0,adSeq=0;
 async function showOutcomes(){
@@ -135,22 +175,31 @@ async function showOutcomes(){
  if(seq!==statsSeq||!library||disposed)return;
  if(!r?.summary){box.textContent=r?.error||'無法載入分析';return;}
  box.replaceChildren();
- const cards=line(box,'div','');cards.className='crm-labels';
+ const cards=line(box,'div','');cards.className='stage-grid';
+ const counts=new Map(r.summary.map(v=>[v.stage,v.n]));
  for(const stage of ['成交','未成交','洽談中','未建案']){
-  line(cards,'span',stage+' · '+(r.summary.find(v=>v.stage===stage)?.n||0)+' 位');
+  const card=line(cards,'div','');
+  line(card,'small',stage);
+  const total=line(card,'b',String(counts.get(stage)||0));line(total,'span','位');
  }
- const grid=line(box,'div','');grid.className='crm-grid';
+ const grid=line(box,'div','');grid.className='factor-grid';
  for(const stage of ['成交','未成交']){
   const col=line(grid,'div','');line(col,'h3',stage+'因素分析');
-  const rows=r.factors.filter(v=>v.stage===stage);
-  if(!rows.length)line(col,'small','尚無可比對的因素');
-  for(const v of rows)line(col,'p',v.value+' · '+v.n+' 位');
+  const factors=r.factors.filter(v=>v.stage===stage);
+  if(!factors.length)line(col,'p',counts.get(stage)?'尚未從對話辨識出相關因素。':'尚無'+stage+'案件，建案並更新進度後即可統計。').className='empty-note';
+  for(const v of factors){
+   const row=line(col,'div','');row.className='factor-row';
+   line(row,'span',v.value);line(row,'b',v.n+' 位');
+  }
  }
- line(box,'h3','高風險度對話分析');
- line(box,'small','依客服與客戶用詞標記，每位客戶同類警示合併顯示，最多 100 筆。請核對原對話，勿直接認定違規。');
- if(!r.risks.length)line(box,'p','目前沒有已標記的對話。');
+ const risk=line(box,'div','');risk.className='risk-panel';
+ const title=line(risk,'h3','高風險對話');line(title,'span',r.risks.length+' 筆待核對');
+ line(risk,'small','每位客戶的同類警示合併列出，最多顯示 100 筆。請核對原對話後再判斷。');
+ if(!r.risks.length)line(risk,'p','已同步的對話中，尚無風險標記。').className='empty-note';
  for(const v of r.risks){
-  const b=line(box,'button',[v.value,v.name,v.label_time,'查看 CRM →'].filter(Boolean).join('　'));
+  const row=line(risk,'div','');row.className='factor-row';
+  const desc=line(row,'div','');line(desc,'b',v.value);line(desc,'small',[v.name,v.label_time].filter(Boolean).join(' · '));
+  const b=line(row,'button','查看 CRM ›');
   b.onclick=()=>{$('#crm-search input').value=v.line_uid;display('crm');};
  }
 }

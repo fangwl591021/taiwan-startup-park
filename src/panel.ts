@@ -23,13 +23,14 @@ export async function panelRoute(req:Request,env:Env,session=false){
  const s=scope(a);
  await requireModule(env,a,'crm');
  if(d.action==='me')return json({name:a.name,admin});
- if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||(!(session&&d.action==='crmList'&&d.room==='')&&!/^[UCR][a-f0-9]{32}$/.test(d.room)))fail(403,'請選擇台灣創業園聊天室');
+ if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||(!(session&&['crmList','library','insights','crmSyncStatus'].includes(String(d.action))&&d.room==='')&&!/^[UCR][a-f0-9]{32}$/.test(d.room)))fail(403,'請選擇台灣創業園聊天室');
  if(d.action==='crmSyncStatus'){
   if(!admin||!session)fail(403,'限總管理員');
   const data=d.entries as Row;
   if(!data||!['started','running','completed','partial','stopped'].includes(data.state))fail(400,'無效同步狀態');
   const detail:Row={state:data.state,mode:data.mode==='crm'?'crm':'history'};
-  for(const k of ['run','found','checked','added','existing','failed','missing','errors','signals','signalFailures']){
+  if(['contacts','history'].includes(data.phase))detail.phase=data.phase;
+  for(const k of ['run','found','checked','added','existing','failed','missing','errors','signals','signalFailures','avatars','threads','messages','groups','scanned','processed']){
    const n=data[k]??0;
    if(!Number.isSafeInteger(n)||n<0)fail(400,'無效同步數量');
    detail[k]=n;

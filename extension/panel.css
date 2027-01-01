@@ -109,14 +109,13 @@ body:has(#desk:not([hidden]))>header{height:auto;padding:9px 16px}
 #campaign input[type=checkbox]{width:17px;height:17px;flex:none;accent-color:#087556}
 #campaign article,#campaign-preview,#outcome-data button{display:block;padding:14px;margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:12px;background:#edf9f5}
 #campaign-log small{display:block}
-#outcome-data .crm-labels span{padding:16px;font-size:18px}
-#outcome-data button{background:#fff6e6;width:100%;text-align:left}
+#outcome-data button{margin:0;padding:8px 12px;border-radius:8px}
 #clients{max-width:none;min-width:0}
 #clients .client-columns,#crm-list button{display:grid;grid-template-columns:minmax(0,2fr) 86px minmax(0,.8fr) 78px minmax(0,1.6fr) 62px;align-items:center;gap:12px;padding:13px 14px;white-space:nowrap}
 #clients .client-columns{background:#eff6f3;color:#426557;font-weight:600;border-radius:10px 10px 0 0}
 #crm-list button{margin:0;border:0;border-bottom:1px solid #e1ebe6;border-radius:0;min-height:54px}
 #crm-list button>*{overflow:hidden;text-overflow:ellipsis;min-width:0}
-#crm-list button strong{color:#007653}
+#crm-list button strong{display:block;background:#087451;color:#fff;font-size:14px;text-align:center;line-height:1.4;padding:8px 5px;border-radius:8px}
 #crm-list button:hover,#crm-list button:focus-visible{background:#edf9f3}
 #client-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(520px,100vw);height:100dvh;max-height:none;max-width:100%;padding:0;border:0;color:inherit;box-shadow:-12px 0 38px #10332922}
 #client-drawer[open]{display:flex;flex-direction:column;animation:client-in .22s ease-out}
@@ -131,3 +130,72 @@ body:has(#desk:not([hidden]))>header{height:auto;padding:9px 16px}
 #desk .crm-divider{font-size:13px;color:#47655e;background:#f0f6f4;padding:10px 12px;margin:10px 0;border-radius:8px}
 #desk .room-card div{min-width:0}
 #desk .room-card small{display:block}
+
+/* Keep task controls distinct from the navigation, list and filters. */
+#sync-control{display:flex;align-items:center;gap:12px;min-width:0}
+#sync-summary{max-width:185px;color:#386555;font-size:12px;line-height:1.35}
+#sync-all{order:1}
+body:not(.full) #sync-control{order:5;flex:1 0 100%}
+body:not(.full) #sync-all{order:0;flex:1}
+body:not(.full) header{flex-wrap:wrap;padding:10px 12px}
+header button,#clients button:not(#crm-list button),#outcomes button,#desk #batch-main,#crm button,#campaign button,#reload,#archive button,#monitor button,#web button,#desk .tools button,#desk #home,#desk #back-panel,#timeline button{
+ background:#087451;color:#fff;border-color:#087451;font-size:14px;font-weight:650;min-height:36px;transition:background-color .15s
+}
+:is(header,#clients,#outcomes,#campaign,#monitor,#crm,#web) button:not(#crm-list button):hover:not(:disabled),#crm-list button:is(:hover,:focus-visible) strong,#desk #batch-main:hover{background:#05583e;color:#fff}
+button:focus-visible{outline:3px solid #55b996;outline-offset:2px}
+button:disabled{cursor:default;opacity:.6}
+#clients .row h2,#outcomes h2{margin:0;color:#143c32;font-size:21px}
+#outcomes>.row{margin-bottom:10px}
+.full :is(#clients,#outcomes){padding:clamp(14px,1.65vw,28px)}
+#outcomes,#clients{container-type:inline-size}
+#clients .client-columns,#crm-list button{grid-template-columns:minmax(0,2fr) 82px minmax(0,.8fr) 76px minmax(0,1.55fr) 68px;gap:12px}
+#clients .client-columns{font-size:13px;padding-block:10px}
+.client-columns span:last-child{text-align:center}
+#crm-list button{padding-block:9px;font-weight:450;font-size:14px}
+#crm-list button b{display:flex;align-items:center;gap:10px}
+#crm-list button b span{overflow:hidden;text-overflow:ellipsis}
+#crm-list .face{display:grid;place-items:center;height:34px;width:34px;border-radius:50%;background:#dff4ed;font-size:14px;color:#07664b;font-style:normal}
+#crm-list button small{font:12px ui-monospace,monospace}
+#crm-list .stage{justify-self:start;border-radius:6px;padding:3px 7px;background:#f0f3f6;color:#486072;font-size:13px}
+#crm-list .list-tags{display:flex;gap:6px;color:#59766d}
+#crm-list .list-tags span{font-size:12px;font-weight:500;padding:3px 7px;background:#e9f7f1;color:#116447;border-radius:6px;overflow:hidden;text-overflow:ellipsis}
+#crm-list{scrollbar-gutter:stable;min-height:0;max-height:clamp(200px,calc(100dvh - 450px),65dvh);margin-bottom:12px}
+#clients .client-columns{overflow:auto;scrollbar-gutter:stable}
+#crm-progress{margin:12px 0;line-height:1.5}
+#sync-metrics,.stage-grid,.factor-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-block:20px}
+#sync-metrics{grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin:12px 0}
+#sync-metrics>div,.stage-grid>div,.factor-grid>div,.risk-panel{border:1px solid #dce8e3;border-radius:12px;background:white;padding:18px}
+#sync-metrics>div{background:#f4f9f7;padding:8px 12px}
+#sync-metrics>small{grid-column:1/-1}
+#sync-metrics b{font-size:19px}
+.stage-grid>div{background:#f6f9fa;border-top:3px solid #879ba4}
+.stage-grid>div:nth-child(1){background:#f0faf5;border-top-color:#0b895d}
+.stage-grid>div:nth-child(2){background:#fff9f0;border-top-color:#d19335}
+.stage-grid>div:nth-child(3){background:#f2f8ff;border-top-color:#528bc5}
+.stage-grid b{font-size:28px;line-height:1.4;font-variant-numeric:tabular-nums}
+.stage-grid span{font-size:13px;margin-left:7px;font-weight:500}
+.factor-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#outcome-data h3{margin:0 0 10px;font-size:16px}
+.factor-row,.risk-panel h3{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.factor-row{padding-top:12px;margin-top:10px;border-top:1px solid #e5eeea}
+.risk-panel h3 span{font-size:13px;background:#edf5f2;color:#365e54;padding:4px 10px;border-radius:15px}
+.empty-note{background:#f7f9f9;margin:14px 0 0;padding:18px 14px;border-radius:8px;text-align:center}
+@container (max-width:790px){
+ #clients .client-columns,#crm-list button{grid-template-columns:minmax(0,1fr) 74px 60px;gap:6px;padding-inline:8px}
+ #clients .client-columns span:is(:nth-child(2),:nth-child(3),:nth-child(5)),#crm-list button>:is(:nth-child(2),:nth-child(3),:nth-child(5)){display:none}
+ #sync-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@container (max-width:580px){
+ .stage-grid{grid-template-columns:1fr 1fr;gap:8px}
+ .factor-grid{grid-template-columns:1fr}
+ .stage-grid>div,.factor-grid>div,.risk-panel{padding:12px}
+ #sync-metrics>div{padding:6px}
+}
+@media(max-width:780px){
+ .full header{flex-wrap:wrap;height:auto;padding:8px;gap:6px}
+ .full header button{padding:6px 8px;font-size:13px}
+ .full #sync-control{flex-basis:100%;order:4;justify-content:space-between}
+ .full h1{font-size:16px}
+ .full h1 small{font-size:11px}
+ .full nav{overflow:auto}
+}

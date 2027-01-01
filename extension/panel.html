@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台灣創業園｜人工客服</title><link rel="stylesheet" href="panel.css">
-<header><strong>園</strong><h1>台灣創業園<small>人工客服 · 自動回覆關閉　<span id="version"></span></small></h1><button id="expand">放大</button><button id="close">收合</button></header>
+<header><strong>園</strong><h1>台灣創業園<small>人工客服 · 自動回覆關閉　<span id="version"></span></small></h1><div id="sync-control"><button id="sync-all" class="primary" title="依 LINE 清單同步，可能標記已讀，歷史分析依用量計費">同步全部聊天室</button><small id="sync-summary" role="status">確認登入狀態中</small></div><button id="expand">放大</button><button id="close">收合</button></header>
 <nav hidden><b>服務中心</b><button data-view="all">工作總覽</button><button data-view="monitor">AI 聊天室監控</button><button data-view="crm">客戶 CRM</button><button data-view="outcomes" hidden>成交與風險分析</button><button data-view="campaign" hidden>分眾推播</button><b>資料中心</b><button data-view="archive">對話知識庫</button><button data-view="stats">客服回覆統計</button><button data-view="web">官網知識庫</button><button data-view="draft">AI 建議與草稿</button></nav>
 <div id="desk" hidden>
 <aside><div class="row"><button id="back-panel">← 返回聊天室</button><button id="home">主控台</button></div>
@@ -8,14 +8,14 @@
 <label>聊天室搜尋<input id="room-filter" type="search" placeholder="搜尋客戶、ID、訊息或客服"></label>
 <div class="filters"><button class="active" data-filter="all">全部</button><button data-filter="pending">待回覆</button><button data-filter="risk">高風險詞</button></div><div id="rooms"></div></aside>
 <div id="reader"><div class="reader-head"><i class="face" id="thread-face" hidden></i><div><h2 id="thread-name">選取聊天室</h2><small id="thread-id"></small></div><b id="thread-state"></b><input type="search" id="message-filter" placeholder="搜尋本對話"></div>
-<div class="scan-strip"><details><summary>掃描說明</summary><small>每 5 間分析一批，優先補足較少的分類。達飽和即停，後續只更新新對話。案例、圖片及 PDF 交由阿里雲分析，依用量計費。文件僅總管理員可查，不匯入共用知識庫。</small></details><span id="batch-note"></span><button id="batch-main">智慧背景掃描</button></div>
+<div class="scan-strip"><details><summary>掃描說明</summary><small>先同步名單與對話，再每 5 間分析一批，優先補足較少的分類。達飽和即停，後續只更新新對話。案例、圖片及 PDF 交由阿里雲分析，依用量計費。文件僅總管理員可查，不匯入共用知識庫。</small></details><span id="batch-note"></span><button id="batch-main">智慧背景掃描</button></div>
 <div class="notice">人工客服 · 只讀監控，風險詞需人工確認</div><div id="timeline"></div></div><div id="desk-draft"></div></div>
 <main><div id="metrics" hidden></div><section id="draft">
 <div id="guidance"><h2>AI 建議回覆</h2>
 <p id="tip" role="status">等待客戶提問</p><small id="sources"></small></div>
 <h2>人工回覆草稿</h2><textarea rows="3" aria-label="人工回覆草稿" placeholder="僅供複製，切換對話即清除"></textarea><p id="warning"></p><button id="copy" class="primary">確認並複製</button><small>請核對後貼至 LINE 手動發送。近期文字遮蔽常見個資後交由阿里雲擬稿。</small><small id="copied"></small>
 <div id="analysis"><h2>對話分析</h2><div id="analysis-body" role="status">等待完整的客戶提問與客服回覆。</div></div></section>
-<section id="outcomes" hidden><div class="row"><h2>成交與風險分析</h2><button id="reload-outcomes">更新分析</button></div><small>依客戶最近一筆直接關聯的 CRM 案件分類。客戶文字中的因素是待核對線索，同一人可有多項。未建案與洽談中分開計算。</small><div id="outcome-data"></div></section>
+<section id="outcomes" hidden><div class="row"><h2>成交與風險分析</h2><button id="reload-outcomes">更新分析</button></div><small>依每位客戶最近的 CRM 案件統計。未建案的客戶另列，對話中提到的因素需由客服核對。</small><div id="outcome-data"></div></section>
 <section id="campaign" hidden><h2>LINE 分眾推播</h2><small id="delivery"></small>
 <div class="crm-grid"><div><h3>1　篩選受眾</h3>
 <select id="logic"><option value="any">符合任一標籤</option><option value="all">全部標籤都符合</option></select>
@@ -26,9 +26,9 @@
 <h3>聊天室預覽</h3><p id="campaign-preview"></p><button class="primary" id="save-draft">儲存草稿</button><p id="campaign-note" role="status"></p>
 <h3>3　核對名單與審核</h3><div id="campaign-log"></div></div></div></section>
 <section id="clients" hidden>
-<div class="row"><h2>客戶 CRM</h2><button id="crm-sync" hidden>同步全部個人聊天室</button></div>
+<div class="row"><h2>客戶 CRM</h2><button id="crm-sync">只同步個人聊天室</button></div>
 <small>依 LINE UID 建檔，略過群組。同步會讀取客戶文字並整理待核對線索，可能標記已讀，不會發送訊息。</small>
-<p id="crm-progress" role="status"></p>
+<p id="crm-progress" role="status"></p><div id="sync-metrics" hidden></div>
 <form id="crm-search"><input type="search" maxlength="100" aria-label="搜尋 LINE 客戶" placeholder="姓名、公司、電話、需求、地區、負責人或 UID"><button class="primary">搜尋</button><button type="button" id="crm-reset">全部</button></form>
 <div class="row"><b id="crm-count" role="status"></b><button id="crm-refresh">更新名單</button></div>
 <div class="client-columns" aria-hidden="true"><span>LINE 客戶</span><span>UID 尾碼</span><span>負責人</span><span>案件狀態</span><span>客戶標籤</span><span>操作</span></div><div id="crm-list"></div><div class="row"><button id="crm-prev">上一頁</button><small id="crm-page"></small><button id="crm-next">下一頁</button></div><dialog id="client-drawer" aria-labelledby="drawer-title"><div class="row"><h2 id="drawer-title">客戶詳情</h2><button id="drawer-close" autofocus>關閉 ✕</button></div><div id="crm-info"></div></dialog>
@@ -37,7 +37,7 @@
 <small id="uid"></small>
 <p id="status" role="status"></p><div id="customer"></div>
 <form id="find" hidden><input aria-label="查詢會員" placeholder="會員、公司或電話" minlength="2" required maxlength="80"><button>查詢</button></form><div id="results"></div></section>
-<section id="monitor"><h2>AI 聊天室監控</h2><small>請將 LINE OA 清單設為「全部」。每找到 5 間就分析，依預覽優先處理案例較少的類別。每間保存進度，逐案遮蔽個資、分類及去重，阿里雲依用量計費。背景掃描會依 LINE UID 自動建檔，群組略過建檔，訊息可能標記已讀，未開放 AI 回覆。</small><p id="batch-progress" role="status"></p><button id="batch" class="primary">智慧背景掃描</button><p id="progress" role="status"></p><button id="history">掃描歷史對話</button><div id="signatures"></div><input type="search" id="dialog-filter" placeholder="搜尋問題、回答或署名"><div id="dialogues"></div><p id="review-status"></p></section><section id="archive" hidden><h2>對話知識庫</h2><small>每 100 間有效聊天室檢查一次，連續三批各新增少於 2 筆流程，且八類各滿 5 筆即停止回溯。補充草稿不列入統計。</small><div id="coverage"></div><small>最近 200 筆 · 自動整理為待審核，不會發送給客戶</small><input id="search-library" type="search" placeholder="搜尋問題、回答或客服"><div id="cases"></div></section>
+<section id="monitor"><h2>AI 聊天室監控</h2><small>請將 LINE OA 清單設為「全部」。每 5 間先同步名單與對話，再回溯歷史，優先補足案例較少的分類。每間保存進度，逐案遮蔽個資、分類及去重，阿里雲依用量計費。背景掃描會依 LINE UID 自動建檔，群組略過建檔，訊息可能標記已讀，未開放 AI 回覆。</small><p id="batch-progress" role="status"></p><button id="batch" class="primary">智慧背景掃描</button><p id="progress" role="status"></p><button id="history">掃描歷史對話</button><div id="signatures"></div><input type="search" id="dialog-filter" placeholder="搜尋問題、回答或署名"><div id="dialogues"></div><p id="review-status"></p></section><section id="archive" hidden><h2>對話知識庫</h2><small>每 100 間有效聊天室檢查一次，連續三批各新增少於 2 筆流程，且八類各滿 5 筆即停止回溯。補充草稿不列入統計。</small><div id="coverage"></div><small>最近 200 筆 · 自動整理為待審核，不會發送給客戶</small><input id="search-library" type="search" placeholder="搜尋問題、回答或客服"><div id="cases"></div></section>
 <section id="stats" hidden><h2>客服回覆統計</h2><small>已掃描的聊天室 · 每則回覆只計一次 · 署名不代表授權身分</small><div id="totals"></div></section>
 <section id="web"><h2>官網知識庫</h2><div class="row"><input id="kb-query" type="search" placeholder="搜尋費用、地區或服務" aria-label="搜尋官網"><button id="kb-clear">清除</button></div><select id="kb-category" aria-label="分類"><option value="">全部分類</option></select><small id="kb-count"></small><div id="kb-results"></div></section>
 

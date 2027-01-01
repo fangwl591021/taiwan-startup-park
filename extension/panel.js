@@ -3,7 +3,7 @@ let disposed=false,syncTimer,scanTimer;
 const delays=new Map();
 function shutdown(close=true){
  if(disposed)return;
- disposed=true;stopBatch=cancelled=true;countdown=false;
+ disposed=true;stopBatch=cancelled=true;
  generation++;request++;room='';
  clearTimeout(hintTimer);clearTimeout(analysisTimer);hintRev++;analysisRev++;
  clearInterval(syncTimer);clearInterval(scanTimer);
@@ -34,7 +34,7 @@ window.addEventListener('unhandledrejection',event=>{
  if(/extension context invalidated/i.test(String(event.reason))){event.preventDefault();shutdown();}
 });
 let pairs=[];
-let batch=false,stopBatch=false,automatic=false,selected='',filter='all',note='',directory=new Map(),threads=new Map(),visited=new Set(),errors=new Set(),originRoom='',loadingList=false;
+let batch=false,stopBatch=false,syncInitialized=false,selected='',filter='all',note='',directory=new Map(),threads=new Map(),visited=new Set(),errors=new Set(),loadingList=false;
 const tell=value=>{note=value;$('#crm-progress').textContent=value;if(runner)void send({action:'report',note:value}).catch(()=>{});$('#batch-progress').textContent=value;$('#batch-note').textContent=value;};
 const rooms=async(mode='read',offset=0)=>{
  const result=await send({action:'rooms',room,mode,offset});
@@ -44,6 +44,7 @@ const rooms=async(mode='read',offset=0)=>{
   if(!old)directory.set(entry.key,entry);
   else {
    if(entry.uid)old.uid=entry.uid;
+   old.offset=entry.offset;old.direct=entry.direct;
    old.updated=entry.updated;
    if(entry.avatar)old.avatar=entry.avatar;
    if(entry.name)old.name=entry.name;
@@ -112,7 +113,7 @@ async function showVisible(){
 async function* discover(){
  const pending=[],seen=new Set();
  await rooms('first');
- let idle=0,number=0;
+ let idle=0,number=0,stalled=0;
  while(!stopBatch&&!disposed){
   await pause(600);
   if(stopBatch||disposed)return;
@@ -145,23 +146,25 @@ async function* discover(){
   if(moved){await rooms('seek',page.offset);await pause(380);}
   if(stopBatch||disposed)return;
   const next=await rooms('next');
-  if(!page.end&&next.offset===page.offset)throw Error('清單捲動中斷');
+  if(!page.end&&Math.abs(next.offset-page.offset)<1&&before===seen.size){
+   if(++stalled>=4)throw Error('清單捲動中斷，請確認 LINE 清單已設為全部');
+  }else stalled=0;
  }
  if(pending.length&&!stopBatch&&!disposed)
   yield {number:++number,items:prioritize(pending,library?.coverage)};
  if(!seen.size&&!stopBatch&&!disposed)throw Error('找不到聊天室清單，請將 LINE OA 切至「全部」');
 }
-async function goTo(entry,restore=false){
+async function goTo(entry){
  if(!entry)return false;
  if(entry.uid&&entry.uid===room)return true;
  await rooms('seek',entry.offset);await pause(380);
- if(stopBatch&&!restore)return false;
+ if(stopBatch)return false;
  const before=room;
  const action=await send({action:'select',room,key:entry.key});
  if(!action?.ok)return false;
  for(let i=0;i<28;i++){
   await pause(300);
-  if(stopBatch&&!restore)return false;
+  if(stopBatch)return false;
   const c=await send({action:'context'});
   if(!c.room||room!==c.room||(entry.uid?room!==entry.uid:room===before))continue;
   // Wait for the actual message list before attributing customer fields.
@@ -173,12 +176,24 @@ async function goTo(entry,restore=false){
  }
  return false;
 }
-let currentProfile={},activeEntry=null;
+let currentProfile={},activeEntry=null,messageTotal=0;
+const threadSizes=new Map(),avatarRooms=new Set();
 async function publishThread(){
  if(!runner||!library||!room||!rows.size)return;
  keepThread();
  const t=threads.get(room);
- if(t)await send({action:'report',thread:{...t,key:activeEntry?.cardKey,total:t.messages.length,messages:t.messages.slice(-200)}});
+ if(!t)return false;
+ const uid=room,rev=generation;
+ const saved=await send({action:'report',thread:{...t,key:activeEntry?.cardKey,total:t.messages.length,messages:t.messages.slice(-200)}});
+ if(!saved?.accepted||rev!==generation||room!==uid)return false;
+ const n=threadSizes.get(uid)||0;
+ if(t.messages.length>n){messageTotal+=t.messages.length-n;threadSizes.set(uid,t.messages.length);}
+ if(t.avatar&&!avatarRooms.has(uid)){
+  const img=new Image();img.referrerPolicy='no-referrer';img.src=t.avatar;
+  const loaded=await Promise.race([img.decode().then(()=>img.naturalWidth>0).catch(()=>false),pause(2200).then(()=>false)]);
+  if(loaded)avatarRooms.add(uid);
+ }
+ return true;
 }
 function rememberThread(t){
  const previous=threads.get(t.uid);
@@ -233,96 +248,116 @@ async function capture(active,list,rev){
  }
 }
 async function batchRun(){
- if(disposed)return;
- if(batch||!library||!room||reading||running)return;
+ if(disposed||batch||!library||reading||running)return;
  saturation=false;unchanged=0;samples=0;signalCount=signalFailures=0;
  const limit=library.policy?.cutoff;
- const incremental=!!limit;
  historyCounts={created:0,duplicate:0,skip:0,failed:0};
- batch=true;stopBatch=false;originRoom=room;visited.clear();errors.clear();directory.clear();
- $('#batch').textContent=$('#batch-main').textContent='停止掃描';
- let reason='',added=0,existing=0,missing=0,failed=0;
- const registered=new Set(),processed=new Set();
- const progress=state=>runner?send({action:'report',progress:{state,found:directory.size,checked:registered.size,added,existing,failed,missing,errors:errors.size,signals:signalCount,signalFailures}}).catch(()=>null):null;
- const totals=()=> ' · CRM 新增 '+added+'、已有 '+existing+'、待補名稱 '+missing+'、失敗 '+failed+' · 新線索 '+signalCount+'、線索未完成 '+signalFailures;
+ batch=true;stopBatch=false;visited.clear();errors.clear();directory.clear();
+ threadSizes.clear();avatarRooms.clear();
+ let reason='',phase='contacts',added=0,existing=0,missing=0,interrupted=false;
+ const registered=new Set(),failed=new Set(),processed=new Set(),groups=new Set();
+ function progress(state,flush=false){
+  if(!runner||disposed)return;
+  const counts={state,phase,found:directory.size,checked:registered.size,added,existing,failed:failed.size,missing,
+   errors:errors.size,signals:signalCount,signalFailures,processed:processed.size,groups:groups.size,
+   threads:threadSizes.size,messages:messageTotal,avatars:avatarRooms.size,scanned:visited.size};
+  return send({action:'report',progress:counts,flush}).catch(()=>null);
+ }
+ messageTotal=0;
+ const heartbeat=setInterval(()=>{if(!disposed&&batch)void progress('running');},20000);
+ function registeredOK(id,r){
+  if(registered.has(id))return;
+  registered.add(id);failed.delete(id);
+  if(r.existing)existing++;else {added++;if(r.needsName)missing++;}
+ }
+ // Process rendered rows before history. Do not wait for slow OCR or model calls
+ // to reach later pages of the virtual list. Recover unresolved rows on pass two.
  try{
-  for await(const chunk of discover()){
-   currentBatch='第 '+chunk.number+' 批 · ';
-   const uids=chunk.items.map(e=>e.uid).filter(id=>/^U[a-f0-9]{32}$/.test(id)&&!registered.has(id));
-   if(uids.length&&!stopBatch){
-    const page=await send({action:'registerListed',room,uids}).catch(()=>null);
-    if(page?.expired)throw Error('工作階段已失效');
-    for(const r of page?.results||[]){
-     registered.add(r.uid);
-     if(r.existing)existing++;else {added++;if(r.needsName)missing++;}
+  for(const pass of crmOnly?['contacts']:['contacts','history']){
+   if(disposed||stopBatch)break;
+   phase=pass;
+   const contacts=phase==='contacts';
+   for await(const chunk of discover()){
+    currentBatch='第 '+chunk.number+' 批 · ';
+    const uids=chunk.items.filter(e=>e.direct&&/^U[a-f0-9]{32}$/.test(e.uid)&&!registered.has(e.uid)).map(e=>e.uid);
+    if(uids.length&&!stopBatch){
+     const page=await send({action:'registerListed',room,uids}).catch(()=>null);
+     if(page?.expired)throw Error('工作階段已失效');
+     for(const r of page?.results||[])registeredOK(r.uid,r);
+     for(const id of uids)if(!registered.has(id))failed.add(id);
     }
-   }
-   await progress('running');
-   for(const entry of chunk.items){
-   if(stopBatch)break;
-   if(entry.uid&&visited.has(entry.uid))continue;
-   const skipHistory=crmOnly||saturation||(limit&&Number.isFinite(entry.updated)&&entry.updated<Date.parse(limit));
-   if(skipHistory&&entry.uid&&!entry.uid.startsWith('U'))continue;
-   if(skipHistory&&entry.uid&&processed.has(entry.uid))continue;
-   tell(currentBatch+(skipHistory?'CRM 建檔 · ':incremental?'增量更新 · ':'掃描中 · ')+(skipHistory?registered.size:visited.size)+' / '+directory.size+' 間 · '+(entry.name||'聊天室'));
-   let opened=false;
-   try{opened=await goTo(entry);}catch{opened=false;}
-   if(!opened){if(!stopBatch)errors.add(entry.key);continue;}
-   if(stopBatch)break;
-   if(visited.has(room))continue;
-   activeEntry=entry;
-   const target=room;
-   if(/^U[a-f0-9]{32}$/.test(target)&&!registered.has(target)){
-    const result=await send({action:'autoCreate',room:target,verifiedRoom:entry.uid,listName:entry.name}).catch(()=>null);
-    if(result?.expired)throw Error('工作階段已失效');
-    if(room!==target||stopBatch){errors.add(entry.key);continue;}
-    registered.add(target);
-    if(!result?.ok)failed++;
-    else if(result.existing)existing++;
-    else {added++;if(result.needsName)missing++;}
-   }
-   if(skipHistory){
-    if(target.startsWith('U')){
-     const rev=generation;
-     const data=await send({action:'scan',room:target,profile:true}).catch(()=>null);
-     if(rev===generation&&target===room&&data?.rows?.length){
+    await progress('running',chunk.number===1);
+    for(const entry of chunk.items){
+     if(disposed||stopBatch||(!contacts&&saturation))break;
+     if(entry.uid&&/^[CR]/.test(entry.uid)){
+      groups.add(entry.uid);
+      if(crmOnly)continue;
+     }
+     if(entry.uid&&(contacts?processed:visited).has(entry.uid))continue;
+     if(!contacts&&limit&&Number.isFinite(entry.updated)&&entry.updated<Date.parse(limit)){unchanged++;continue;}
+     tell(currentBatch+(contacts?'同步名單與對話 · '+processed.size:'歷史分析 · '+visited.size)+' / '+directory.size+' 間');
+     let opened=false;
+     try{opened=await goTo(entry);}catch{opened=false;}
+     if(disposed||stopBatch)break;
+     if(!opened){errors.add(entry.key);continue;}
+     activeEntry=entry;
+     const target=room,rev=generation;
+     if(!target||entry.uid!==target){errors.add(entry.key);continue;}
+     if(target.startsWith('U')){
+      if(!registered.has(target)){
+       const result=await send({action:'autoCreate',room:target,verifiedRoom:entry.uid,listName:entry.name}).catch(()=>null);
+       if(result?.expired)throw Error('工作階段已失效');
+       if(!result?.ok)failed.add(target);else registeredOK(target,result);
+      }
+     }else{
+      groups.add(target);
+      if(crmOnly)continue;
+     }
+     if(rev!==generation||target!==room||stopBatch){errors.add(entry.key);continue;}
+     if(contacts){
+      if(processed.has(target))continue;
+      let data;
+      for(let retry=0;retry<4&&rev===generation&&!stopBatch;retry++){
+       data=await send({action:'scan',room:target,profile:true}).catch(()=>null);
+       if(data?.rows?.length&&(entry.avatar||data.profile?.avatar||retry>=1))break;
+       await pause(350);
+      }
+      if(!data?.rows?.length||rev!==generation||stopBatch){errors.add(entry.key);continue;}
       if(!library)await refreshLibrary(rev);
-      if(rev!==generation||target!==room){errors.add(entry.key);continue;}
+      if(rev!==generation){errors.add(entry.key);continue;}
       if(!library)throw Error('無法驗證登入狀態');
       if(data.profile?.avatar)currentProfile.avatar=data.profile.avatar;
-      processed.add(target);
+      if(data.profile?.displayName)currentProfile.displayName=data.profile.displayName;
       collect(data.rows);
-      await publishThread();
-      if(rev===generation)await capture(target,data.rows,rev);
+      if(!await publishThread()){errors.add(entry.key);continue;}
+      processed.add(target);
+      if(rev===generation&&registered.has(target))await capture(target,data.rows,rev);
+     }else{
+      if(visited.has(target))continue;
+      if(!await scan(true,true)||room!==target){if(!stopBatch)errors.add(entry.key);continue;}
+      visited.add(target);
+      if(threadSizes.has(target))errors.delete(entry.key);
      }
-     else errors.add(entry.key);
-     if(!library&&room===target&&data?.expired)throw Error('工作階段已失效');
+     if(!library&&!stopBatch&&room===target)throw Error('工作階段已失效');
+     await progress('running');
     }
-    unchanged++;continue;
+    if(disposed||stopBatch)break;
+    await progress('running',true);
+    if(!contacts&&saturation){reason='知識庫已飽和，停止歷史掃描';break;}
    }
-   if(!await scan(true,true)||room!==target){if(!stopBatch)errors.add(entry.key);}
-   else visited.add(target);
-   if(saturation){reason='知識庫已飽和，停止歷史掃描 · 已評估 '+samples+' 間 · 已繼續處理 CRM 名單';}
-   if(!library&&!stopBatch&&room===target)throw Error('工作階段已失效');
-   }
-   if(stopBatch||disposed)break;
-   await progress('running');
-   tell(currentBatch+'已分析 '+visited.size+' 間 · 未完成 '+errors.size+totals()+historySummary());
   }
- }catch(e){reason=e.message||'掃描中斷';}
+ }catch(e){interrupted=true;reason=e.message||'掃描中斷';}
  finally{
+  clearInterval(heartbeat);
   if(disposed)return;
-  let restored=originRoom===room;
-  try{
-   if(!runner&&!restored&&!stopBatch)restored=await goTo([...directory.values()].find(d=>d.uid===originRoom),true);
-   if(!runner)await rooms('back');
-  }catch{}
   batch=false;cancelled=false;
-  $('#batch').textContent=$('#batch-main').textContent='繼續背景掃描';
-  await progress(stopBatch||reason&&!saturation?'stopped':!directory.size||failed||errors.size||signalFailures?'partial':'completed');
-  tell((stopBatch?'已停止':reason||(crmOnly?'CRM 同步結束':incremental?'增量更新結束':'本輪結束'))+(crmOnly?' · 清單 '+directory.size+' 間':' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 略過分析 '+unchanged)+' · 未完成 '+errors.size+totals()+historySummary());
-  if(room&&!runner){await refreshLibrary(generation);void load('lookup');if(restored&&!rows.size)void scan();}
-  renderList();renderThread();
+  const incomplete=!directory.size||failed.size||errors.size||signalFailures;
+  const state=stopBatch||interrupted?'stopped':incomplete?'partial':'completed';
+  await progress(state,true);
+  const end=stopBatch?'已停止':reason||(crmOnly?'CRM 同步結束':limit?'增量更新結束':'本輪結束');
+  tell(end+(crmOnly?' · 清單 '+directory.size+' 間':' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 略過分析 '+unchanged)+
+   ' · 未完成 '+errors.size+' · CRM 新增 '+added+'、已有 '+existing+'、待補名稱 '+missing+'、失敗 '+failed.size+
+   ' · 已讀對話 '+threadSizes.size+' 間、頭貼 '+avatarRooms.size+' 間 · 新線索 '+signalCount+'、線索未完成 '+signalFailures+historySummary());
  }
 }
 let lastClientsRefresh=0,runner=false,remoteRunning=false,remoteCRM=false,startedRunner=false,lastReport='',polling=false,reportRun=0,reportSeq=0;
@@ -332,9 +367,9 @@ async function reportStatus(command='status',manual=false,only=false){
   startError='';
   const since=Date.now();
   while(polling&&!disposed&&Date.now()-since<16000)await pause(100);
-  if(polling||!room||!library){startError=polling?'進度查詢逾時，請重新點同步':'請先選取 LINE 對話並確認管理員登入';tell(startError);return;}
+  if(polling||!library){startError=polling?'進度查詢逾時，請重新點同步':'請先選取 LINE 對話並確認管理員登入';tell(startError);return;}
  }
- if(disposed||runner||!room||!library||polling)return;
+ if(disposed||runner||!library||polling)return;
  polling=true;
  const rev=generation;
  try{
@@ -346,25 +381,27 @@ async function reportStatus(command='status',manual=false,only=false){
   }
   if(info.running)startError='';
   remoteRunning=!!info.running;remoteCRM=!!info.crmOnly;
-  $('#crm-sync').textContent=remoteRunning?(remoteCRM?'停止 CRM 同步':'改為優先同步 CRM'):'同步全部個人聊天室';
-  $('#crm-sync').hidden=!library;
+  updateSync(info);
   tell(startError||info.note||(library?.policy?.cutoff?'已達飽和，只學習新對話':'背景掃描尚未啟動'));
-  $('#batch').textContent=$('#batch-main').textContent=remoteRunning?'停止背景掃描':library?.policy?.cutoff?'更新新對話':'繼續背景掃描';
+  $('#batch').textContent=$('#batch-main').textContent=remoteRunning?'停止背景掃描':library?.policy?.cutoff?'更新新對話':info.run?'繼續背景掃描':'同步全部聊天室';
   const change=info.run+'|'+info.running+'|'+(info.version||0);
   if(remoteRunning&&full&&view==='crm'&&!$('#client-drawer').open&&Date.now()-lastClientsRefresh>20000&&clientPage===0&&!$('#crm-search input').value&&!$('#crm-info').contains(document.activeElement)&&!$('#crm-info details[open]')){
    lastClientsRefresh=Date.now();void loadClients();
   }
   if(info.run&&change!==lastReport&&(!remoteRunning||full)){
-   if(reportRun!==info.run){reportRun=info.run;reportSeq=0;}
+   if(reportRun!==info.run){reportRun=info.run;if(!threads.size)reportSeq=0;}
    while(rev===generation&&!disposed){
     const res=await send({action:'transcripts',room,since:reportSeq});
-    if(!res?.items||rev!==generation)return;
+    if(rev!==generation)return;
+    if(res?.expired){library=null;threads.clear();directory.clear();clearClients();drawLibrary();renderList();renderThread();return;}
+    if(!res?.items)return;
     for(const item of res.items){
      if(item.messages)rememberThread(item);else addCard(item);
      reportSeq=item.seq;
     }
     if(full&&view==='monitor')renderList();
-    if(res.items.length<10)break;
+    if(full&&view==='crm')refreshClientFaces();
+    if(!res.more||res.items.length===0)break;
     if(info.running&&reportSeq>=info.version)break;
    }
    if(rev!==generation)return;
@@ -373,35 +410,29 @@ async function reportStatus(command='status',manual=false,only=false){
     if(full&&view==='monitor')void loadMonitorClients();
     if(full&&view==='crm'&&!$('#client-drawer').open)void loadClients();
     await refreshLibrary(rev);
-    if(rev===generation&&!$('#find input').value&&!$('#results').childElementCount)void load('lookup');
+    if(room&&rev===generation&&!$('#find input').value&&!$('#results').childElementCount)void load('lookup');
    }
   }
  }catch{tell('背景掃描狀態暫時無法取得');}finally{polling=false;}
 }
 async function toggleBatch(){
  if(!library){tell('請先以總管理員登入後台，再更新');return;}
- if(countdown){countdown=false;automatic=true;tell('已取消背景掃描');$('#batch').textContent=$('#batch-main').textContent='開始背景掃描';return;}
  if(!runner&&remoteRunning){
   const result=await send({action:'stop',room}).catch(()=>null);
   if(result&&!result.error){remoteRunning=false;tell(result.note||'已停止');$('#batch').textContent=$('#batch-main').textContent='重新背景掃描';}
   return;
  }
- if(!runner)await reportStatus('start',true);
+ if(!runner)await startSync(false);
 }
 $('#batch').onclick=$('#batch-main').onclick=toggleBatch;
-let countdown=false;
-async function autoStart(){
- if(automatic||!room||!library||runner||disposed)return;
- automatic=true;
+async function initSyncStatus(){
+ if(syncInitialized||!room||!library||runner||disposed)return;
+ syncInitialized=true;
  const state=await send({action:'status',room}).catch(()=>null);
  if(state?.run){await reportStatus();return;}
  if(!state||disposed)return;
- const incremental=!!library?.policy?.cutoff;
- countdown=true;
- tell((incremental?'4 秒後增量更新':'4 秒後背景掃描')+'並依 UID 建檔，群組不建檔。LINE 可能標記已讀。');
- $('#batch').textContent=$('#batch-main').textContent='停止背景掃描';
- await pause(4000);
- if(countdown&&!disposed){countdown=false;await reportStatus('start',false,full&&view==='crm');}
+ updateSync(state);
+ tell('按「同步全部聊天室」即可開始。請將 LINE 清單設為「全部」。');
 }
 async function runHidden(){
  if(startedRunner)return;
@@ -736,7 +767,8 @@ async function sync(force=false){
   stamp=next;room=c.room;
   $('#room').textContent=!room?'請選取台灣創業園對話':room.startsWith('U')?'個人對話':'群組對話';
   $('#uid').textContent=room;
-  if(room&&runner){void runHidden().catch(()=>{if(live())tell('背景作業中斷，請重新掃描');});return;}
+  if(runner){void runHidden().catch(()=>{if(live())tell('背景作業中斷，請重新掃描');});return;}
+  if(!room)void refreshLibrary(generation).then(()=>reportStatus()).catch(()=>{});
   if(changed&&full&&view==='crm')void loadClients(clientPage);
   if(room&&!batch){if(changed){selected=room;renderThread();if(full&&view==='monitor')void loadMonitorClients();void showVisible().catch(()=>{});}void scan(force);void load('lookup');}
  }catch{wipe();stamp='';$('#status').dataset.tone='error';$('#status').textContent='請重新整理 LINE OA 或重新載入擴充功能。';}
@@ -864,7 +896,7 @@ function display(next){
 }
 $('#expand').onclick=()=>{
  full=!full;parent.postMessage(full?'full':'compact','https://chat.line.biz');display(full?'monitor':'all');
- if(full&&room)refreshLibrary(generation);
+ if(full)refreshLibrary(generation);
 };
 for(const b of document.querySelectorAll('nav button'))b.onclick=()=>display(b.dataset.view);
 function resetScan(){
@@ -888,7 +920,7 @@ function drawLibrary(){
   $('[data-view="'+page+'"]').hidden=!library;
   if(!library)$('#'+page).hidden=true;
  }
- $('#crm-sync').hidden=!library;
+ if(!library&&!runner)$('#sync-summary').textContent='需總管理員登入';
  const cases=$('#cases'),totals=$('#totals'),metrics=$('#metrics');
  const summary=$('#coverage');summary.replaceChildren();
  if(library?.coverage){
@@ -1017,15 +1049,15 @@ async function scan(manual=false,inside=false){
    if(changed||manual||!started||!threads.has(room)){organize();keepThread();}
    started=true;
    $('#progress').textContent='目前聊天室 · '+rows.size+' 則訊息';
-   void autoStart();return;
+   void initSyncStatus();return;
   }
   if(!library.policy)throw Error('伺服器尚未支援進度保存');
-  if(!list.length){if(!inside)void autoStart();$('#progress').textContent='等待 LINE OA 載入對話…';return;}
+  if(!list.length){$('#progress').textContent='等待 LINE OA 載入對話…';return;}
   if(started&&!manual&&!changed)return;
   const {cursor,cutoff}=library.policy||{};
   let delta=await freshRows(list,cursor,cutoff);
   if(rev!==generation||stopBatch)return false;
-  await publishThread();
+  if(!await publishThread())return false;
   await capture(active,list,rev);
   if(!library||rev!==generation)return false;
   if(delta.found&&!delta.items.length){unchanged++;return true;}
@@ -1065,7 +1097,7 @@ async function scan(manual=false,inside=false){
   if(!fresh.size){unchanged++;return true;}
   await readAttachments(delta.items,active,rev);
   if(rev!==generation||stopBatch)return false;
-  const entries=organize().filter(e=>fresh.has(e.id));await publishThread();
+  const entries=organize().filter(e=>fresh.has(e.id));if(!await publishThread())return false;
   $('#progress').textContent='正在比對署名及儲存候選問答…';
   // Preserve staff counters only. Knowledge comes from redacted procedure summaries.
   let ok=await save(rev,entries.map(({id,speaker,time})=>({id,speaker,time})));
@@ -1083,7 +1115,6 @@ async function scan(manual=false,inside=false){
   }
 
   if(rev===generation)$('#progress').textContent=ok?(steps>=10000?'本輪達上限':'已掃描可載入內容')+' · '+rows.size+' 則訊息 · '+pairs.length+' 組問答，敏感或過長內容略過':'同步未完成，請重新掃描';
-  if(ok&&rev===generation&&!inside)void autoStart();
   return ok&&rev===generation&&steps<10000&&!cancelled;
  }catch{if(rev===generation)$('#progress').textContent='讀取中斷，請重新掃描';}
  finally{
@@ -1120,4 +1151,4 @@ function renderPairs(){
  }
 }
 $('#dialog-filter').oninput=renderPairs;
-scanTimer=setInterval(()=>{if(!runner&&!document.hidden&&full&&view==='monitor')void showVisible().catch(()=>{});if(room&&!runner&&!document.hidden){if(!countdown)void reportStatus();if(!$('#dialogues details[open]'))scan();}},3000);
+scanTimer=setInterval(()=>{if(!runner&&!document.hidden&&full&&view==='monitor')void showVisible().catch(()=>{});if(!runner&&!document.hidden){void reportStatus();if(room&&!$('#dialogues details[open]'))scan();}},3000);

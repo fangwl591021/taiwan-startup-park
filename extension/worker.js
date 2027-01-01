@@ -7,23 +7,25 @@ function serial(fn){
  const pending=lock.then(fn,fn);lock=pending.catch(()=>{});return pending;
 }
 async function track(j,state){
- if(!j.originRoom)return;
+ if(typeof j.originRoom!=='string')return;
  const entries={...j.counts,run:j.run,state,mode:j.crmOnly?'crm':'history'};
- await request({action:'crmSyncStatus',room:j.originRoom,oa:'U49da51a4939ff030504d002cd688dd0b',entries}).catch(()=>null);
+ const ack=await request({action:'crmSyncStatus',room:j.originRoom,oa:'U49da51a4939ff030504d002cd688dd0b',entries}).catch(()=>null);
+ j.unconfirmed=!ack?.ok;
+ j.lastSent=Date.now();
 }
 async function finish(j,note){
  await track(j,j.terminal||'stopped');
  const id=j.id;
- await storeJob({note,running:false,run:j.run,version:sequence});
+ await storeJob({note,running:false,run:j.run,version:sequence,counts:j.counts,unconfirmed:j.unconfirmed,terminal:j.terminal||'stopped'});
  if(id){
   const tab=await chrome.tabs.get(id).catch(()=>null);
-  if(tab&&!tab.active&&tab.url?.startsWith('https://chat.line.biz/U49da51a4939ff030504d002cd688dd0b/chat/'))await chrome.tabs.remove(id).catch(()=>{});
+  if(tab&&!tab.active&&tab.url?.startsWith('https://chat.line.biz/U49da51a4939ff030504d002cd688dd0b/')&&['','chat'].includes(new URL(tab.url).pathname.split('/')[2]))await chrome.tabs.remove(id).catch(()=>{});
  }
 }
 chrome.tabs.onRemoved.addListener(id=>serial(async()=>{
  const j=await job();
  if(j.id===id)await track(j,"stopped");
- if(j.id===id)await storeJob({running:false,run:j.run,note:'背景分頁已關閉，掃描停止'});
+ if(j.id===id)await storeJob({running:false,terminal:'stopped',counts:j.counts,unconfirmed:j.unconfirmed,run:j.run,note:'背景分頁已關閉，掃描停止'});
 }));
 chrome.tabs.onActivated.addListener(({tabId})=>serial(async()=>{
  const j=await job();
@@ -39,15 +41,15 @@ async function control(msg,tab,room){
  const j=await job();
  if(msg.action==='start'){
   if(j.running||(!msg.manual&&j.run))return j;
-  if(!room||msg.room!==room)return {stale:true};
+  if(msg.room!==room||!tab.active)return {stale:true};
   const check=await handle({action:'library',room},tab.id);
   if(!check?.labels)return {note:'總管理員登入失效'};
   const url=new URL(tab.url);
   url.hash='';url.search='';
   const bg=await chrome.tabs.create({windowId:tab.windowId,active:false,url:url.href});
   const state={originRoom:room,crmOnly:!!msg.crmOnly,id:bg.id,run:Date.now(),running:true,note:'正在載入背景聊天室…'};
-  transcripts.clear();listing.clear();sequence=0;await storeJob(state);
-  await track(state,'started');
+  sequence=Math.max(sequence,j.version||0);await storeJob(state);
+  await track(state,'started');await storeJob(state);
   await chrome.tabs.sendMessage(bg.id,{action:'runner'},{frameId:0}).catch(()=>{});
   return state;
  }
@@ -59,9 +61,10 @@ async function control(msg,tab,room){
    const {state,...counts}=msg.progress;
    j.counts=counts;
    if(state!=='running')j.terminal=state;
+   if(!j.terminal&&(msg.flush||Date.now()-(j.lastSent||0)>15000))await track(j,'running');
    await storeJob(j);
-   if(!j.terminal)await track(j,'running');
   }
+  sequence=Math.max(sequence,j.version||0);
   if(Array.isArray(msg.list)){
    for(const item of msg.list){
     if(!item.key)continue;
@@ -74,7 +77,8 @@ async function control(msg,tab,room){
   if(msg.thread?.uid===room&&room){
    if(msg.thread.key)listing.delete(msg.thread.key);
    listing.delete(room);
-   transcripts.set(room,{...msg.thread,seq:++sequence});
+   const earlier=transcripts.get(room);
+   transcripts.set(room,{...msg.thread,avatar:msg.thread.avatar||earlier?.avatar||'',seq:++sequence});
    j.version=sequence;
    j.completed=(j.completed||0)+1;
    await storeJob(j);
@@ -82,7 +86,7 @@ async function control(msg,tab,room){
   }
   if(msg.done)await finish(j,msg.note);
   else if(msg.note)await storeJob({...j,note:msg.note});
-  return {ok:true};
+  return {ok:true,accepted:!!room&&msg.thread?.uid===room};
  }
  return {...j,runner:j.id===tab.id};
 }
@@ -146,24 +150,26 @@ async function handle(msg,id){
   if(msg.action==='openVisible'&&tab.active&&(await job()).id!==id)
    return chrome.tabs.sendMessage(id,{action:'openVisible',room,uid:msg.uid,key:msg.key},{frameId:0});
  }
+ if(atList&&['library','insights'].includes(msg.action))return request({action:msg.action,room:'',oa:'U49da51a4939ff030504d002cd688dd0b'});
  if(atList&&msg.action==='crmDetail'&&tab.active&&/^U[a-f0-9]{32}$/.test(msg.target))return request({action:'lookup',oa:'U49da51a4939ff030504d002cd688dd0b',room:msg.target});
  if(atList&&msg.action==='crmList'){
   return request({action:'crmList',room:'',oa:'U49da51a4939ff030504d002cd688dd0b',entries:msg.entries,query:msg.query});
  }
  if(msg.action==='context'){const j=await job();return {room,runner:j.id===id,crmOnly:j.id===id&&!!j.crmOnly};}
- if(['start','stop','report','status'].includes(msg.action))return serial(()=>control(msg,tab,room));
+ if(['start','stop','report','status'].includes(msg.action))return (room||atList)?serial(()=>control(msg,tab,room)):{stale:true};
  if(['checkpoint','rooms','older','select','restore','history','vision','asset'].includes(msg.action)&&(tab.active||(await job()).id!==id))return {error:'僅供背景掃描'};
- if(msg.action==='transcripts'&&room){
-  const check=await handle({action:'library',room},id);
-  if(!check?.labels)return {expired:true};
+ if(msg.action==='transcripts'&&(room||atList)){
+  const check=await request({action:'me'});
+  if(!check?.admin)return {expired:true};
   const since=Number(msg.since)||0;
   const items=[...transcripts.values(),...listing.values()].filter(t=>t.seq>since)
-   .sort((a,b)=>a.seq-b.seq).slice(0,10);
-  return {items};
+   .sort((a,b)=>a.seq-b.seq).slice(0,26);
+  return {items:items.slice(0,25),more:items.length>25};
  }
 
  if(room&&msg.action==='documents'&&transcripts.has(msg.room))return request({action:'documents',room:msg.room,oa:m[1]});
- if(!room||room!==msg.room)return {stale:true};
+ if(atList&&msg.room===''&&['rooms','select'].includes(msg.action))return chrome.tabs.sendMessage(id,{action:msg.action,room,mode:msg.mode,key:msg.key,offset:msg.offset},{frameId:0});
+ if((!room&&!(atList&&msg.action==='registerListed'))||room!==msg.room)return {stale:true};
  if(msg.action==='hint'||msg.action==='learn'){
   const background=(await job()).id===id;
   if(background?(tab.active||msg.action!=='learn'||msg.target!==room):!tab.active)return {stale:true};
@@ -176,16 +182,16 @@ async function handle(msg,id){
  if(msg.action==='crmDetail'&&tab.active&&/^U[a-f0-9]{32}$/.test(msg.target))
   return request({action:'lookup',oa:m[1],room:msg.target});
  if(msg.action==='registerListed'){
-  if(!room||msg.room!==room||tab.active||(await job()).id!==id)return {error:'非背景作業'};
+  if(msg.room!==room||tab.active||(await job()).id!==id)return {error:'非背景作業'};
   const page=await chrome.tabs.sendMessage(id,{action:'rooms',room,mode:'read'},{frameId:0});
   const wanted=new Set((msg.uids||[]).slice(0,5));
   const results=[];
   for(const item of page.items){
-   if(!item.direct||!wanted.delete(item.uid)||!/^U[a-f0-9]{32}$/.test(item.uid)||item.uid===m[1])continue;
+   if(!item.direct||!wanted.delete(item.uid)||!/^U[a-f0-9]{32}$/.test(item.uid)||item.uid==='U49da51a4939ff030504d002cd688dd0b')continue;
    if((await job()).id!==id||(await chrome.tabs.get(id)).active)break;
    const name=item.name||'';
    const displayName=name.length<=100&&!/…|\.\.\./.test(name)&&name!==item.uid?name:'';
-   const r=await request({action:'autoCreate',oa:m[1],room:item.uid,displayName}).catch(()=>null);
+   const r=await request({action:'autoCreate',oa:'U49da51a4939ff030504d002cd688dd0b',room:item.uid,displayName}).catch(()=>null);
    if(r?.expired)return {expired:true};
    if(r?.ok)results.push({uid:item.uid,existing:r.existing,needsName:r.needsName});
   }

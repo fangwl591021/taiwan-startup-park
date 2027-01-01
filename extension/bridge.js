@@ -244,7 +244,7 @@
  }
  chrome.runtime.onMessage.addListener((m,s,reply)=>{
   if(!active()||s.id!==chrome.runtime.id)return;
-  if(m.action==='runner'&&location.pathname.startsWith(oa+'/chat/')){
+  if(m.action==='runner'&&(location.pathname.startsWith(oa+'/chat/')||[oa,oa+'/chat'].includes(location.pathname.replace(/\/$/,'')))){
    if(!open){open=true;draw();frame.style.cssText=compact+';right:4px;bottom:4px;height:110px;pointer-events:none;';}
    reply(true);return;
   }
@@ -255,8 +255,8 @@
    reply({uid:m.room,rows,profile:profile(m.room)});return;
   }
   if(!open||last!==location.pathname)return;
-  if(!m.room&&(path===oa||path===oa+'/chat')&&['rooms','openVisible'].includes(m.action)){
-   if(m.action==='rooms'){reply(listPage('read'));return;}
+  if(!m.room&&(path===oa||path===oa+'/chat')&&['rooms','select','openVisible'].includes(m.action)){
+   if(m.action==='rooms'){reply(listPage(m.mode,m.offset));return;}
   }else if(path!==oa+'/chat/'+m.room)return;
   if(m.action==='contact'){reply(profile(m.room));return;}
   if(m.action==='rooms')reply(listPage(m.mode,m.offset));

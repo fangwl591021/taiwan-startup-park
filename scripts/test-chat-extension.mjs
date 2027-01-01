@@ -22,6 +22,7 @@ const server=http.createServer(async(req,res)=>{
  const d=JSON.parse(raw);
  if(req.headers.cookie!=='staff=fixture'){res.writeHead(401);res.end('{}');return;}
  events.push([req.headers.origin,d.action||'login',req.url]);
+ if(d.action==='me')return res.end('{"admin":true}');
  if(d.action==='crmSyncStatus'){syncMetrics.push(d.entries);return res.end('{"ok":true}');}
  if(d.action==='signals')return res.end('{"ok":true,"added":1}');
  if(d.action==='campaigns')return res.end('{"items":[],"enabled":false}');
@@ -82,8 +83,8 @@ try{
  expect(await page.evaluate(()=>document.body.clientWidth)).toBe(before);
  await expect(el('[name=password]')).toHaveCount(0);
  await expect(el('#signatures')).toContainText('測試客服');
- await expect(el('#batch-progress')).toContainText('4 秒後');
- await el('#batch').click();
+ await expect(el('#sync-all')).toBeVisible();
+ await expect(el('#batch-progress')).toContainText('同步全部聊天室');
  await expect(el('#dialogues')).not.toContainText('0912345678');
  await expect(el('#status')).toHaveText('新客戶');
  await expect(el('#status')).toHaveCSS('color','rgb(66, 84, 102)');
@@ -171,6 +172,10 @@ try{
  await el('[data-view=crm]').click();
  await expect(el('#crm-list button')).toHaveCount(2);
  await expect(el('#client-drawer')).not.toBeVisible();
+ await expect(el('#crm-list strong').first()).toHaveCSS('color','rgb(255, 255, 255)');
+ await expect(el('#crm-list strong').first()).toHaveCSS('background-color','rgb(8, 116, 81)');
+ await expect(el('#crm-list .face img').last()).toHaveJSProperty('naturalWidth',96);
+ if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/crm214.png'});
  await el('#crm-list button').first().click();
  await expect(el('#crm-info')).toContainText('借址');
  await expect(el('#client-drawer')).toBeVisible();
@@ -183,6 +188,9 @@ try{
  await el('[data-view=outcomes]').click();
  await expect(el('#outcome-data')).toContainText('據點便利');
  await expect(el('#outcome-data')).toContainText('疑似引導私聯');
+ await expect(el('.stage-grid>div')).toHaveCount(4);
+ await expect(el('#reload-outcomes')).toHaveCSS('color','rgb(255, 255, 255)');
+ if(process.env.TSP_PREVIEW)await page.screenshot({path:'reports/outcomes214.png'});
  await el('[data-view=campaign]').click();
  await expect(el('#delivery')).toContainText('外送關閉');
  await el('#pick-page').click();
@@ -280,6 +288,8 @@ try{
  await page.mouse.click(view.width-60,view.height-100);
  await expect.poll(()=>!!frame()).toBe(true);
  await el('#expand').click();
+ await expect(el('#sync-all')).toBeVisible();
+ await el('#sync-all').click();
  await expect.poll(()=>ctx.pages().length,{timeout:12000}).toBe(2);
  const bg=ctx.pages().find(p=>p!==page);
  bg.on('pageerror',e=>errors.push(e.message));
@@ -297,6 +307,12 @@ try{
  await el('#expand').click();
  await expect(el('#batch-note')).toContainText('已掃描 3 / 3',{timeout:9000});
  expect(marks.size).toBe(3);
+ expect(syncMetrics.some(r=>r.phase==='contacts'&&r.threads===3&&r.avatars===2&&r.groups===1&&r.checked===2&&r.scanned===0)).toBe(true);
+ expect(syncMetrics.at(-1).messages).toBeGreaterThan(6);
+ expect(syncMetrics.at(-1).threads).toBe(3);
+ expect(syncMetrics.at(-1).avatars).toBe(2);
+ expect(events.findLastIndex(e=>e[1]==='autoCreate')).toBeLessThan(events.findIndex(e=>e[1]==='history'));
+ console.log('PASS contact pass before deep analysis, verified room, message and avatar counts');
  expect(new Set(learned.map(x=>x.room)).size).toBe(3);
  expect(automatic.map(d=>[d.room,d.displayName])).toEqual([[a,'創業公司'],[third,'測試企業']]);
  await expect(el('#batch-note')).toContainText('CRM 新增 1、已有 1');
@@ -418,8 +434,24 @@ try{
  expect(syncMetrics[0].state).toBe('started');
  expect(syncMetrics.some(v=>v.mode==='history'&&v.state==='running')).toBe(true);
  expect(syncMetrics.at(-1).mode).toBe('crm');
+ expect(syncMetrics.at(-1).avatars).toBe(1);
+ expect(syncMetrics.at(-1).threads).toBe(2);
+ expect(syncMetrics.at(-1).groups).toBe(1);
  await expect.poll(()=>frame().evaluate(()=>[...threads.values()].filter(t=>t.messages.length).length)).toBeGreaterThanOrEqual(2);
  console.log('PASS CRM sync click while polling, all personal rooms, no groups');
+ // Sign in at the LINE list root without selecting an individual customer.
+ await page.evaluate(()=>{history.pushState({},'',location.pathname.split('/chat/')[0]+'/chat');document.body.append(document.createElement('div'));});
+ await expect.poll(()=>frame().evaluate(()=>room)).toBe('');
+ const previousRun=syncMetrics.at(-1).run;
+ backgroundHTML=originalFixture.replace('});show(0);','});');
+ await el('#sync-all').click();
+ await expect.poll(()=>syncMetrics.at(-1)?.run).not.toBe(previousRun);
+ await expect.poll(()=>syncMetrics.at(-1)?.state,{timeout:50000}).toBe('completed');
+ expect(syncMetrics.at(-1).checked).toBe(2);
+ expect(syncMetrics.at(-1).threads).toBe(3);
+ await expect.poll(()=>ctx.pages().length).toBe(1);
+ expect(page.url()).toBe(local+'/'+oa+'/chat');
+ console.log('PASS start all rooms from list root without selecting a customer');
  // Interrupt pending history reads with synchronous and asynchronous invalidation.
  for(const kind of ['throw','reject']){
   await frame().evaluate(kind=>{
@@ -451,7 +483,7 @@ try{
  expect(errors).toEqual([]);
  expect(ctx.pages().length).toBe(1);
  console.log('PASS invalidation during scan, extension reload, fresh panel');
- console.log('PASS background after close and automatic all-room scan, roster, original room, no duration-only QA, monitor search and bubbles');
+ console.log('PASS background after close and one-click all-room scan, roster, original room, no duration-only QA, monitor search and bubbles');
  console.log('PASS floating launch, unchanged width, signature, masking, room switch, delayed response, expand, close, no outbound actions');
 } finally{
  await ctx?.close();server.close();fs.rmSync(dir,{recursive:true,force:true});
