@@ -126,7 +126,13 @@ async function* discover(){
  while(!stopBatch&&!disposed){
   await pause(600);
   if(stopBatch||disposed)return;
-  const page=await rooms();
+  // Never advance or claim the end while LINE is recycling its list nodes.
+  let page=await rooms();
+  for(let retry=0;!page.items.length&&retry<7&&!disposed&&!stopBatch;retry++){
+   await pause(400);page=await rooms();
+  }
+  if(disposed||stopBatch)return;
+  if(!page.items.length)throw Error('LINE 名單暫時無法讀取，已保留本輪進度');
   const before=seen.size;
   const found=page.items.filter(d=>!seen.has(d.key));
   for(let i=0;i<found.length;i+=12){
@@ -172,10 +178,20 @@ async function* historyChunks(){
 async function goTo(entry){
  if(!entry)return false;
  if(entry.uid&&entry.uid===room)return true;
- await rooms('seek',entry.offset);await pause(380);
- if(stopBatch)return false;
  const before=room;
- const action=await send({action:'select',room,key:entry.key});
+ // Prefer an already mounted row. Only seek once when absent, and do not
+ // click twice when LINE has already accepted a selection.
+ const select=()=>send({action:'select',room,key:entry.key});
+ let action=await select();
+ if(action?.missing&&!stopBatch&&!disposed){
+  await rooms('seek',entry.offset);
+  for(const delay of [300,500,900,1200]){
+   await pause(delay);
+   if(stopBatch||disposed||room!==before)return false;
+   action=await select();
+   if(!action?.missing)break;
+  }
+ }
  if(!action?.ok)return false;
  for(let i=0;i<28;i++){
   await pause(300);
@@ -301,11 +317,11 @@ async function batchRun(){
  batch=true;stopBatch=false;visited.clear();errors.clear();directory.clear();
  threadSizes.clear();avatarRooms.clear();photoCounts.clear();photoTotal=photoReady=0;
  let reason='',phase='contacts',added=0,existing=0,missing=0,interrupted=false;
- const registered=new Set(),failed=new Set(),processed=new Set(),groups=new Set();
+ const registered=new Set(),failed=new Set(),processed=new Set(),groups=new Set(),unlocated=new Set();
  function progress(state,flush=false){
   if(!runner||disposed)return;
   const counts={state,phase,found:directory.size,checked:registered.size,added,existing,failed:failed.size,missing,
-   errors:errors.size,signals:signalCount,signalFailures,processed:processed.size,groups:groups.size,
+   errors:errors.size,unlocated:unlocated.size,signals:signalCount,signalFailures,processed:processed.size,groups:groups.size,
    threads:threadSizes.size,messages:messageTotal,avatars:avatarRooms.size,images:photoTotal,previews:photoReady,scanned:visited.size};
   return send({action:'report',progress:counts,flush}).catch(()=>null);
  }
@@ -345,7 +361,8 @@ async function batchRun(){
      let opened=false;
      try{opened=await goTo(entry);}catch{opened=false;}
      if(disposed||stopBatch)break;
-     if(!opened){errors.add(entry.key);continue;}
+     if(!opened){errors.add(entry.key);unlocated.add(entry.key);continue;}
+     unlocated.delete(entry.key);
      activeEntry=entry;
      const target=room,rev=generation;
      if(!target||entry.uid!==target){errors.add(entry.key);continue;}
@@ -403,7 +420,7 @@ async function batchRun(){
   await progress(state,true);
   const end=stopBatch?'已停止':reason||(crmOnly?'CRM 同步結束':limit?'增量更新結束':'本輪結束');
   tell(end+(crmOnly?' · 清單 '+directory.size+' 間':' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 略過分析 '+unchanged)+
-   ' · 未完成 '+errors.size+' · CRM 新增 '+added+'、已有 '+existing+'、待補名稱 '+missing+'、失敗 '+failed.size+
+   ' · 未完成 '+errors.size+'（未開啟 '+unlocated.size+'） · CRM 新增 '+added+'、已有 '+existing+'、待補名稱 '+missing+'、失敗 '+failed.size+
    ' · 已讀對話 '+threadSizes.size+' 間、頭貼 '+avatarRooms.size+' 間 · 新線索 '+signalCount+'、線索未完成 '+signalFailures+historySummary());
  }
 }

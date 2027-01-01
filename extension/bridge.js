@@ -332,7 +332,8 @@
   if(!listBox?.isConnected)listBox=getBox(rows[0]?.node);
   if(listBox&&mode!=='read'){
    listBox.scrollTop=mode==='first'?0:mode==='back'?initialTop:mode==='seek'?top:listBox.scrollTop+Math.max(60,listBox.clientHeight*.78);
-   listBox.dispatchEvent(new Event('scroll'));
+   // A real offset change dispatches a native scroll event. Replaying it here
+   // can unmount the same virtual page again while it is being read.
   }
   const offset=listBox?.scrollTop||0;
   const items=rows.map(({node,key,name,uid})=>{
@@ -346,7 +347,7 @@
  }
  function selectChat(key){
   const chosen=candidates().find(r=>r.key===key);
-  if(!chosen)return {ok:false};
+  if(!chosen)return {ok:false,missing:true};
   const n=chosen.node;
   if(n.closest('button,form')||n.querySelector('input,textarea')||n.closest('a[target="_blank"]'))return {ok:false};
   known=currentIDs();

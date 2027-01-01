@@ -40,7 +40,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
   if(!data||!['started','running','completed','partial','stopped'].includes(data.state))fail(400,'無效同步狀態');
   const detail:Row={state:data.state,mode:data.mode==='crm'?'crm':'history'};
   if(['contacts','history'].includes(data.phase))detail.phase=data.phase;
-  for(const k of ['run','found','checked','added','existing','failed','missing','errors','signals','signalFailures','avatars','threads','messages','groups','scanned','processed','images','previews']){
+  for(const k of ['run','found','checked','added','existing','failed','missing','errors','unlocated','signals','signalFailures','avatars','threads','messages','groups','scanned','processed','images','previews']){
    const n=data[k]??0;
    if(!Number.isSafeInteger(n)||n<0)fail(400,'無效同步數量');
    detail[k]=n;

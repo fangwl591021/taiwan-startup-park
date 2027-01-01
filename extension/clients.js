@@ -146,7 +146,7 @@ function updateSync(info){
  for(const [title,n] of [['已發現',c.found],['新增客戶',c.added],['既有客戶',c.existing],['已讀對話',c.threads],['已讀頭貼',c.avatars],['未完成',c.errors]]){
   const badge=line(box,'div','');line(badge,'small',title);line(badge,'b',String(n??0));
  }
- line(box,'small',status+' · 本輪讀取 '+c.messages+' 則訊息 · 圖片預覽 '+c.previews+' / '+c.images+' 張 · 群組 '+c.groups+' 間不建檔 · 建檔失敗 '+c.failed+' 位 · 新線索 '+c.signals+' 筆'+(info.unconfirmed?' · 進度尚未回傳':''));
+ line(box,'small',status+' · 本輪讀取 '+c.messages+' 則訊息 · 圖片預覽 '+c.previews+' / '+c.images+' 張 · 群組 '+c.groups+' 間不建檔'+(c.errors&&c.unlocated!=null?' · 未開啟 '+c.unlocated+' 間、開啟後未完成 '+(c.errors-c.unlocated)+' 間':'')+' · 建檔失敗 '+c.failed+' 位 · 新線索 '+c.signals+' 筆'+(info.unconfirmed?' · 進度尚未回傳':''));
 }
 async function startSync(only){
  const main=$('#sync-all'),button=$('#crm-sync'),status=$('#sync-summary');

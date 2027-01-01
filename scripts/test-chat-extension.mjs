@@ -275,7 +275,7 @@ try{
  const fit=async()=>expect(await frame().evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.setViewportSize({width:1610,height:1040});
  await fit();
- if(process.env.TSP_PREVIEW)await frame().locator('#overview').screenshot({path:'reports/work-overview217.png'});
+ if(process.env.TSP_PREVIEW)await frame().locator('#overview').screenshot({path:'reports/work-overview2171.png'});
  await el('#ov-plot button').first().click();
  await expect(el('#ov-focus')).toContainText('12/26');
  await el('#ov-plot button').first().press('ArrowRight');
@@ -663,6 +663,47 @@ try{
  await expect.poll(()=>ctx.pages().length).toBe(1);
  expect(page.url()).toBe(local+'/'+oa+'/chat');
  console.log('PASS start all rooms from list root without selecting a customer');
+ {
+ // A virtual list removes its mounted rows briefly while repositioning. Dispatching
+ // unnecessary scrolls for each customer can keep a whole page unmounted.
+ const churn=({oa,ids})=>{
+  document.body.replaceChildren();
+  const list=document.createElement('div'),chat=document.createElement('div');
+  list.style.cssText='overflow-y:auto;height:170px;width:330px';
+  chat.className='chatroom';document.body.append(list,chat);
+  const pad=document.createElement('div');pad.style.height='530px';list.append(pad);
+  const show=i=>{
+   history.pushState({},'','/'+oa+'/chat/'+ids[i]);
+   chat.innerHTML='<div class="chat-body" data-id="r'+i+'" data-sender-role="customer"><div class="chat-item">詢問 '+i+'</div></div>';
+  };
+  function mount(){
+   pad.replaceChildren();
+   for(let i=0;i<ids.length;i++){
+    const a=document.createElement('a');a.href='/'+oa+'/chat/'+ids[i];a.style.cssText='display:block;height:80px;width:230px';
+    a.textContent='分頁測試 '+i;
+    a.onclick=e=>{e.preventDefault();show(i);};pad.append(a);
+   }
+  }
+  let pending;
+  list.onscroll=()=>{pad.replaceChildren();clearTimeout(pending);pending=setTimeout(mount,920);};
+  mount();show(0);
+ };
+ const churnIDs=['1','2','3','4','5','6'].map(x=>'U'+x.repeat(32));
+ const priorRun=syncMetrics.at(-1)?.run;
+ backgroundHTML='<body><script>('+churn.toString()+')('+JSON.stringify({oa,ids:churnIDs})+')</script></body>';
+ await expect(el('#sync-all')).toBeEnabled();
+ await frame().evaluate(()=>startSync(true));
+ await expect.poll(()=>syncMetrics.at(-1)?.run).not.toBe(priorRun);
+ await expect.poll(()=>syncMetrics.at(-1)?.state,{timeout:62000}).toMatch(/^(completed|partial|stopped)$/);
+ const completed=syncMetrics.at(-1);
+ expect(completed.found).toBe(6);
+ expect(completed.state).toBe('completed');
+ expect(completed.processed).toBe(6);
+ expect(completed.errors).toBe(0);
+ await expect.poll(()=>ctx.pages().length).toBe(1);
+ console.log('PASS delayed virtual list remount and no lost CRM page');
+ }
+ backgroundHTML=originalFixture;
  // Interrupt pending history reads with synchronous and asynchronous invalidation.
  for(const kind of ['throw','reject']){
   await frame().evaluate(kind=>{
