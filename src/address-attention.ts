@@ -7,7 +7,7 @@ type Scope={sql:string;args:unknown[]};
 export async function addressAttention(env:Env,a:Actor,scope:Scope,time=Date.now()){
  const today=taipeiDay(time),through=taipeiDay(time+30*86400000);
  const canFinance=['operator_owner','operator_sales','operator_finance'].includes(a.role);
- const canService=['operator_owner','operator_sales','operator_service'].includes(a.role);
+ const canService=['operator_owner','operator_sales','operator_service'].includes(a.role)&&(!a.policy||a.role!=='operator_sales');
  const base=' JOIN businesses b ON b.id=x.business_id AND b.operator_id=x.operator_id WHERE '+scope.sql+' AND b.is_tenant=1';
  const queries=[{
   key:'contracts',allowed:true,sql:"SELECT x.id,x.business_id,b.name AS business_name,l.name AS location_name,x.ends_on,COUNT(*) OVER() AS total FROM address_contracts x JOIN locations l ON l.id=x.location_id AND l.operator_id=x.operator_id"+base+" AND x.status='active' AND x.starts_on<=? AND x.ends_on<=? AND NOT EXISTS(SELECT 1 FROM address_contracts n WHERE n.operator_id=x.operator_id AND n.business_id=x.business_id AND n.location_id=x.location_id AND n.status='active' AND n.starts_on=date(x.ends_on,'+1 day') AND n.ends_on>x.ends_on) ORDER BY x.ends_on,x.id LIMIT 10",args:[...scope.args,today,through]

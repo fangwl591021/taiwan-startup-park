@@ -24,10 +24,10 @@ const icons:Record<string,string>={
  contracts:'M3 5h18v16H3zM7 3v4m10-4v4M3 10h18M8 15h3',
 };
 export function icon(key:string){
- return '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="'+icons[key]+'"/></svg>';
+ return '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="'+icons[key==='governance'?'staff':key]+'"/></svg>';
 }
 const sections=[
- ['日常工作','dashboard','visitors','pipeline','chat','crm','knowledge'],
+ ['日常工作','dashboard','governance','visitors','pipeline','chat','crm','knowledge'],
  ['借址服務','tenants','catalog'],
  ['主管核查','changes','review','risk','activity'],
  ['工具與設定','templates','line-hub','platform-workspaces','staff','modules','line-settings','integrations']

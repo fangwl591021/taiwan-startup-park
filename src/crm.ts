@@ -1,3 +1,4 @@
+import {profile,personScope,forbid,teamScope} from './crm-policy.js';
 import type {Actor,Env} from './types.js';
 import {stmt,uid,now,fail,digest,audit} from './shared.js';
 import {json,body,text,version,role,businessScope,requireModule} from './workspace-common.js';
@@ -8,6 +9,7 @@ import {listPage} from './paging.js';
 import {processInbox} from './line.js';
 type Row=Record<string,any>;
 export function scope(a:Actor){
+ if(a.policy)return personScope(a);
  role(a,['operator_owner','operator_sales','operator_service']);
  if(a.role==='operator_owner')return {sql:'p.operator_id=?',args:[a.operator_id]};
  const b=businessScope(a);
@@ -16,6 +18,14 @@ export function scope(a:Actor){
 async function person(env:Env,a:Actor,id:string){const s=scope(a);const p=await stmt(env,'SELECT p.* FROM crm_people p WHERE p.id=? AND '+s.sql,id,...s.args).first<Row>();if(!p)fail(404,'找不到可存取的會員');return p!;}
 function projection(p:Row){return {...p,tags:JSON.parse(p.tags||'[]')};}
 async function detail(env:Env,a:Actor,p:Row){
+ if(a.policy){
+  const p1=profile(p,a);
+  const cs=teamScope(a,'o.owner_id');
+  const cases=p.business_id&&['sales','lead','owner'].includes(a.policy.job)?(await stmt(env,
+   'SELECT o.id,o.title,o.owner_id,o.stage,o.payment_status,o.updated_at,u.name owner_name FROM opportunities o JOIN staff_users u ON u.operator_id=o.operator_id AND u.id=o.owner_id WHERE o.operator_id=? AND o.business_id=?'+(a.role==='operator_owner'?'':' AND '+cs.sql)+' ORDER BY o.updated_at DESC LIMIT 50',
+   a.operator_id,p.business_id,...(a.role==='operator_owner'?[]:cs.args)).all()).results:[];
+  return {...p1,links:[],panelUIDs:[],events:[],purchases:[],cases,note:'',identity_note:'聯絡資料已遮罩。請至「職務與歸屬」按用途查閱或申請交接。'};
+ }
  const links=(await stmt(env,`SELECT l.line_contact_id,c.connection_id,n.name AS oa_name,n.provider_id,n.channel_id,c.conversation_id,
   (SELECT MAX(e.event_at) FROM line_events e WHERE e.connection_id=c.connection_id AND e.user_id=c.user_id) AS last_event_at
   FROM crm_line_links l JOIN line_contacts c ON c.id=l.line_contact_id AND c.operator_id=l.operator_id
@@ -51,6 +61,11 @@ export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|nul
   const q=text(d.q,'關鍵字',80);
   if(q.length<2)fail(400,'請輸入至少兩個字');
   const s=scope(a);
+  if(a.policy){
+   const rows=(await stmt(env,"SELECT p.id,p.name,p.company_name AS company,'' AS tail FROM crm_people p WHERE "+s.sql+" AND (p.assigned_id IS NOT NULL OR p.business_id IS NOT NULL OR ?=1) AND p.status='active' AND (instr(p.name,?) OR instr(p.company_name,?)) LIMIT 9",...s.args,a.policy.job==='lead'?0:1,q,q).all()).results;
+   await audit(env,a,null,null,'assistant_search',{count:rows.length}).run();
+   return json({items:rows.slice(0,8),more:rows.length>8});
+  }
   const rows=(await stmt(env,"SELECT p.id,p.name,p.company_name AS company,CASE WHEN length(p.phone)>=7 THEN substr(p.phone,-3) ELSE '' END AS tail,u.name AS assigned FROM crm_people p LEFT JOIN staff_users u ON u.id=p.assigned_id AND u.operator_id=p.operator_id WHERE "+s.sql+" AND p.status='active' AND (instr(lower(p.name),lower(?))>0 OR instr(lower(p.company_name),lower(?))>0 OR instr(p.phone,?)>0) ORDER BY p.updated_at DESC,p.id LIMIT 9",...s.args,q,q,q).all()).results;
   const items=rows.slice(0,8);
   await audit(env,a,null,null,'assistant_search',{count:items.length,member_ids:items.map(p=>p.id)}).run();
@@ -65,6 +80,12 @@ export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|nul
  if(path==='/api/crm/people'&&req.method==='GET'){
   const s=scope(a),q=(url.searchParams.get('q')||'').slice(0,100),tag=(url.searchParams.get('tag')||'').slice(0,40),status=url.searchParams.get('status')||'active';
   if(!['active','archived','all'].includes(status))fail(400,'會員狀態格式不正確');
+  if(a.policy){
+   const result=await listPage(env,url,{select:'p.*,u.name assigned_name',from:'crm_people p LEFT JOIN staff_users u ON p.operator_id=u.operator_id AND u.id=p.assigned_id',
+    where:s.sql+' AND (instr(p.name,?) OR instr(p.company_name,?))'+(status==='all'?'':' AND p.status=?')+(tag?" AND EXISTS(SELECT 1 FROM json_each(p.tags) t WHERE t.value=?)":''),
+    args:[...s.args,q,q,...(status==='all'?[]:[status]),...(tag?[tag]:[])],time:'p.updated_at',id:'p.id',timeKey:'updated_at'});
+   return json({...result,items:result.items.map(p=>profile(p,a))});
+  }
   const where=s.sql+" AND (p.name LIKE ? OR p.company_name LIKE ? OR p.phone LIKE ? OR EXISTS(SELECT 1 FROM panel_links pl JOIN crm_panel_uids i ON pl.operator_id=i.operator_id AND pl.room_key=i.room_key WHERE pl.operator_id=p.operator_id AND pl.person_id=p.id AND i.line_uid=?))"+(status==='all'?'':' AND p.status=?')+(tag?" AND EXISTS(SELECT 1 FROM json_each(p.tags) t WHERE t.value=?)":'');
   const result=await listPage(env,url,{select:`p.*,b.is_tenant,b.name AS business_name,u.name AS assigned_name,(SELECT COUNT(*) FROM crm_line_links l WHERE l.operator_id=p.operator_id AND l.person_id=p.id) AS line_count`,from:'crm_people p LEFT JOIN businesses b ON b.id=p.business_id AND b.operator_id=p.operator_id LEFT JOIN staff_users u ON u.id=p.assigned_id',where,args:[...s.args,'%'+q+'%','%'+q+'%','%'+q+'%',q.trim(),...(status==='all'?[]:[status]),...(tag?[tag]:[])],time:'p.updated_at',id:'p.id',timeKey:'updated_at'});
   return json({...result,items:result.items.map(projection)});
@@ -79,6 +100,22 @@ export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|nul
  const match=path.match(/^\/api\/crm\/people\/([^/]+)(?:\/(case|assign))?$/);if(!match)fail(404,'找不到此 CRM 操作');
  const p=await person(env,a,match[1]),action=match[2];
  if(req.method==='GET'&&!action)return json(await detail(env,a,p));
+ if(a.policy&&req.method==='PATCH'&&action==='assign')forbid();
+ if(a.policy&&req.method==='PATCH'&&!action){
+  if(a.policy.job==='lead'&&!p.assigned_id&&!p.business_id)forbid();
+  const service=a.policy.job==='service';
+  const d=await body(req,service?['version','note']:['version','tags','note']);
+  if(d.note===undefined&&d.tags===undefined)fail(400,'請提供服務備註或標籤');
+  if(d.tags!==undefined&&(!Array.isArray(d.tags)||d.tags.length>12||d.tags.some(v=>typeof v!=='string'||!v.trim()||v.length>40)))fail(400,'無效標籤');
+  const nextNote=d.note===undefined?p.note:[p.note,text(d.note,'備註',1000)].filter(Boolean).join('\n');
+  if(d.note!==undefined&&nextNote.length>2000)fail(400,'累積備註已達上限，請保留原紀錄');
+  const s=scope(a),r=await env.DB.batch([
+   stmt(env,`UPDATE crm_people AS p SET note=?,tags=?,updated_at=?,version=version+1 WHERE p.id=? AND p.version=? AND p.status='active' AND ${s.sql}`,
+    nextNote,d.tags===undefined?p.tags:JSON.stringify([...new Set(d.tags as string[])]),now(),p.id,version(d.version),...s.args),
+   audit(env,a,null,null,'crm_profile_updated',{person_id:p.id,fields:Object.keys(d).filter(v=>v!=='version')},true)]);
+  if(!r[0].meta.changes)fail(409,'資料已異動');
+  return json({ok:true});
+ }
  if(req.method==='PATCH'&&!action){
   const d=await body(req,['name','company_name','phone','email','note','tags','status','version']);
   const v=version(d.version),name=text(d.name,'姓名',100),company=text(d.company_name,'公司名稱',150,true),phone=text(d.phone,'電話',50,true),email=text(d.email,'Email',200,true),note=text(d.note,'備註',1000,true);
@@ -108,6 +145,9 @@ export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|nul
   const owner=a.role==='operator_owner'?text(d.owner_id,'承辦人',100):a.id;
   if(a.role==='operator_sales'&&d.owner_id!==a.id)fail(403,'業務只能建立自己的案件');
   if(!await stmt(env,"SELECT id FROM staff_users WHERE operator_id=? AND id=? AND active=1 AND role IN('operator_owner','operator_sales')",a.operator_id,owner).first())fail(400,'案件負責人不可用');
+  if(a.policy&&((p.assigned_id&&owner!==p.assigned_id)||(!p.assigned_id&&!p.business_id)||
+   (a.role==='operator_sales'&&p.business_id&&!await stmt(env,'SELECT 1 FROM opportunities WHERE operator_id=? AND business_id=? AND owner_id=?',a.operator_id,p.business_id,a.id).first())||
+   await stmt(env,"SELECT 1 FROM crm_current_jobs WHERE operator_id=? AND user_id=? AND job IN ('desk','suspended')",a.operator_id,owner).first()))forbid();
   const hash=await digest(JSON.stringify({title,company,owner,amount:d.amount,next,follow}));
   const existing=await stmt(env,'SELECT * FROM crm_case_requests WHERE operator_id=? AND person_id=? AND request_key=?',a.operator_id,p.id,key).first<Row>();
   if(existing){if(existing.request_hash!==hash)fail(409,'此請求識別已用於不同內容');return json({id:existing.opportunity_id,business_id:existing.business_id,idempotent:true});}

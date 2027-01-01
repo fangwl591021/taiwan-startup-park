@@ -117,7 +117,8 @@ export async function enqueueLine(env:Env,a:Actor,conversation:Row,text:string,k
  if(saved?.body!==text||saved?.actor_id!==a.id)fail(409,'識別碼衝突');return saved;
 }
 async function sendPermission(env:Env,row:Row){
- const r=await stmt(env,'SELECT u.active,u.role,o.owner_id,b.service_owner_id FROM messages m JOIN staff_users u ON u.id=m.actor_id AND u.operator_id=m.operator_id JOIN conversations c ON c.id=m.conversation_id AND c.operator_id=m.operator_id JOIN opportunities o ON o.id=c.opportunity_id AND o.operator_id=c.operator_id JOIN businesses b ON b.id=c.business_id AND b.operator_id=c.operator_id WHERE m.id=? AND m.operator_id=?',row.id,row.operator_id).first<Row>();
+ const r=await stmt(env,'SELECT u.active,u.role,o.owner_id,b.service_owner_id,g.job,s.enabled policy_enabled FROM messages m JOIN staff_users u ON u.id=m.actor_id AND u.operator_id=m.operator_id LEFT JOIN crm_current_jobs g ON g.operator_id=u.operator_id AND g.user_id=u.id LEFT JOIN crm_v2_settings s ON s.operator_id=u.operator_id JOIN conversations c ON c.id=m.conversation_id AND c.operator_id=m.operator_id JOIN opportunities o ON o.id=c.opportunity_id AND o.operator_id=c.operator_id JOIN businesses b ON b.id=c.business_id AND b.operator_id=c.operator_id WHERE m.id=? AND m.operator_id=?',row.id,row.operator_id).first<Row>();
+ if(r?.job&&(!r.policy_enabled||['desk','suspended'].includes(r.job))||r?.policy_enabled&&r.role==='operator_service')return false;
  return !!r?.active&&(r.role==='operator_owner'||r.role==='operator_sales'&&r.owner_id===row.actor_id||r.role==='operator_service'&&r.service_owner_id===row.actor_id);
 }
 export async function dispatchOutbox(env:Env,operatorId?:string){

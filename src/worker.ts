@@ -1,3 +1,5 @@
+import {resolvePolicy,publicJob,legacyGate,forbid,teamScope} from './crm-policy.js';
+import {governance} from './crm-governance.js';
 import {visitorRoute,acceptSurvey} from './visitors.js';
 import {reviewRoute,checkReply} from './review.js';
 import {platformWorkspacesRoute} from './platform-workspaces.js';
@@ -49,36 +51,49 @@ function writes(req:Request){
  if(req.headers.get('origin')!==new URL(req.url).origin||req.headers.get('x-requested-with')!=='tsp')fail(403,'請從工作台操作');
 }
 function roles(a:Actor,allowed:string[]){if(!allowed.includes(a.role))fail(403,'沒有此操作權限');}
+const opportunityFields=(a:Actor)=>a.policy?.job==='finance'?'o.id,o.business_id,o.title,o.stage,o.owner_id,o.amount,o.payment_status,o.version,o.updated_at,o.created_at':'o.*';
+const businessFields=(a:Actor)=>a.policy?'b.id,b.name,b.is_tenant,b.service_owner_id,b.created_at':'b.*';
 function opScope(a:Actor,alias='o'):{sql:string,args:unknown[]}{
  roles(a,['operator_owner','operator_sales','operator_finance']);
  return a.role==='operator_sales'?{sql:alias+'.operator_id=? AND '+alias+'.owner_id=?',args:[a.operator_id,a.id]}:{sql:alias+'.operator_id=?',args:[a.operator_id]};
 }
 function bizScope(a:Actor,alias='b'):{sql:string,args:unknown[]}{
  roles(a,['operator_owner','operator_sales','operator_service','operator_finance']);
+ if(a.policy?.job==='finance')return {sql:alias+'.operator_id=? AND '+alias+'.is_tenant=1',args:[a.operator_id]};
  if(a.role==='operator_sales')return {sql:alias+'.operator_id=? AND (EXISTS(SELECT 1 FROM opportunities ao WHERE ao.operator_id='+alias+'.operator_id AND ao.business_id='+alias+'.id AND ao.owner_id=?) OR ('+alias+'.is_tenant=1 AND '+alias+'.service_owner_id=?))',args:[a.operator_id,a.id,a.id]};
  if(a.role==='operator_service')return {sql:alias+'.operator_id=? AND '+alias+'.is_tenant=1 AND '+alias+'.service_owner_id=?',args:[a.operator_id,a.id]};
  return {sql:alias+'.operator_id=?',args:[a.operator_id]};
 }
 async function getOpportunity(env:Env,a:Actor,id:string){
  const s=opScope(a);
- const o=await stmt(env,'SELECT o.* FROM opportunities o WHERE o.id=? AND '+s.sql,id,...s.args).first<Opportunity>();
+ const o=await stmt(env,'SELECT '+opportunityFields(a)+' FROM opportunities o WHERE o.id=? AND '+s.sql,id,...s.args).first<Opportunity>();
  if(!o)fail(404,'找不到可存取的案件'); return o!;
 }
 async function getBusiness(env:Env,a:Actor,id:string){
  const s=bizScope(a);
- const b=await stmt(env,'SELECT b.* FROM businesses b WHERE b.id=? AND '+s.sql,id,...s.args).first();
+ const b=await stmt(env,'SELECT '+businessFields(a)+' FROM businesses b WHERE b.id=? AND '+s.sql,id,...s.args).first();
  if(!b)fail(404,'找不到可存取的企業');return b!;
+}
+function conversationScope(a:Actor){
+ if(a.policy?.job==='lead'){
+  const s=teamScope(a,'o.owner_id');
+  return {sql:'b.operator_id=? AND o.business_id=b.id AND '+s.sql,args:[a.operator_id,...s.args]};
+ }
+ const s=bizScope(a);
+ return a.role==='operator_sales'?{sql:s.sql+' AND o.owner_id=?',args:[...s.args,a.id]}:s;
 }
 async function getConversation(env:Env,a:Actor,id:string){
  roles(a,['operator_owner','operator_sales','operator_service']);
- const s=bizScope(a);
+ const s=conversationScope(a);
  const c=await stmt(env,'SELECT c.*,o.owner_id,o.title FROM conversations c JOIN businesses b ON b.id=c.business_id AND b.operator_id=c.operator_id JOIN opportunities o ON o.id=c.opportunity_id AND o.operator_id=c.operator_id WHERE c.id=? AND c.operator_id=? AND '+s.sql,id,a.operator_id,...s.args).first();
- if(!c||(a.role==='operator_sales'&&c.owner_id!==a.id))fail(404,'找不到可存取的對話');return c!;
+ if(!c)fail(404,'找不到可存取的對話');return c!;
 }
 async function agent(env:Env,a:Actor,id:unknown){
  const value=textField(id,'承辦人',100);
  const u=await stmt(env,"SELECT id FROM staff_users WHERE id=? AND operator_id=? AND active=1 AND role IN('operator_owner','operator_sales')",value,a.operator_id).first();
- if(!u)fail(400,'承辦人不屬於本業者或已停權');return value;
+ if(!u)fail(400,'承辦人不屬於本業者或已停權');
+ if(a.policy&&await stmt(env,"SELECT 1 FROM crm_current_jobs WHERE operator_id=? AND user_id=? AND job IN ('desk','suspended')",a.operator_id,value).first())forbid();
+ return value;
 }
 
 async function dashboardData(env:Env,a:Actor){
@@ -87,7 +102,7 @@ async function dashboardData(env:Env,a:Actor){
  const statements=[stmt(env,"SELECT COUNT(*) AS tenant_count,COALESCE(SUM((SELECT COUNT(*) FROM service_requests sr WHERE sr.operator_id=b.operator_id AND sr.business_id=b.id AND sr.status='requested')),0) AS request_count FROM businesses b WHERE "+b.sql+" AND b.is_tenant=1",...b.args)];
  if(o)statements.push(
   stmt(env,"SELECT o.stage,COUNT(*) AS total,SUM(CASE WHEN o.payment_status='unpaid' AND o.stage IN('billing','won') THEN 1 ELSE 0 END) AS pending FROM opportunities o WHERE "+o.sql+' GROUP BY o.stage',...o.args),
-  stmt(env,"SELECT o.*,b.name AS business_name,u.name AS owner_name FROM opportunities o JOIN businesses b ON b.id=o.business_id AND b.operator_id=o.operator_id JOIN staff_users u ON u.id=o.owner_id WHERE "+o.sql+" AND o.stage NOT IN('won','lost') ORDER BY CASE WHEN o.followup_at='' THEN 1 ELSE 0 END,o.followup_at,o.updated_at DESC,o.id DESC LIMIT 4",...o.args)
+  stmt(env,"SELECT "+opportunityFields(a)+",b.name AS business_name,u.name AS owner_name FROM opportunities o JOIN businesses b ON b.id=o.business_id AND b.operator_id=o.operator_id JOIN staff_users u ON u.id=o.owner_id WHERE "+o.sql+" AND o.stage NOT IN('won','lost') ORDER BY CASE WHEN o.followup_at='' THEN 1 ELSE 0 END,o.followup_at,o.updated_at DESC,o.id DESC LIMIT 4",...o.args)
  );
  if(a.role==='operator_owner')statements.push(stmt(env,`SELECT COUNT(*) AS n FROM review_flags f WHERE f.operator_id=? AND f.status='pending'
    AND EXISTS(SELECT 1 FROM workspace_modules WHERE operator_id=f.operator_id AND module='monitor' AND enabled=1)
@@ -146,6 +161,9 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(path==='/api/survey/respond')return acceptSurvey(req,env);
  const a=await actor(req,env);
  if(path==='/api/logout'&&method==='POST'&&staffSite(req,env))return employeeLogout(req,env);
+ if(path!=='/api/logout')await resolvePolicy(env,a);
+ if(path.startsWith('/api/crm/v2/'))return governance(req,env,a,path.slice('/api/crm/v2/'.length));
+ legacyGate(a,path,method);
  const employeePath=path.match(/^\/api\/staff\/([a-zA-Z0-9_-]+)\/password$/);
  if(employeePath&&method==='POST')return setEmployee(req,env,a,employeePath[1]);
  if(path==='/api/website-knowledge'&&method==='GET'){
@@ -183,7 +201,8 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
 
  if(path==='/api/me'&&method==='GET'){
   const op=await stmt(env,'SELECT name FROM operators WHERE id=?',a.operator_id).first();
-  return json({...a,...(employeeEnabled(env)?{employee_login:true,staff_site:staffSite(req,env),manage_staff:await canManageStaff(env,a)}:{}),platform_access:await platformAccess(env,a),operator_name:op?.name,phase:'address_only',digital_preview:digitalPreview(env),demo:demo(req,env),sandbox:sandbox(req,env)});
+  const {policy,...identity}=a;
+  return json({...identity,...publicJob(a),...(employeeEnabled(env)?{employee_login:true,staff_site:staffSite(req,env),manage_staff:await canManageStaff(env,a)}:{}),platform_access:await platformAccess(env,a),operator_name:op?.name,phase:'address_only',digital_preview:digitalPreview(env),demo:demo(req,env),sandbox:sandbox(req,env)});
  }
  if(path==='/api/logout'&&method==='POST'){
   const token=req.headers.get('cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith('tsp_session='))?.slice(12)||'';
@@ -213,6 +232,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  }
  if(path==='/api/staff'&&method==='GET'){
   roles(a,['operator_owner','operator_sales','operator_service','operator_finance']);
+  if(a.policy&&a.role!=='operator_owner')return json([{id:a.id,name:a.name,role:a.role,active:1}]);
   const showAccounts=await canManageStaff(env,a);
   return json((await stmt(env,"SELECT u.id,u.name,u.role,u.active,"+(showAccounts?"(SELECT username FROM employee_credentials WHERE user_id=u.id) AS username,":"")+"(EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id=u.id) OR EXISTS(SELECT 1 FROM employee_credentials c WHERE c.user_id=u.id)) AS login_bound FROM staff_users u WHERE u.operator_id=? AND u.role IN('operator_owner','operator_sales','operator_service','operator_finance') ORDER BY name",a.operator_id).all()).results);
  }
@@ -241,15 +261,15 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(path==='/api/dashboard'&&method==='GET')return json(await dashboardData(env,a));
  if(path==='/api/businesses'&&method==='GET'){
   const s=bizScope(a);const q=(url.searchParams.get('q')||'').slice(0,100);
-  return json((await stmt(env,'SELECT b.* FROM businesses b WHERE '+s.sql+' AND b.name LIKE ? ORDER BY b.created_at DESC',...s.args,'%'+q+'%').all()).results);
+  return json((await stmt(env,'SELECT '+businessFields(a)+' FROM businesses b WHERE '+s.sql+' AND b.name LIKE ? ORDER BY b.created_at DESC',...s.args,'%'+q+'%').all()).results);
  }
  if(path==='/api/opportunities'&&method==='GET'){
   const s=opScope(a);const q=(url.searchParams.get('q')||'').slice(0,100);const stage=url.searchParams.get('stage');
   if(stage&&stage!=='open'&&!stages.includes(stage))fail(400,'階段不正確');
   const stageFilter=stage==='open'?" AND o.stage NOT IN ('won','lost')":stage?' AND o.stage=?':'';
   const selectedStage=stage&&stage!=='open'?[stage]:[];
-  if(url.searchParams.get('paged')==='1')return json(await listPage(env,url,{select:'o.*,b.name AS business_name,u.name AS owner_name',from:'opportunities o JOIN businesses b ON b.id=o.business_id AND b.operator_id=o.operator_id JOIN staff_users u ON u.id=o.owner_id',where:s.sql+' AND (o.title LIKE ? OR b.name LIKE ?)'+stageFilter,args:[...s.args,'%'+q+'%','%'+q+'%',...selectedStage],time:'o.updated_at',id:'o.id',timeKey:'updated_at'}));
-  return json((await stmt(env,'SELECT o.*,b.name AS business_name,u.name AS owner_name FROM opportunities o JOIN businesses b ON b.id=o.business_id AND b.operator_id=o.operator_id JOIN staff_users u ON u.id=o.owner_id WHERE '+s.sql+' AND (o.title LIKE ? OR b.name LIKE ?)'+stageFilter+' ORDER BY o.updated_at DESC',...s.args,'%'+q+'%','%'+q+'%',...selectedStage).all()).results);
+  if(url.searchParams.get('paged')==='1')return json(await listPage(env,url,{select:opportunityFields(a)+',b.name AS business_name,u.name AS owner_name',from:'opportunities o JOIN businesses b ON b.id=o.business_id AND b.operator_id=o.operator_id JOIN staff_users u ON u.id=o.owner_id',where:s.sql+' AND (o.title LIKE ? OR b.name LIKE ?)'+stageFilter,args:[...s.args,'%'+q+'%','%'+q+'%',...selectedStage],time:'o.updated_at',id:'o.id',timeKey:'updated_at'}));
+  return json((await stmt(env,'SELECT '+opportunityFields(a)+',b.name AS business_name,u.name AS owner_name FROM opportunities o JOIN businesses b ON b.id=o.business_id AND b.operator_id=o.operator_id JOIN staff_users u ON u.id=o.owner_id WHERE '+s.sql+' AND (o.title LIKE ? OR b.name LIKE ?)'+stageFilter+' ORDER BY o.updated_at DESC',...s.args,'%'+q+'%','%'+q+'%',...selectedStage).all()).results);
  }
  if(path==='/api/opportunities'&&method==='POST'){
   roles(a,['operator_owner','operator_sales']);
@@ -283,6 +303,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  const oppMatch=path.match(/^\/api\/opportunities\/([^/]+)$/);
  if(oppMatch&&method==='GET'){
   const o=await getOpportunity(env,a,oppMatch[1]);
+  if(a.policy)return json({...o,...(a.policy.job==='finance'?{note:'',next_action:'',source:''}:{}),contacts:[]});
   return json({...o,contacts:(await stmt(env,'SELECT id,name,phone,email FROM contacts WHERE operator_id=? AND business_id=?',a.operator_id,o.business_id).all()).results});
  }
  if(oppMatch&&method==='PATCH'){
@@ -294,6 +315,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
   if(!stages.includes(stage))fail(400,'階段不正確');
   if(stage==='won'&&o.stage!=='won')fail(400,'請使用成交轉租戶操作');
   if(o.stage==='won'&&stage!=='won')fail(400,'成交案件保留紀錄；請另建加購或後續案件');
+  if(a.policy&&d.owner_id!==undefined&&d.owner_id!==o.owner_id)forbid();
   const owner=d.owner_id===undefined?o.owner_id:await agent(env,a,d.owner_id);
   const next=d.next_action===undefined?o.next_action:textField(d.next_action,'下一步',500,true);
   const note=d.note===undefined?o.note:textField(d.note,'原因或備註',1000,true);
@@ -356,7 +378,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(path==='/api/tenants'&&method==='GET'){
   const s=bizScope(a);const q=(url.searchParams.get('q')||'').slice(0,100);
   const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
-  const select="b.*,u.name AS service_owner_name,c.status AS contract_status,c.starts_on AS service_starts_on,c.ends_on AS service_ends_on,c.term_kind,c.payment_cycle,l.name AS location_name,(SELECT COUNT(*) FROM service_requests sr WHERE sr.operator_id=b.operator_id AND sr.business_id=b.id AND sr.status='requested') AS request_count";
+  const select=businessFields(a)+",u.name AS service_owner_name,c.status AS contract_status,c.starts_on AS service_starts_on,c.ends_on AS service_ends_on,c.term_kind,c.payment_cycle,l.name AS location_name,(SELECT COUNT(*) FROM service_requests sr WHERE sr.operator_id=b.operator_id AND sr.business_id=b.id AND sr.status='requested') AS request_count";
   const from="businesses b LEFT JOIN staff_users u ON u.id=b.service_owner_id LEFT JOIN address_contracts c ON c.id=(SELECT ac.id FROM address_contracts ac WHERE ac.operator_id=b.operator_id AND ac.business_id=b.id ORDER BY CASE WHEN ac.status='active' AND ac.starts_on<='"+today+"' AND ac.ends_on>='"+today+"' THEN 0 WHEN ac.status='active' AND ac.starts_on>'"+today+"' THEN 1 WHEN ac.status='active' THEN 2 WHEN ac.status='draft' THEN 3 ELSE 4 END,CASE WHEN ac.status='active' AND ac.starts_on>'"+today+"' THEN ac.starts_on ELSE NULL END ASC,ac.ends_on DESC,ac.id DESC LIMIT 1) AND c.operator_id=b.operator_id LEFT JOIN locations l ON l.id=c.location_id AND l.operator_id=b.operator_id";
   const where=s.sql+' AND b.is_tenant=1 AND b.name LIKE ?';
   if(url.searchParams.get('paged')==='1')return json(await listPage(env,url,{select,from,where,args:[...s.args,'%'+q+'%'],time:'b.created_at',id:'b.id',timeKey:'created_at'}));
@@ -365,11 +387,13 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  const bizMatch=path.match(/^\/api\/businesses\/([^/]+)$/);
  if(bizMatch&&method==='GET'){
   const b=await getBusiness(env,a,bizMatch[1]);
+  if(a.policy)return json({...b,registration_no:undefined,contacts:[],services:(await stmt(env,'SELECT id,module,status,created_at FROM service_requests WHERE operator_id=? AND business_id=? ORDER BY created_at DESC',a.operator_id,b.id).all()).results});
   return json({...b,contacts:(await stmt(env,'SELECT id,name,phone,email FROM contacts WHERE operator_id=? AND business_id=?',a.operator_id,b.id).all()).results,
    services:(await stmt(env,'SELECT id,module,status,created_at FROM service_requests WHERE operator_id=? AND business_id=? ORDER BY created_at DESC',a.operator_id,b.id).all()).results});
  }
  const serviceOwnerMatch=path.match(/^\/api\/businesses\/([^/]+)\/assignee$/);
  if(serviceOwnerMatch&&method==='PATCH'){
+  if(a.policy)forbid();
   roles(a,['operator_owner']);const b=await getBusiness(env,a,serviceOwnerMatch[1]);const d=await body(req,['service_owner_id']);
   const id=textField(d.service_owner_id,'服務承辦人',100);
   const u=await stmt(env,"SELECT id FROM staff_users WHERE id=? AND operator_id=? AND active=1 AND role IN('operator_owner','operator_sales','operator_service')",id,a.operator_id).first();
@@ -398,9 +422,9 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
   if(!r[0].meta.changes)fail(404,'找不到待處理申請');return json({ok:true});
  }
  if(path==='/api/conversations'&&method==='GET'){
-  roles(a,['operator_owner','operator_sales','operator_service']);const s=bizScope(a);
-  if(url.searchParams.get('paged')==='1')return json(await listPage(env,url,{select:'c.*,b.name AS business_name,o.title,o.owner_id,u.name AS owner_name,(SELECT body FROM messages m WHERE m.operator_id=c.operator_id AND m.conversation_id=c.id ORDER BY m.created_at DESC,m.rowid DESC LIMIT 1) AS preview',from:'conversations c JOIN businesses b ON b.id=c.business_id AND b.operator_id=c.operator_id JOIN opportunities o ON o.id=c.opportunity_id AND o.operator_id=c.operator_id JOIN staff_users u ON u.id=o.owner_id',where:s.sql+(a.role==='operator_sales'?' AND o.owner_id=?':''),args:[...s.args,...(a.role==='operator_sales'?[a.id]:[])],time:'c.created_at',id:'c.id',timeKey:'created_at'}));
-  return json((await stmt(env,'SELECT c.*,b.name AS business_name,o.title,o.owner_id,u.name AS owner_name,(SELECT body FROM messages m WHERE m.operator_id=c.operator_id AND m.conversation_id=c.id ORDER BY m.created_at DESC,m.rowid DESC LIMIT 1) AS preview FROM conversations c JOIN businesses b ON b.id=c.business_id AND b.operator_id=c.operator_id JOIN opportunities o ON o.id=c.opportunity_id AND o.operator_id=c.operator_id JOIN staff_users u ON u.id=o.owner_id WHERE '+s.sql+(a.role==='operator_sales'?' AND o.owner_id=?':'')+' ORDER BY c.created_at DESC',...s.args,...(a.role==='operator_sales'?[a.id]:[])).all()).results);
+  roles(a,['operator_owner','operator_sales','operator_service']);const s=conversationScope(a);
+  if(url.searchParams.get('paged')==='1')return json(await listPage(env,url,{select:'c.*,b.name AS business_name,o.title,o.owner_id,u.name AS owner_name,(SELECT body FROM messages m WHERE m.operator_id=c.operator_id AND m.conversation_id=c.id ORDER BY m.created_at DESC,m.rowid DESC LIMIT 1) AS preview',from:'conversations c JOIN businesses b ON b.id=c.business_id AND b.operator_id=c.operator_id JOIN opportunities o ON o.id=c.opportunity_id AND o.operator_id=c.operator_id JOIN staff_users u ON u.id=o.owner_id',where:s.sql,args:s.args,time:'c.created_at',id:'c.id',timeKey:'created_at'}));
+  return json((await stmt(env,'SELECT c.*,b.name AS business_name,o.title,o.owner_id,u.name AS owner_name,(SELECT body FROM messages m WHERE m.operator_id=c.operator_id AND m.conversation_id=c.id ORDER BY m.created_at DESC,m.rowid DESC LIMIT 1) AS preview FROM conversations c JOIN businesses b ON b.id=c.business_id AND b.operator_id=c.operator_id JOIN opportunities o ON o.id=c.opportunity_id AND o.operator_id=c.operator_id JOIN staff_users u ON u.id=o.owner_id WHERE '+s.sql+' ORDER BY c.created_at DESC',...s.args).all()).results);
  }
  const msgMatch=path.match(/^\/api\/conversations\/([^/]+)\/messages$/);
  if(msgMatch&&method==='GET'){
@@ -409,6 +433,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  }
  if(msgMatch&&method==='POST'){
   const c=await getConversation(env,a,msgMatch[1]);
+  if(a.policy?.job==='lead'&&c.owner_id!==a.id)forbid();
   const d=await body(req,['body','idempotency_key','simulate_failure']);
   const message=textField(d.body,'訊息',2000);const key=textField(d.idempotency_key,'請求識別碼',100);
   if(!demo(req,env)){
@@ -437,6 +462,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  const retryMatch=path.match(/^\/api\/conversations\/([^/]+)\/messages\/([^/]+)\/retry$/);
  if(retryMatch&&method==='POST'){
   const c=await getConversation(env,a,retryMatch[1]);await body(req,[]);
+  if(a.policy?.job==='lead'&&c.owner_id!==a.id)forbid();
   const m=await stmt(env,'SELECT * FROM messages WHERE id=? AND operator_id=? AND conversation_id=?',retryMatch[2],a.operator_id,c.id).first();
   if(!m)fail(404,'訊息不存在');
   if(m!.actor_id!==a.id)fail(403,'請原發送人重試，以保留正確歸屬');

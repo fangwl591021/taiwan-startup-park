@@ -1,3 +1,4 @@
+import {resolvePolicy,forbid} from './crm-policy.js';
 import {activityStamp,leadList,purchases,saleDate,interactions,platformAccount} from './customer-journey.js';
 import {panelLine,incomingCount} from './panel-line.js';
 import {panelOverview} from './panel-overview.js';
@@ -23,6 +24,10 @@ export async function panelRoute(req:Request,env:Env,session=false){
  if(upload&&d.action!=='vision')fail(400,'無效的文件操作');
  if(!session&&d.action==='logout')return employeeLogout(req,env,true);
  if(op!=='tsp-primary-operator')fail(403,'無權限');
+ await resolvePolicy(env,a);
+ if(a.policy&&(a.policy.job==='desk'||a.policy.job==='finance'))forbid();
+ const limited=!!a.policy&&!admin;
+ if(limited&&!['me','lookup','crmList','hint'].includes(String(d.action)))forbid();
  const s=scope(a);
  await requireModule(env,a,'crm');
  if(d.action==='me')return json({name:a.name,admin});
@@ -83,6 +88,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
   return json({ok:true});
  }
  const key=await digest(d.oa+'|'+d.room);
+ const personal=d.room.startsWith('U')&&d.room!==d.oa;
  const campaign=['campaigns','audience','campaignSave','campaignApprove','campaignReview','campaignSend'].includes(String(d.action));
  if(campaign&&!admin)fail(403,'僅限總管理員');
  if(d.action==='crmList'||d.action==='insights'||d.action==='overview'||campaign){
@@ -108,6 +114,14 @@ export async function panelRoute(req:Request,env:Env,session=false){
    return panelOverview(env,a,d.oa,links+`, customers AS (
     SELECT l.line_uid,p.id pid,p.created_at FROM unique_links l JOIN crm_people p ON p.id=l.pid
     WHERE p.status='active' AND `+s.sql+`) `,params);
+  }
+  if(limited){
+   const clause=links+`SELECT l.line_uid,p.id pid,p.name,p.company_name,p.created_at FROM unique_links l
+     JOIN crm_people p ON p.id=l.pid WHERE p.status='active' AND `+s.sql+' AND (instr(p.name,?) OR instr(p.company_name,?))';
+   const list=(await stmt(env,clause+' ORDER BY p.created_at DESC,l.line_uid LIMIT 25 OFFSET ?',...params,q,q,offset).all()).results;
+   const count=await stmt(env,'SELECT count(*) n FROM ('+clause+')',...params,q,q).first();
+   await audit(env,a,null,null,'panel_crm_list',{count:list.length}).run();
+   return json({total:count?.n,items:list.map(i=>({...i,labels:'[]'}))});
   }
   const base=links+`, clients AS (
    SELECT l.line_uid,p.id pid,p.name,p.company_name,p.created_at,u.name assigned,
@@ -159,10 +173,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
   if(!session)fail(403,'請登入員工後台');
   return learn(env,a,key,d.entries);
  }
- if(d.action==='hint'){
-  if(!session)fail(403,'請登入員工後台');
-  return replyHint(env,a,d.entries);
- }
+
  if(d.action==='documents'||d.action==='vision'){
   if(!session||!admin||(d.action==='vision'&&!upload))fail(403,'僅總管理員可查閱文件');
   return privateDocument(env,a,key,d);
@@ -208,7 +219,12 @@ export async function panelRoute(req:Request,env:Env,session=false){
  WHERE n.operator_id=? AND n.destination=? AND n.enabled=1 AND c.user_id=?`,op,d.oa,d.room).first<Row>():null;
  const manual=await stmt(env,'SELECT person_id FROM panel_links WHERE operator_id=? AND room_key=?',op,key).first<Row>();
  const id=official?.person_id||manual?.person_id;
- const personal=d.room.startsWith('U')&&d.room!==d.oa;
+ if(d.action==='hint'){
+  if(!session)fail(403,'請登入員工後台');
+  if(limited&&(!personal||!id||official&&manual&&official.person_id!==manual.person_id||
+    !await stmt(env,"SELECT 1 FROM crm_people p WHERE p.id=? AND p.status='active' AND "+s.sql,id,...s.args).first()))forbid();
+  return replyHint(env,a,d.entries);
+ }
  if(d.action==='lineThread'||d.action==='lineContent'||d.action==='linePreview'){
   if(!admin||!session)fail(403,'限平台總管理員檢視已驗簽來訊');
   if(!personal)fail(400,'請指定個人對話');
@@ -271,7 +287,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
   if(added)await audit(env,a,null,null,'crm_signal_added',{person_id:id,added}).run();
   return json({ok:true,added});
  }
- const canCreate=session&&personal&&(admin||a.role==='operator_sales');
+ const canCreate=!limited&&session&&personal&&(admin||a.role==='operator_sales');
  const remember=()=>stmt(env,'INSERT OR IGNORE INTO crm_panel_uids(operator_id,room_key,oa,line_uid) SELECT operator_id,room_key,?,? FROM panel_links WHERE operator_id=? AND room_key=?',d.oa,d.room,op,key);
  const auto=d.action==='autoCreate';
  if(auto||d.action==='create'){
@@ -310,7 +326,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
   if(!r.meta.changes)fail(409,'請更新');
   return json({ok:true});
  }
- if(official&&manual&&official.person_id!==manual.person_id)return json({conflict:true,manual:admin?manual.person_id:null});
+ if(official&&manual&&official.person_id!==manual.person_id)return limited?json({available:false,canCreate:false,linked:false,canLink:false}):json({conflict:true,manual:admin?manual.person_id:null});
  if(d.action==='search'){
   if(id||!admin)fail(403,'僅總管理員可對應未綁定聊天室');
   const q=text(d.query,'會員關鍵字',80);
@@ -329,6 +345,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
  if(d.action!=='lookup')fail(400,'不支援的操作');
  const person=id?await stmt(env,`SELECT p.id,p.name,p.company_name,p.business_id,p.tags,p.version,u.name assigned FROM crm_people p LEFT JOIN staff_users u ON u.operator_id=p.operator_id AND u.id=p.assigned_id WHERE p.id=? AND p.status='active' AND `+s.sql,id,...s.args).first<Row>():null;
  await audit(env,a,null,null,'panel_read',{room:key,person_id:person?.id||null}).run();
+ if(limited)return json(person?{person:{...person,tags:'[]'},signals:[],contracts:[],cases:[],purchases:[],notes:[],admin:false}:{available:false,canCreate:false,linked:false,canLink:false});
  if(!person)return json({available:false,canCreate:canCreate&&!id,linked:!!id,canLink:admin&&!id,manual:admin?manual?.person_id:null});
  const bid=person.business_id;
  const cases=bid?(await stmt(env,`SELECT o.title,o.stage,o.followup_at,o.next_action,u.name owner,

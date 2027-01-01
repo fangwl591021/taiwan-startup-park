@@ -74,6 +74,13 @@ export async function employeeLogout(req:Request,env:Env,panel=false){
  if(panel)return json({ok:true});
  return Response.json({ok:true},{headers:{'Set-Cookie':cookie+'='+flags+'0'}});
 }
+export async function stepUp(req:Request,env:Env,a:Actor,current:unknown){
+ if(!staffSite(req,env)||!await canManageStaff(env,a))fail(403,'限員工站總管理員再次驗證');
+ const bucket=await throttle(env,req,'change:'+a.id);
+ const c=await stmt(env,'SELECT salt,verifier FROM employee_credentials WHERE user_id=?',a.id).first<{salt:string;verifier:string}>();
+ if(!c||typeof current!=='string'||!env.passwordCheck!(passwordOf(current),c.salt,c.verifier))fail(403,'請再次驗證身分');
+ await stmt(env,'DELETE FROM employee_login_limits WHERE bucket=?',bucket).run();
+}
 export async function setEmployee(req:Request,env:Env,a:Actor,id:string){
  if(!await canManageStaff(env,a))fail(403,'僅限總管理員設定帳密');
  const own=id===a.id;

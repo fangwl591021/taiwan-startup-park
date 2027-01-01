@@ -44,6 +44,14 @@ export function lineWorkspace(d:Dependencies){
   return '<h3>成交紀錄</h3><div class="lw-list">'+(sales||'<p>尚無已登錄的成交案件</p>')+'</div><h3>企業購買服務</h3><div class="lw-list">'+(bought||'<p>尚無已啟用的合約或訂閱</p>')+'</div>';
  }
  async function showPerson(id:string){person=await d.api('/crm/people/'+encodeURIComponent(id));const p=person;
+  if(p.masked){
+   const service=d.me().crm_job==='service';
+   d.modal('<div class="lw-panel"><p class="eyebrow">CRM · 會員資料</p><h2>'+e(p.name)+'</h2><p>'+e([p.company_name,p.phone,p.email].filter(Boolean).join('　'))+'</p><p>'+e(p.identity_note)+'</p>'+
+    (p.status==='active'?'<form id="lw-v2-note" data-id="'+e(p.id)+'" data-version="'+p.version+'">'+(service?'':input('tags','標籤（用逗號分隔）',p.tags.join(',')))+
+    '<label>追加備註<textarea name="note" maxlength="1000"></textarea></label><button class="primary">儲存</button></form>'+
+    (seller()&&(p.assigned_id===d.me().id||d.me().role==='operator_owner'&&p.business_id)?'<button data-lw-case="'+e(p.id)+'">＋ 建立成交案件</button>':''):'')+'</div>');
+   return;
+  }
   d.modal('<div class="lw-panel"><p class="eyebrow">CRM · 會員資料</p><h2>'+e(p.name)+'</h2><p>'+e(p.identity_note)+'</p>'+(p.panelUIDs||[]).map((i:Row)=>'<p>LINE UID · '+e(i.line_uid)+(i.line_incoming?'　'+badge('已核對 '+i.line_incoming+' 則來訊','green'):'')+(i.activity?.joined?'　加入 '+e(d.date(new Date(i.activity.joined).toISOString())):'')+(i.activity?.first_in?'　首次來訊 '+e(d.date(new Date(i.activity.first_in).toISOString())):'')+'</p>').join('')+'<form id="lw-person-form" data-id="'+e(p.id)+'" data-version="'+p.version+'"><div class="form-grid">'+input('name','聯絡姓名',p.name,'required maxlength="100"')+input('company_name','企業名稱',p.company_name,'maxlength="150"')+input('phone','電話',p.phone,'maxlength="50"')+input('email','Email',p.email,'type="email" maxlength="200"')+'</div>'+input('tags','標籤（以逗號分隔）',p.tags.join('，'),'maxlength="500"')+area('note','服務備註',p.note,'maxlength="1000"')+'<label>會員狀態<select name="status"><option value="active" '+(p.status==='active'?'selected':'')+'>使用中</option><option value="archived" '+(p.status==='archived'?'selected':'')+'>封存</option></select></label><button class="primary" type="submit">保存會員</button>'+error+'</form><h3>LINE 身分</h3><div class="lw-list">'+(p.links.length?p.links.map((l:Row)=>'<article class="lw-row"><div><b>'+e(l.oa_name||'業者 OA')+'</b><p>Provider '+e(l.provider_id)+' · Messaging Channel '+e(l.channel_id)+'</p><p>'+e(l.conversation_id?'已連結案件聊天室':'尚未連結案件聊天室')+'</p></div>'+badge('驗簽事件身分','green')+'</article>').join(''):p.panelUIDs?.length?nothing('已連結 LINE 聊天室','可在擴充程式的客戶 CRM 詳情查看對話。'):nothing('沒有 LINE 身分','人工聯絡資料不等於已綁定 LINE。'))+'</div>'+(mine()&&!p.business_id?'<form id="lw-assign" data-id="'+e(p.id)+'" data-version="'+p.version+'"><label>會員接洽人<select name="assigned_id">'+staffOptions(p.assigned_id||d.me().id)+'</select></label><button type="submit">指派接洽人</button>'+error+'</form>':'')+purchaseList(p)+'<h3>成交案件與借址服務</h3><div class="lw-list">'+p.cases.map((c:Row)=>'<article class="lw-row"><div><b>'+e(c.title)+'</b><p>'+e(c.owner_name)+' · '+e(({contact:'接觸',onboarding:'導入',billing:'收費',won:'成交',paused:'暫緩',lost:'未成交'} as Row)[c.stage])+' · '+e(c.next_action||'下一步待補')+'</p></div>'+(seller()?'<button data-opp="'+e(c.id)+'">開啟案件</button>':'<button data-tenant="'+e(p.business_id)+'">查看租戶服務</button>')+'</article>').join('')+'</div>'+(seller()&&p.status==='active'?'<button class="primary" data-lw-case="'+e(p.id)+'">＋ 建立成交案件</button>':'')+(p.business_id?'<button data-tenant="'+e(p.business_id)+'">查看企業／借址服務 →</button>':'')+'<h3>服務歷程</h3><div class="lw-list">'+p.events.map((v:Row)=>'<article class="lw-row"><div><b>'+e(v.action==='crm_followup'?'內部跟進'+(v.followup?' · '+v.followup:''):v.action)+'</b><p>'+e(v.actor_name)+' · '+e(d.date(v.created_at))+'</p></div></article>').join('')+'</div></div>');
  }
  function personForm(){d.modal('<div class="lw-panel"><h2>新增 CRM 會員</h2><p>先保存聯絡資料，確認需求後再建立借址成交案件。</p><form id="lw-new-person"><div class="form-grid">'+input('name','聯絡姓名','','required maxlength="100"')+input('company_name','企業名稱','','maxlength="150"')+input('phone','電話','','maxlength="50"')+input('email','Email','','type="email" maxlength="200"')+'</div>'+area('note','服務備註','','maxlength="1000"')+'<button class="primary" type="submit">建立會員</button>'+error+'</form></div>');}
@@ -77,6 +85,12 @@ export function lineWorkspace(d:Dependencies){
   return true;
  }
  async function submit(form:HTMLFormElement){if(await monitorUI.submit(form))return true;if(!form.id.startsWith('lw-'))return false;const v=Object.fromEntries(new FormData(form)) as Row,ds=form.dataset,id=ds.id,ver=Number(ds.version),close=()=>document.querySelector<HTMLDialogElement>('#modal')?.close();
+  if(form.id==='lw-v2-note'){
+   const edit:Row={version:ver};
+   if(v.note.trim())edit.note=v.note.trim();
+   if(v.tags!==undefined)edit.tags=v.tags.split(/[,，]/).map((x:string)=>x.trim()).filter(Boolean);
+   await d.api('/crm/people/'+id,'PATCH',edit);close();await d.refresh();return true;
+  }
   if(form.id==='lw-search'){q=v.q;if(current==='crm'){status=v.status;tag=v.tag;}index=0;cursors=[null];await d.refresh();return true;}
   if(form.id==='lw-new-person'){const r=await d.api('/crm/people','POST',v);await d.refresh();await showPerson(r.id);return true;}
   if(form.id==='lw-person-form'){await d.api('/crm/people/'+id,'PATCH',{...v,tags:v.tags.split(/[,，]/).map((s:string)=>s.trim()).filter(Boolean),version:ver});await d.refresh();await showPerson(id!);return true;}

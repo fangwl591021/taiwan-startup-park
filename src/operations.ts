@@ -153,11 +153,12 @@ export async function operationRoute(req:Request,env:Env,a:Actor,getBusiness:Acc
  }
  if(kind==='operations'&&method==='GET'&&!id){
   const none=()=>stmt(env,'SELECT NULL WHERE 0');
+  const canService=serviceRoles.includes(a.role)&&(!a.policy||a.role!=='operator_sales');
   const [results,rights]=await Promise.all([env.DB.batch([
    stmt(env,'SELECT c.*,l.name AS location_name,l.address FROM address_contracts c JOIN locations l ON l.id=c.location_id AND l.operator_id=c.operator_id WHERE c.operator_id=? AND c.business_id=? ORDER BY c.created_at DESC',a.operator_id,biz),
    stmt(env,'SELECT * FROM subscriptions WHERE operator_id=? AND business_id=? ORDER BY created_at DESC',a.operator_id,biz),
-   serviceRoles.includes(a.role)?stmt(env,'SELECT * FROM mail_items WHERE operator_id=? AND business_id=? ORDER BY created_at DESC',a.operator_id,biz):none(),
-   serviceRoles.includes(a.role)?stmt(env,'SELECT * FROM maintenance_tickets WHERE operator_id=? AND business_id=? ORDER BY created_at DESC',a.operator_id,biz):none(),
+   canService?stmt(env,'SELECT * FROM mail_items WHERE operator_id=? AND business_id=? ORDER BY created_at DESC',a.operator_id,biz):none(),
+   canService?stmt(env,'SELECT * FROM maintenance_tickets WHERE operator_id=? AND business_id=? ORDER BY created_at DESC',a.operator_id,biz):none(),
    financialRead.includes(a.role)?stmt(env,'SELECT r.*,'+balanceSQL+' AS net_received FROM receivables r WHERE r.operator_id=? AND r.business_id=? ORDER BY r.created_at DESC',a.operator_id,biz):none()
   ]),entitlements(env,a,biz)]);
   const [contracts,subs,mail,tickets,invoices]=results.map(r=>r.results);
