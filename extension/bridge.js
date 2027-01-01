@@ -204,6 +204,13 @@
   const name=(title?.dataset.displayName||title?.title||entry?.name||'').trim();
   return {displayName:name.length<=100&&!/[…。]|\.\.\./.test(name)&&name!==uid?name:'',avatar:avatar(entry?.node)||avatar(header)};
  }
+ // Only send category hints from the list, never the preview text.
+ const topics=[
+  ['續約與解約',/續約|續租|退租|解約|終止|到期/],['發票與付款',/付款|發票|匯款|收據|繳費/],
+  ['租金與方案',/費用|詢價|報價|押金|租金|價格|方案/],['信件與轉寄',/收信|郵件|轉寄|信件/],
+  ['合約與簽約',/簽約|合約|租約/],['遷址與變更',/變更|遷址|遷入|遷出/],
+  ['據點與預約',/據點|預約|參觀|空位/],['借址與工商登記',/借址|登記|設立|營登|工商|預查/]
+ ];
  function listPage(mode,top){
   const rows=candidates();
   if(mode==='first'){listBox=getBox(rows[0]?.node);initialTop=listBox?.scrollTop||0;}
@@ -217,7 +224,8 @@
    const active=node.matches('.active,.selected,[aria-selected="true"],[aria-current="page"]')||node.parentElement?.matches('li.active,li.selected');
    const stamp=node.querySelector('time[datetime]')?.dateTime||'';
    const updated=/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(stamp)?Date.parse(stamp):null;
-   return {updated,key,name,avatar:mode==='read'?avatar(node):'',uid:uid||(active?location.pathname.split('/')[3]:''),offset};
+   const preview=mode==='read'?(node.querySelector('.chat-preview,.last-message,[data-preview]')?.innerText||node.innerText.replace(name,'')).slice(0,350):'';
+   return {topics:topics.filter(([,re])=>re.test(preview)).map(([topic])=>topic),updated,key,name,avatar:mode==='read'?avatar(node):'',uid:uid||(active?location.pathname.split('/')[3]:''),offset};
   });
   return {items,offset,end:!listBox||offset+listBox.clientHeight>=listBox.scrollHeight-3};
  }

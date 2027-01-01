@@ -51,19 +51,43 @@ const rooms=async(mode='read',offset=0)=>{
  }
  return result;
 };
-async function discover(){
- await rooms('first');let idle=0,previous=-1;
- while(!stopBatch){
+function prioritize(chunk,coverage){
+ const counts=new Map((coverage||[]).map(g=>[g.category,g.n]));
+ const score=e=>Math.min(5,...(e.topics||[]).map(t=>counts.get(t)??5));
+ return chunk.sort((a,b)=>score(a)-score(b)||(b.updated||0)-(a.updated||0));
+}
+async function* discover(){
+ const pending=[],seen=new Set();
+ await rooms('first');
+ let idle=0,number=0;
+ while(!stopBatch&&!disposed&&!saturation){
   await pause(600);
+  if(stopBatch||disposed)return;
   const page=await rooms();
-  renderList();
-  tell('讀取聊天室清單 · 已找到 '+directory.size+' 間');
-  if(page.end&&previous===directory.size)idle++;else idle=0;
+  const before=seen.size;
+  let moved=false;
+  for(const item of page.items){
+   if(seen.has(item.key))continue;
+   seen.add(item.key);
+   pending.push(directory.get(item.key));
+   if(pending.length===5){
+    moved=true;
+    yield {number:++number,items:prioritize(pending.splice(0),library?.coverage)};
+    if(stopBatch||disposed||saturation)return;
+   }
+  }
+  idle=page.end&&before===seen.size?idle+1:0;
   if(idle>=3)break;
-  previous=directory.size;
+  tell('已找到 '+seen.size+' 間 · 已掃描 '+visited.size+' 間 · 下一批 '+pending.length+' / 5'+historySummary());
+  // Selecting a chat can move or remount the virtual list. Resume the discovery page.
+  if(moved){await rooms('seek',page.offset);await pause(380);}
+  if(stopBatch||disposed||saturation)return;
   const next=await rooms('next');
   if(!page.end&&next.offset===page.offset)throw Error('清單捲動中斷');
  }
+ if(pending.length&&!stopBatch&&!disposed&&!saturation)
+  yield {number:++number,items:prioritize(pending,library?.coverage)};
+ if(!seen.size&&!stopBatch&&!disposed)throw Error('找不到聊天室清單，請將 LINE OA 切至「全部」');
 }
 async function goTo(entry,restore=false){
  if(!entry)return false;
@@ -96,6 +120,7 @@ function rememberThread(t){
  t.avatar=t.avatar||previous?.avatar||'';
  if(!t.name||t.name===t.uid.slice(-8)||t.name===t.uid)t.name=previous?.name||'LINE 客戶';
  threads.set(t.uid,t);
+ if(runner&&threads.size>10)threads.delete(threads.keys().next().value);
 }
 function keepThread(){
  if(!room||!rows.size)return;
@@ -111,7 +136,8 @@ function keepThread(){
  if(!selected||(!batch&&!threads.has(selected)))selected=room;
  renderList();renderThread();
 }
-async function batchRun(manualBatch=false){
+let currentBatch='';
+async function batchRun(){
  if(disposed)return;
  if(batch||!library||!room||reading||running)return;
  saturation=false;unchanged=0;samples=0;
@@ -124,15 +150,13 @@ async function batchRun(manualBatch=false){
  const registered=new Set();
  const totals=()=> ' · CRM 新增 '+added+'、已有 '+existing+'、待補名稱 '+missing+'、失敗 '+failed;
  try{
-  await discover();
-  if(!directory.size)throw Error('找不到聊天室清單，請將 LINE OA 切至「全部」');
-  const first=[...directory.values()].find(d=>d.uid===room);
-  if(first&&threads.has(room)&&!manualBatch){visited.add(room);threads.get(room).name=first.name;}
-  for(const entry of directory.values()){
+  batches: for await(const chunk of discover()){
+   currentBatch='第 '+chunk.number+' 批 · ';
+   for(const entry of chunk.items){
    if(stopBatch)break;
    if(entry.uid&&visited.has(entry.uid))continue;
    if(limit&&Number.isFinite(entry.updated)&&entry.updated<Date.parse(limit)){unchanged++;continue;}
-   tell((incremental?'增量更新 · ':'掃描中 · ')+visited.size+' / '+directory.size+' 間 · '+(entry.name||'聊天室'));
+   tell(currentBatch+(incremental?'增量更新 · ':'掃描中 · ')+visited.size+' / '+directory.size+' 間 · '+(entry.name||'聊天室'));
    if(!await goTo(entry)){if(!stopBatch)errors.add(entry.key);continue;}
    if(stopBatch)break;
    if(visited.has(room))continue;
@@ -148,8 +172,11 @@ async function batchRun(manualBatch=false){
    }
    if(!await scan(true,true)||room!==target){if(!stopBatch)errors.add(entry.key);}
    else visited.add(target);
-   if(saturation){reason='知識庫已飽和，停止歷史掃描 · 已評估 '+samples+' 間 · 後續只學習新對話';break;}
+   if(saturation){reason='知識庫已飽和，停止歷史掃描 · 已評估 '+samples+' 間 · 後續只學習新對話';break batches;}
    if(!library&&!stopBatch&&room===target)throw Error('工作階段已失效');
+   }
+   if(stopBatch||disposed)break;
+   tell(currentBatch+'已掃描 '+visited.size+' 間 · 未完成 '+errors.size+historySummary());
   }
  }catch(e){reason=e.message||'掃描中斷';}
  finally{
@@ -160,7 +187,7 @@ async function batchRun(manualBatch=false){
    if(!runner)await rooms('back');
   }catch{}
   batch=false;cancelled=false;
-  $('#batch').textContent=$('#batch-main').textContent='重新掃描全部';
+  $('#batch').textContent=$('#batch-main').textContent='繼續背景掃描';
   tell((reason||(stopBatch?'已停止':incremental?'增量更新結束':'本輪結束'))+' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 無新增 '+unchanged+' · 未完成 '+errors.size+totals()+historySummary());
   if(room&&!runner){await refreshLibrary(generation);void load('lookup');if(restored&&!rows.size)void scan();}
   renderList();renderThread();
@@ -233,7 +260,7 @@ async function runHidden(){
    if(list.items.length)break;
    await pause(750);
   }
-  if(!disposed)await batchRun(true);
+  if(!disposed)await batchRun();
  }catch{tell('背景掃描中斷，請重新啟動');}
  finally{if(!disposed)await send({action:'report',done:true,note:note||'背景掃描結束'}).catch(()=>{});}
 }
@@ -249,6 +276,7 @@ function drawAvatar(icon,t){
  img.src=t.avatar;icon.append(img);
 }
 function renderList(){
+ if(runner)return;
  const box=$('#rooms'),search=$('#room-filter').value.trim().toLowerCase();
  const all=new Map(threads);
  for(const d of directory.values())if(!all.has(d.uid||d.key))all.set(d.uid||d.key,{...d,messages:[]});
@@ -375,7 +403,7 @@ async function learnHistory(active,rev,fresh){
  const cases=[...historyCases(source)].filter(packet=>fresh.has(packet.at(-1).id));
  for(const entries of cases){
   if(rev!==generation||disposed||cancelled||stopBatch||active!==room||!live())return false;
-  tell('歷史分析 · 聊天室 '+(visited.size+1)+' / '+directory.size+' · 案例 '+(++done)+' / '+cases.length+historySummary());
+  tell(currentBatch+'歷史分析 · 聊天室 '+(visited.size+1)+' / '+directory.size+' · 案例 '+(++done)+' / '+cases.length+historySummary());
   let result=await send({action:'learn',room:active,target:active,entries}).catch(()=>null);
   for(let i=0;result?.state==='pending'&&i<5&&!disposed&&!stopBatch&&rev===generation;i++){
    await pause(4100);

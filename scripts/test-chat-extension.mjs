@@ -145,7 +145,7 @@ try{
  await expect.poll(()=>!!frame()).toBe(false);
  // The entire list must be visited without any user click on a LINE conversation.
  const third='U'+'3'.repeat(32);
- const fixture=({oa,ids})=>{
+ const fixture=({oa,ids,stream=false})=>{
   document.body.replaceChildren();
   const list=document.createElement('div');list.style.cssText='overflow-y:auto;height:110px;width:330px';
   const chat=document.createElement('div');chat.className='chatroom';
@@ -185,7 +185,13 @@ try{
    }
    n.style.cssText='display:block;height:80px;width:240px';
    n.onclick=e=>{e.preventDefault();show(i);};
-   if(i<2)list.append(n);
+   if(stream){
+    n.textContent='測試室'+i;
+    const preview=document.createElement('div');preview.className='chat-preview';
+    preview.textContent=i===4?'請問續約期限':'安排簽約';n.append(preview);
+    if(i<5)list.append(n);
+    else list.addEventListener('scroll',()=>{if(list.scrollTop>0&&!n.isConnected)list.append(n);});
+   }else if(i<2)list.append(n);
    else list.addEventListener('scroll',()=>{if(list.scrollTop>0&&!n.isConnected)list.append(n);});
   });show(0);
  };
@@ -263,6 +269,25 @@ try{
  expect(creates.length).toBe(1);
  console.log('PASS one-click personal UID, CRM name, neutral and green badges, automatic UID + name, group excluded');
  console.log('PASS explicit stop closes only the inactive scan tab');
+ // A sixth room can only appear after discovery scrolls past the first five.
+ const ids=[a,b,third,...['4','5','6','7'].map(x=>'U'+x.repeat(32))];
+ const originalFixture=backgroundHTML;
+ backgroundHTML='<body><script>('+fixture.toString()+')('+JSON.stringify({oa,ids,stream:true})+')</script></body>';
+ const start=automatic.length;
+ saturate=true;
+ await el('#batch').click();
+ await expect(el('#batch-note')).toContainText('知識庫已飽和',{timeout:50000});
+ await expect(el('#batch-note')).toContainText('已掃描 1 / 5');
+ expect(automatic.slice(start).map(d=>d.room)).toEqual([ids[4]]);
+ expect(marks.has(ids[4])).toBe(true);
+ expect(marks.has(ids[5])).toBe(false);
+ console.log('PASS first five start before list scroll, low coverage first, saved and stopped mid-batch');
+ cutoff=null;saturate=false;
+ await el('#batch').click();
+ await expect(el('#batch-note')).toContainText('已掃描 7 / 7',{timeout:70000});
+ expect(ids.every(id=>marks.has(id))).toBe(true);
+ console.log('PASS resume, next page, and final two rooms');
+ backgroundHTML=originalFixture;
  // An unchanged room must not be re-analysed. Stop at the first saturation response.
  const beforeVision=vision.length;
  marks.delete(b);saturate=true;
