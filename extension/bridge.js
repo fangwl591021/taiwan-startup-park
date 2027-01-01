@@ -225,7 +225,7 @@
    const stamp=node.querySelector('time[datetime]')?.dateTime||'';
    const updated=/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(stamp)?Date.parse(stamp):null;
    const preview=mode==='read'?(node.querySelector('.chat-preview,.last-message,[data-preview]')?.innerText||node.innerText.replace(name,'')).slice(0,350):'';
-   return {topics:topics.filter(([,re])=>re.test(preview)).map(([topic])=>topic),updated,key,name,avatar:mode==='read'?avatar(node):'',uid:uid||(active?location.pathname.split('/')[3]:''),offset};
+   return {direct:!!uid,topics:topics.filter(([,re])=>re.test(preview)).map(([topic])=>topic),updated,key,name,avatar:mode==='read'?avatar(node):'',uid:uid||(active?location.pathname.split('/')[3]:''),offset};
   });
   return {items,offset,end:!listBox||offset+listBox.clientHeight>=listBox.scrollHeight-3};
  }

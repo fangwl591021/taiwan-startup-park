@@ -7,8 +7,8 @@ function serial(fn){
  const pending=lock.then(fn,fn);lock=pending.catch(()=>{});return pending;
 }
 async function track(j,state){
- if(!j.crmOnly||!j.originRoom)return;
- const entries={...j.counts,run:j.run,state};
+ if(!j.originRoom)return;
+ const entries={...j.counts,run:j.run,state,mode:j.crmOnly?'crm':'history'};
  await request({action:'crmSyncStatus',room:j.originRoom,oa:'U49da51a4939ff030504d002cd688dd0b',entries}).catch(()=>null);
 }
 async function finish(j,note){
@@ -55,7 +55,7 @@ async function control(msg,tab,room){
   await finish(j,'背景掃描已停止');return job();
  }
  if(msg.action==='report'&&j.id===tab.id){
-  if(msg.progress&&j.crmOnly){
+  if(msg.progress){
    const {state,...counts}=msg.progress;
    j.counts=counts;
    if(state!=='running')j.terminal=state;
@@ -94,6 +94,11 @@ chrome.runtime.onMessage.addListener((msg,s,reply)=>{
 async function handle(msg,id){
  const tab=await chrome.tabs.get(id),m=tab.url?.match(/^https:\/\/chat\.line\.biz\/(U49da51a4939ff030504d002cd688dd0b)\/chat\/([UCR][a-f0-9]{32})(?:[/?#]|$)/);
  const room=m?.[2]||'';
+ const atList=!room&&tab.url?.split(/[?#]/)[0].replace(/\/$/,'').match(/\/U49da51a4939ff030504d002cd688dd0b(?:\/chat)?$/)&&tab.url.startsWith('https://chat.line.biz/');
+ if(atList&&msg.action==='crmDetail'&&tab.active&&/^U[a-f0-9]{32}$/.test(msg.target))return request({action:'lookup',oa:'U49da51a4939ff030504d002cd688dd0b',room:msg.target});
+ if(atList&&msg.action==='crmList'){
+  return request({action:'crmList',room:'',oa:'U49da51a4939ff030504d002cd688dd0b',entries:msg.entries,query:msg.query});
+ }
  if(msg.action==='context'){const j=await job();return {room,runner:j.id===id,crmOnly:j.id===id&&!!j.crmOnly};}
  if(['start','stop','report','status'].includes(msg.action))return serial(()=>control(msg,tab,room));
  if(['checkpoint','rooms','older','select','restore','history','vision','asset'].includes(msg.action)&&(tab.active||(await job()).id!==id))return {error:'僅供背景掃描'};
@@ -121,6 +126,22 @@ async function handle(msg,id){
   return request({action:'lookup',oa:m[1],room:msg.target});
  if(msg.action==='openVisible'&&tab.active&&(await job()).id!==id&&room){
   return chrome.tabs.sendMessage(id,{action:'openVisible',room,uid:msg.uid,key:msg.key},{frameId:0});
+ }
+ if(msg.action==='registerListed'){
+  if(!room||msg.room!==room||tab.active||(await job()).id!==id)return {error:'非背景作業'};
+  const page=await chrome.tabs.sendMessage(id,{action:'rooms',room,mode:'read'},{frameId:0});
+  const wanted=new Set((msg.uids||[]).slice(0,5));
+  const results=[];
+  for(const item of page.items){
+   if(!item.direct||!wanted.delete(item.uid)||!/^U[a-f0-9]{32}$/.test(item.uid)||item.uid===m[1])continue;
+   if((await job()).id!==id||(await chrome.tabs.get(id)).active)break;
+   const name=item.name||'';
+   const displayName=name.length<=100&&!/…|\.\.\./.test(name)&&name!==item.uid?name:'';
+   const r=await request({action:'autoCreate',oa:m[1],room:item.uid,displayName}).catch(()=>null);
+   if(r?.expired)return {expired:true};
+   if(r?.ok)results.push({uid:item.uid,existing:r.existing,needsName:r.needsName});
+  }
+  return {results};
  }
  if(msg.action==='visible')return chrome.tabs.sendMessage(id,{action:'rooms',room,mode:'read'},{frameId:0});
  if(['asset','scan','older','restore','rooms','select'].includes(msg.action))return await chrome.tabs.sendMessage(id,{action:msg.action,room,message:msg.message,mode:msg.mode,key:msg.key,offset:msg.offset,profile:msg.profile},{frameId:0});

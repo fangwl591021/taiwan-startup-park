@@ -111,12 +111,19 @@ $('#crm-prev').onclick=()=>loadClients(clientPage-1);
 $('#crm-next').onclick=()=>loadClients(clientPage+1);
 $('#crm-refresh').onclick=()=>loadClients();
 $('#crm-sync').onclick=async()=>{
- if(remoteRunning)return toggleBatch();
+ if(remoteRunning&&remoteCRM)return toggleBatch();
  countdown=false;automatic=true;
  const button=$('#crm-sync');
  button.disabled=true;
  tell('正在啟動 CRM 同步…');
- try{await reportStatus('start',true,true);}
+ try{
+  if(remoteRunning){
+   const stopped=await send({action:'stop',room}).catch(()=>null);
+   if(!stopped||stopped.error||stopped.running){tell('無法切換掃描模式，請檢查背景作業');return;}
+   remoteRunning=false;
+  }
+  await reportStatus('start',true,true);
+ }
  finally{button.disabled=false;}
 };
 

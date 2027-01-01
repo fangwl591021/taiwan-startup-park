@@ -153,6 +153,8 @@ test('floating assistant reuses a staff session and separates case review from p
  assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM crm_people').get().n,3);
  assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM crm_panel_uids').get().n,3);
  const list=await (await post({action:'crmList'})).json();
+ assert.equal((await (await post({action:'crmList',room:''})).json()).total,list.total);
+ assert.equal((await post({action:'autoCreate',room:''})).status,403);
  assert.equal(list.total,3);
  const signals={action:'signals',room:newRoom,entries:[{kind:'need',value:'公司設立',id:'m1'},{kind:'phone',value:'0912345678',id:'m2'}]};
  assert.equal((await (await post(signals)).json()).added,2);

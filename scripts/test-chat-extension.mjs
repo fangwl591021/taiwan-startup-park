@@ -373,7 +373,12 @@ try{
  await el('#expand').click();
  await el('#home').click();
  await el('[data-view=crm]').click();
+ await page.evaluate(()=>{history.pushState({},'',location.pathname.replace(/U9{32}$/,'U'+'8'.repeat(32)));});
+ await expect.poll(()=>frame().evaluate(()=>room)).toBe('U'+'8'.repeat(32));
  const beforeCRM=automatic.length;
+ await frame().evaluate(()=>{threads.clear();directory.clear();});
+ await expect(el('#crm-list button')).toHaveCount(2);
+ await expect(el('#crm-sync')).toBeVisible();
  await frame().evaluate(()=>{polling=true;setTimeout(()=>{polling=false;},1000);});
  await el('#crm-sync').click();
  await expect(el('#crm-progress')).toContainText('CRM 同步結束',{timeout:55000});
@@ -382,6 +387,9 @@ try{
  await expect.poll(()=>syncMetrics.at(-1)?.state).toBe('completed');
  expect(syncMetrics.at(-1).checked).toBe(2);
  expect(syncMetrics[0].state).toBe('started');
+ expect(syncMetrics.some(v=>v.mode==='history'&&v.state==='running')).toBe(true);
+ expect(syncMetrics.at(-1).mode).toBe('crm');
+ await expect.poll(()=>frame().evaluate(()=>[...threads.values()].filter(t=>t.messages.length).length)).toBeGreaterThanOrEqual(2);
  console.log('PASS CRM sync click while polling, all personal rooms, no groups');
  // Interrupt pending history reads with synchronous and asynchronous invalidation.
  for(const kind of ['throw','reject']){
