@@ -90,6 +90,7 @@ export function database(path=':memory:'){
  }
  sqlite.exec(readFileSync(new URL('../migrations/0033_crm_authorization.sql',import.meta.url),'utf8'));
  sqlite.exec(readFileSync(new URL('../migrations/0034_crm_audit.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0035_crm_shared_inbox.sql',import.meta.url),'utf8'));
  function prepare(sql,values=[]){
   const execute=()=>{const st=sqlite.prepare(sql);if(st.columns().length)return {results:st.all(...values),meta:{changes:0}};
    const r=st.run(...values);return {results:[],meta:{changes:Number(r.changes)}};};

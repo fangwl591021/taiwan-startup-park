@@ -1,9 +1,10 @@
+import {intakeStatements,platformOperator,platformChannel} from './inbox-intake.js';
 import {serviceMark} from './security-audit.js';
 import type {Env,Statement} from './types.js';
 import {stmt,fail,now} from './shared.js';
 import {decryptStoredSecret} from './line-credentials.js';
 import {rawBody,verifyLineSignature} from './line.js';
-type Account={basic_id:string;webhook_key:string;messaging_channel_id:string;encrypted_messaging:string;destination:string;version:number};
+type Account={messaging_provider_id:string;basic_id:string;webhook_key:string;messaging_channel_id:string;encrypted_messaging:string;destination:string;version:number};
 type Row=Record<string,any>;
 // Whitelist display metadata only. Text already has its own field.
 function messageDetail(event:Row){
@@ -22,7 +23,7 @@ function messageDetail(event:Row){
 }
 export async function receivePlatformWebhook(req:Request,env:Env,id:string){
  if(env.APP_ENV==='sandbox')fail(404,'測試環境不接收真實 LINE');
- const c=await stmt(env,'SELECT basic_id,webhook_key,messaging_channel_id,encrypted_messaging,destination,version FROM platform_line_account WHERE id=1 AND webhook_key=?',id).first<Account>();
+ const c=await stmt(env,'SELECT messaging_provider_id,basic_id,webhook_key,messaging_channel_id,encrypted_messaging,destination,version FROM platform_line_account WHERE id=1 AND webhook_key=?',id).first<Account>();
  if(!c)fail(404,'平台 Webhook 不存在');
  const secret=await decryptStoredSecret(env,'__platform_messaging__','messaging:'+c.messaging_channel_id,c.encrypted_messaging);
  if(!c.messaging_channel_id||!secret.channelSecret)fail(503,'請先保存 Messaging API Channel ID 與 LINE 訊息頻道密鑰（Channel Secret）');
@@ -56,9 +57,11 @@ export async function receivePlatformWebhook(req:Request,env:Env,id:string){
   commands.push(stmt(env,'INSERT OR IGNORE INTO platform_line_events(channel_id,event_id,kind,source_type,user_id,provider_message_id,body,event_at,received_at,message_detail,group_uid) SELECT ?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM platform_line_unsends WHERE channel_id=? AND provider_message_id=?) THEN NULL ELSE ? END,?,?,CASE WHEN EXISTS(SELECT 1 FROM platform_line_unsends WHERE channel_id=? AND provider_message_id=?) THEN NULL ELSE ? END,? WHERE '+guard,c.messaging_channel_id,event.webhookEventId,event.type,String(event.source?.type||'').slice(0,20),typeof event.source?.userId==='string'?event.source.userId.slice(0,100):'',mid,c.messaging_channel_id,mid,text,event.timestamp,at,c.messaging_channel_id,mid,messageDetail(event),group,...args));
  }
  // Only the verified, fixed CRM mapping can associate the shared platform channel.
- if(c.messaging_channel_id==='2008257977'&&c.basic_id==='@tw_boss')
+ if(c.messaging_channel_id===platformChannel&&c.basic_id==='@tw_boss'){
+  commands.push(...await intakeStatements(env,{source:'platform',operator_id:platformOperator,connection_id:'platform',channel_id:c.messaging_channel_id,provider_id:c.messaging_provider_id,destination:payload.destination},payload.events,guard,args));
   // Follow the destination CAS immediately, even for verification with zero messages.
   commands.splice(1,0,serviceMark(env,'tsp-primary-operator','webhook_received',crypto.randomUUID(),'verified'));
+ }
  const result=await env.DB.batch(commands);
  if(!result[0].meta.changes)fail(409,'平台 LINE 設定已變更，請重新驗證');
  // Verify sends events:[]; it is a real signed request and must return HTTP 200.

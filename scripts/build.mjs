@@ -9,12 +9,12 @@ console.log('Built Worker and responsive dashboard. No deployment performed.');
 
 await cp('dist/web/platform-workspaces.js','dist/public/platform-workspaces.js');
 await cp('dist/web/workbench.js','dist/public/workbench.js');
-for(const name of ['survey','intake','insights','governance','audit-center'])await cp('dist/web/'+name+'.js','dist/public/'+name+'.js');
+for(const name of ['survey','intake','insights','governance','audit-center','shared-inbox'])await cp('dist/web/'+name+'.js','dist/public/'+name+'.js');
 
 // Refresh the entire dashboard module graph together when a release changes.
-const modules=['app','line-workspace','monitor-console','platform-workspaces','workbench','intake','insights','governance','audit-center'];
+const modules=['app','line-workspace','monitor-console','platform-workspaces','workbench','intake','insights','governance','audit-center','shared-inbox'];
 const hash=createHash('sha256');
-for(const file of ['app.css',...modules.map(name=>name+'.js')])hash.update(await readFile('dist/public/'+file));
+for(const file of ['app.css','shared-inbox.css',...modules.map(name=>name+'.js')])hash.update(await readFile('dist/public/'+file));
 const version=hash.digest('hex').slice(0,16);
 for(const name of ['index.html',...modules.map(name=>name+'.js')]){
  const file='dist/public/'+name;

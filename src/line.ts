@@ -1,8 +1,10 @@
+import {pushText} from './inbox-outbox.js';
+import {intakeStatements} from './inbox-intake.js';
 import {serviceMark,background} from './security-audit.js';
 import type {Env,Actor} from './types.js';
 import {fail,stmt,now,uid,audit} from './shared.js';
 type Row=Record<string,any>;
-type Connection={id:string;operator_id:string;provider_id:string;channel_id:string;destination:string;enabled:number};
+type Connection={id:string;operator_id:string;provider_id:string;channel_id:string;destination:string;enabled:number;version:number};
 import {lineSecret as secrets} from './line-credentials.js';
 import {groupEventStatements} from './monitor-groups.js';
 async function connection(env:Env,id:string){
@@ -48,10 +50,14 @@ export async function receiveWebhook(req:Request,env:Env,id:string){
   const text=event.type==='message'&&event.message?.type==='text'&&typeof event.message.text==='string'&&event.message.text.length<=5000&&typeof event.message.id==='string'&&event.message.id.length<=100;
   const mid=text?event.message.id:event.type==='unsend'&&typeof event.unsend?.messageId==='string'?event.unsend.messageId:null;
   const supported=!!user&&text;
+  const media=event.type==='message'&&!!user&&typeof event.message?.id==='string'&&event.message.id.length<=100;
+  const messageId=media?event.message.id:mid;
   commands.push(...await groupEventStatements(env,c,event));
   if(user)commands.push(stmt(env,'INSERT OR IGNORE INTO line_contacts(id,operator_id,connection_id,user_id,created_at) VALUES(?,?,?,?,?)',uid(),c.operator_id,c.id,user,time));
-  commands.push(stmt(env,"INSERT OR IGNORE INTO line_events(connection_id,event_id,operator_id,kind,user_id,provider_message_id,body,event_at,received_at,state) SELECT ?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM line_unsends WHERE connection_id=? AND provider_message_id=?) THEN NULL ELSE ? END,?,?,?",c.id,event.webhookEventId,c.operator_id,String(event.type||'unsupported').slice(0,40),user,mid,c.id,mid,supported?event.message.text:null,event.timestamp,time,supported?'pending':event.type==='unsend'?'processed':'unsupported'));
+  commands.push(stmt(env,"INSERT OR IGNORE INTO line_events(connection_id,event_id,operator_id,kind,user_id,provider_message_id,body,event_at,received_at,state) SELECT ?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM line_unsends WHERE connection_id=? AND provider_message_id=?) THEN NULL ELSE ? END,?,?,?",c.id,event.webhookEventId,c.operator_id,String(event.type||'unsupported').slice(0,40),user,messageId,c.id,messageId,supported?event.message.text:null,event.timestamp,time,supported?'pending':event.type==='unsend'?'processed':'unsupported'));
  }
+ commands.push(...await intakeStatements(env,{source:'operator',operator_id:c.operator_id,connection_id:c.id,channel_id:c.channel_id,provider_id:c.provider_id,destination:c.destination},payload.events,
+  'EXISTS(SELECT 1 FROM line_connections WHERE id=? AND operator_id=? AND version=? AND enabled=1)',[c.id,c.operator_id,c.version]));
  commands.push(serviceMark(env,c.operator_id,'webhook_received',uid(),'verified','success',0,null,false));
  if(commands.length)await env.DB.batch(commands);
  return Response.json({accepted:true});
@@ -159,7 +165,7 @@ export async function dispatchOutbox(env:Env,operatorId?:string){
   const next=time+Math.min(3600000,30000*2**row.attempts);
   let response:Response;
   try{
-   response=await (env.HTTP||fetch)('https://api.line.me/v2/bot/message/push',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,'X-Line-Retry-Key':row.retry_key},body:JSON.stringify({to:row.recipient,messages:[{type:'text',text:row.body}]}),signal:AbortSignal.timeout(10000),redirect:'error'});
+   response=await pushText(env,token,row.recipient,row.body,row.retry_key);
   }catch{
    await finish('unknown','unknown','network_result_unknown',null,next);
    processed++;

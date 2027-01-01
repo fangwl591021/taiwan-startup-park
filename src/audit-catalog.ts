@@ -33,6 +33,12 @@ export function describe(url:URL,method:string){
  if(root==='auth'||root==='demo'&&k==='login'){type='session';action='login_success';}
  if(root==='logout'){type='session';action='logout';}
  if(root==='audit'){type='audit';action=k==='export'?'audit_export':'audit_access';resource=safeId(id);}
+ if(root==='crm'&&k==='inbox'){
+  type='inbox';resource=id==='threads'?safeId(sub):null;
+  if(method==='GET'&&more==='messages')action='line_thread_read';
+  if(method==='GET'&&more==='attachment')action='download';
+  if(method==='POST')action=more==='handover'?'assignment_requested':more==='assign'?'assignment_approved':'update';
+ }
  if(root==='crm'){
   const v2=k==='v2',kind=v2?id:k,key=v2?sub:id,verb=v2?more:sub;
   if(kind==='people'||kind==='customers'||kind==='assistant'){
@@ -80,6 +86,7 @@ export function describe(url:URL,method:string){
  return {type,resource,action};
 }
 export const operations:Record<string,string>={
+ inbox_backfill:'backfill',inbox_assign:'assignment_approved',inbox_handover:'assignment_requested',inbox_reply:'create',inbox_notes:'create',
  employee_sign_in:'login_success',employee_password_set:'credential_reset',staff_status:'staff_grant_changed',staff_created:'role_changed',
  crm_job_changed:'staff_grant_changed',crm_transfer_requested:'assignment_requested',crm_transfer_approved:'assignment_approved',
  crm_transfer_rejected:'assignment_rejected',crm_transfer_cancelled:'assignment_cancelled',crm_pool_assigned:'assignment_approved',

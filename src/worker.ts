@@ -1,3 +1,6 @@
+import {inboxRoute} from './inbox.js';
+import {inboxEnabled} from './inbox-scope.js';
+import {dispatchInbox,legacyInboxGuard} from './inbox-outbox.js';
 import {resolvePolicy,publicJob,legacyGate,forbid,teamScope} from './crm-policy.js';
 import {governance} from './crm-governance.js';
 import {visitorRoute,acceptSurvey} from './visitors.js';
@@ -167,6 +170,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(path!=='/api/logout')await resolvePolicy(env,a);
  if(path==='/api/audit'||path.startsWith('/api/audit/'))return auditRoute(req,env,a);
  if(env.auditTrail?.enabled&&/^\/api\/crm\/(?:v2\/)?(?:people\/)?exports?(?:\/|$)/.test(path))fail(403,'尚未核准客戶匯出');
+ if(path.startsWith('/api/crm/inbox/'))return inboxRoute(req,env,a);
  if(path.startsWith('/api/crm/v2/'))return governance(req,env,a,path.slice('/api/crm/v2/'.length));
  legacyGate(a,path,method);
  const employeePath=path.match(/^\/api\/staff\/([a-zA-Z0-9_-]+)\/password$/);
@@ -207,7 +211,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  if(path==='/api/me'&&method==='GET'){
   const op=await stmt(env,'SELECT name FROM operators WHERE id=?',a.operator_id).first();
   const {policy,...identity}=a;
-  return json({...identity,...publicJob(a),...(env.auditTrail?.enabled&&canAudit(a)?{audit_center:true}:{}),...(employeeEnabled(env)?{employee_login:true,staff_site:staffSite(req,env),manage_staff:await canManageStaff(env,a)}:{}),platform_access:await platformAccess(env,a),operator_name:op?.name,phase:'address_only',digital_preview:digitalPreview(env),demo:demo(req,env),sandbox:sandbox(req,env)});
+  return json({...identity,...publicJob(a),...(await inboxEnabled(env,a)?{shared_inbox:true}:{}),...(env.auditTrail?.enabled&&canAudit(a)?{audit_center:true}:{}),...(employeeEnabled(env)?{employee_login:true,staff_site:staffSite(req,env),manage_staff:await canManageStaff(env,a)}:{}),platform_access:await platformAccess(env,a),operator_name:op?.name,phase:'address_only',digital_preview:digitalPreview(env),demo:demo(req,env),sandbox:sandbox(req,env)});
  }
  if(path==='/api/logout'&&method==='POST'){
   const token=req.headers.get('cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith('tsp_session='))?.slice(12)||'';
@@ -438,6 +442,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  }
  if(msgMatch&&method==='POST'){
   const c=await getConversation(env,a,msgMatch[1]);
+  await legacyInboxGuard(env,a,String(c.id));
   if(a.policy?.job==='lead'&&c.owner_id!==a.id)forbid();
   const d=await body(req,['body','idempotency_key','simulate_failure']);
   const message=textField(d.body,'訊息',2000);const key=textField(d.idempotency_key,'請求識別碼',100);
@@ -466,7 +471,7 @@ async function route(req:Request,env:Env,ctx?:Context):Promise<Response>{
  }
  const retryMatch=path.match(/^\/api\/conversations\/([^/]+)\/messages\/([^/]+)\/retry$/);
  if(retryMatch&&method==='POST'){
-  const c=await getConversation(env,a,retryMatch[1]);await body(req,[]);
+  const c=await getConversation(env,a,retryMatch[1]);await legacyInboxGuard(env,a,String(c.id));await body(req,[]);
   if(a.policy?.job==='lead'&&c.owner_id!==a.id)forbid();
   const m=await stmt(env,'SELECT * FROM messages WHERE id=? AND operator_id=? AND conversation_id=?',retryMatch[2],a.operator_id,c.id).first();
   if(!m)fail(404,'訊息不存在');
@@ -511,4 +516,4 @@ export default {async fetch(req:Request,env:Env,ctx?:Context):Promise<Response>{
  headers.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
  if(new URL(req.url).pathname.startsWith('/api/'))headers.set('Cache-Control','no-store');
  return new Response(response.body,{status:response.status,headers});
-},async scheduled(_event:unknown,env:Env){try{await processInbox(background(env));await dispatchOutbox(background(env));}finally{await reconcile(env);}}};
+},async scheduled(_event:unknown,env:Env){try{await processInbox(background(env));await dispatchOutbox(background(env));await dispatchInbox(background(env));}finally{await reconcile(env);}}};

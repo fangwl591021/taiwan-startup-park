@@ -230,7 +230,7 @@ export class RequestAudit {
   }catch(e){
    // Expected domain conflicts are reported by the existing handler, not
    // transformed into a new write or retried as a different mutation.
-   if(!/crm_v2_receipts|UNIQUE constraint failed: (?!crm_audit)|overlap|overpayment|invalid_refund|receivable_closed|receivable_balance|subscription_unpaid|foreign key constraint|CHECK constraint failed: (?!crm_audit)/i.test(String(e))){
+   if(!/crm_inbox_receipts|crm_v2_receipts|UNIQUE constraint failed: (?!crm_audit)|overlap|overpayment|invalid_refund|receivable_closed|receivable_balance|subscription_unpaid|foreign key constraint|CHECK constraint failed: (?!crm_audit)/i.test(String(e))){
     this.fault=true;
     await failed(this.db,events.values().next().value!);
     return unavailable();
