@@ -1,3 +1,4 @@
+import {campaigns} from './campaigns.js';
 import {checkpoint,scanState,coverage} from './scan-policy.js';
 import {learn} from './dialogue-learning.js';
 import {replyHint} from './reply-hint.js';
@@ -24,6 +25,66 @@ export async function panelRoute(req:Request,env:Env,session=false){
  if(d.action==='me')return json({name:a.name,admin});
  if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||!/^[UCR][a-f0-9]{32}$/.test(d.room))fail(403,'請選擇台灣創業園聊天室');
  const key=await digest(d.oa+'|'+d.room);
+ const campaign=['campaigns','audience','campaignSave','campaignApprove','campaignReview','campaignSend'].includes(String(d.action));
+ if(campaign&&!admin)fail(403,'僅限總管理員');
+ if(d.action==='crmList'||d.action==='insights'||campaign){
+  if(!session)fail(403,'請登入員工後台');
+  const q=text(d.query??'','搜尋',100,true);
+  const offset=campaign?0:Number(d.entries??0);
+  if(!Number.isSafeInteger(offset)||offset<0||offset>10000000)fail(400,'頁碼錯誤');
+  const base=` WITH links AS (
+   SELECT u.line_uid AS line_uid,l.person_id FROM crm_panel_uids u
+   JOIN panel_links l ON l.operator_id=u.operator_id AND l.room_key=u.room_key
+   WHERE u.operator_id=? AND u.oa=?
+   UNION
+   SELECT c.user_id,l.person_id FROM line_connections n JOIN line_contacts c ON c.connection_id=n.id AND c.operator_id=n.operator_id
+   JOIN crm_line_links l ON l.operator_id=c.operator_id AND l.line_contact_id=c.id
+   WHERE n.operator_id=? AND n.destination=? AND n.enabled=1
+  ), unique_links AS (
+   SELECT line_uid,MIN(person_id) pid FROM links WHERE length(line_uid)=33 AND substr(line_uid,1,1)='U'
+   AND substr(line_uid,2) NOT GLOB '*[^0-9a-f]*' AND line_uid<>? GROUP BY line_uid HAVING COUNT(*)=1
+  ), clients AS (
+   SELECT l.line_uid,p.id pid,p.name,p.company_name,p.created_at,u.name assigned,
+    (SELECT CASE o.stage WHEN 'won' THEN '成交' WHEN 'lost' THEN '未成交' ELSE '洽談中' END FROM crm_case_requests r JOIN opportunities o ON o.operator_id=r.operator_id AND o.id=r.opportunity_id WHERE r.operator_id=p.operator_id AND r.person_id=p.id ORDER BY r.created_at DESC,r.opportunity_id DESC LIMIT 1) outcome,
+    COALESCE((SELECT allowed FROM crm_marketing_preferences m WHERE m.operator_id=p.operator_id AND m.person_id=p.id AND m.line_uid=l.line_uid),0) allowed,
+    (EXISTS(SELECT 1 FROM json_each(p.tags) WHERE value IN ('拒絕聯絡','拒絕行銷','勿擾','退訂')) OR EXISTS(SELECT 1 FROM crm_line_signals v WHERE v.operator_id=p.operator_id AND v.person_id=p.id AND v.kind='followup' AND v.value='拒絕聯絡')) blocked,
+    (SELECT json_group_array(tag) FROM (
+     SELECT '人工 · '||value tag FROM json_each(p.tags)
+     UNION SELECT CASE kind WHEN 'need' THEN '需求' WHEN 'area' THEN '地區' WHEN 'source' THEN '來源' WHEN 'company' THEN '公司' WHEN 'region' THEN '營業區域' WHEN 'desired' THEN '借址區域' WHEN 'timing' THEN '申辦時間' WHEN 'budget' THEN '預算' WHEN 'industry' THEN '業種' WHEN 'purpose' THEN '借址目的' WHEN 'source_detail' THEN '來源說明' WHEN 'phone' THEN '聯絡' ELSE '跟進' END||' · '||CASE WHEN kind='phone' THEN '已留電話' ELSE value END FROM crm_line_signals v WHERE v.operator_id=p.operator_id AND v.person_id=p.id AND v.kind NOT IN ('positive','negative','risk')
+     UNION SELECT '公司 · '||p.company_name WHERE p.company_name<>''
+     UNION SELECT '聯絡 · 已留電話' WHERE p.phone<>''
+     UNION SELECT j.key||' · '||j.value FROM crm_case_requests r
+       JOIN visitor_surveys vs ON vs.operator_id=r.operator_id AND vs.opportunity_id=r.opportunity_id
+       JOIN json_each(json_object('營業區域',vs.region,'借址區域',vs.desired,'來源',vs.channel,'業種',vs.industry,
+         '借址目的',json_extract(vs.original,'$.purpose'),'申辦時間',json_extract(vs.original,'$.timing'),'預算',json_extract(vs.original,'$.budget'),'來源說明',json_extract(vs.original,'$.source_detail'))) j
+       WHERE r.operator_id=p.operator_id AND r.person_id=p.id AND length(trim(j.value)) BETWEEN 1 AND 50
+       AND j.value NOT LIKE '%@%' AND j.value NOT GLOB '*[0-9][0-9][0-9][0-9][0-9][0-9]*'
+    )) labels,
+    (SELECT group_concat(DISTINCT v.value) FROM crm_line_signals v WHERE v.operator_id=p.operator_id AND v.person_id=p.id AND v.kind IN ('need','area','followup')) interests
+    FROM unique_links l
+   JOIN crm_people p ON p.id=l.pid LEFT JOIN staff_users u ON u.operator_id=p.operator_id AND u.id=p.assigned_id
+   WHERE p.status='active' AND `+s.sql+` AND (instr(lower(p.name),lower(?)) OR instr(lower(p.company_name),lower(?)) OR instr(lower(l.line_uid),lower(?)) OR instr(lower(u.name),lower(?)) OR instr(p.phone,?) OR instr(lower(labels),lower(?)) OR EXISTS(SELECT 1 FROM crm_line_signals v WHERE v.operator_id=p.operator_id AND v.person_id=p.id AND v.kind<>'risk' AND instr(lower(v.value),lower(?))))
+  ) `;
+  const args=[op,d.oa,op,d.oa,d.oa,...s.args,q,q,q,q,q,q,q];
+  if(d.action==='insights'){
+   if(!admin)fail(403,'僅限總管理員');
+   const summary=await stmt(env,base+" SELECT COALESCE(outcome,'未建案') stage,COUNT(*) n FROM clients GROUP BY outcome",...args).all();
+   const factors=await stmt(env,base+` SELECT c.outcome stage,v.value,COUNT(DISTINCT c.line_uid) n FROM clients c
+    JOIN crm_line_signals v ON v.person_id=c.pid AND v.operator_id=?
+    WHERE (c.outcome='成交' AND v.kind='positive') OR (c.outcome='未成交' AND v.kind='negative')
+    GROUP BY c.outcome,v.value ORDER BY n DESC`,...args,op).all();
+   const risks=await stmt(env,base+` SELECT c.name,c.line_uid,v.value,v.label_time FROM clients c
+    JOIN crm_line_signals v ON v.person_id=c.pid AND v.operator_id=? AND v.kind='risk'
+    ORDER BY v.created_at DESC LIMIT 100`,...args,op).all();
+   await audit(env,a,null,null,'panel_crm_insights',{count:risks.results.length}).run();
+   return json({summary:summary.results,factors:factors.results,risks:risks.results});
+  }
+  if(campaign)return campaigns(env,a,d,base,args);
+  const total=await stmt(env,base+'SELECT COUNT(*) n FROM clients',...args).first<Row>();
+  const items=await stmt(env,base+'SELECT * FROM clients ORDER BY created_at DESC,line_uid LIMIT 25 OFFSET ?',...args,offset).all();
+  await audit(env,a,null,null,'panel_crm_list',{offset,count:items.results.length,filtered:!!q}).run();
+  return json({total:total?.n||0,items:items.results});
+ }
  if(d.action==='checkpoint'){
   if(!session||!admin)fail(403,'僅總管理員可記錄進度');
   return checkpoint(env,a,key,d.entries);
@@ -82,6 +143,45 @@ export async function panelRoute(req:Request,env:Env,session=false){
  const manual=await stmt(env,'SELECT person_id FROM panel_links WHERE operator_id=? AND room_key=?',op,key).first<Row>();
  const id=official?.person_id||manual?.person_id;
  const personal=d.room.startsWith('U')&&d.room!==d.oa;
+ if(d.action==='crmClassify'){
+  if(!admin||!session||!personal||!id||(official&&manual&&official.person_id!==manual.person_id))fail(403,'無法管理此客戶');
+  const input=d.entries as Row;
+  const tags=input?.tags;
+  if(!Array.isArray(tags)||tags.length>12||tags.some(t=>typeof t!=='string'||!t.trim()||t.length>40))fail(400,'人工標籤最多 12 個，每個 40 字');
+  const fields=await stmt(env,"SELECT version FROM crm_people WHERE operator_id=? AND id=? AND status='active'",op,id).first<Row>();
+  if(!fields||input.personId!==id||fields.version!==input.version)fail(409,'客戶資料已變動，請更新');
+  const cmds=[stmt(env,'UPDATE crm_people SET tags=?,version=version+1,updated_at=? WHERE operator_id=? AND id=? AND version=?',JSON.stringify([...new Set(tags)]),now(),op,id,input.version)];
+  if(typeof input.allow==='boolean'){
+   const evidence=input.allow?text(input.evidence,'客戶同意紀錄',120):'停止聯絡';
+   cmds.push(stmt(env,`INSERT INTO crm_marketing_preferences SELECT ?,?,?,?,?,?,? WHERE changes()>0 ON CONFLICT(operator_id,person_id,line_uid) DO UPDATE SET allowed=excluded.allowed,evidence=excluded.evidence,actor=excluded.actor,updated_at=excluded.updated_at`,op,id,d.room,input.allow?1:0,evidence,a.id,now()));
+  }
+  cmds.push(audit(env,a,null,null,'crm_classified',{person_id:id,consent:input.allow??null},true));
+  const saved=await env.DB.batch(cmds);
+  if(!saved[0].meta.changes)fail(409,'客戶資料已變動');
+  return json({ok:true});
+ }
+ if(d.action==='signals'){
+  if(!session||!admin||!personal||!id||(official&&manual&&official.person_id!==manual.person_id))fail(403,'不可寫入此對話');
+  if(!Array.isArray(d.entries)||!d.entries.length||d.entries.length>20)fail(400,'線索格式錯誤');
+  const rules:Record<string,RegExp>={
+   positive:/^(價格符合預算|據點便利|服務滿意)$/,negative:/^(價格超出預算|據點不符|時程不符|選擇其他業者|需求暫緩)$/,risk:/^(客服疑似引導私聯|客服疑似私人收款|客服疑似繞過公司|客戶申訴或個資疑慮)$/,
+   phone:/^(09\d{8}|0[2-8]\d{7,8})$/,
+   company:/^(?!.*(?:\d{6}|電話|身分證|帳號))[\p{Script=Han}A-Za-z0-9&· /~$()-]{2,50}$/u,
+   need:/^(借址登記|公司設立|工商登記|記帳報稅|辦公空間|遷址變更|續約|解約|詢價|預約參觀|簽約|信件轉寄)$/,
+   ...Object.fromEntries(['industry','region','desired','timing','budget','source_detail','purpose','area'].map(k=>[k,/^(?!.*(?:\d{6}|先生|小姐|女士|地址|[路街巷弄].*號|身分證|電話|姓名|統編|帳號))[\p{Script=Han}A-Za-z0-9&· /~$()-]{1,50}$/u])),
+   source:/^(轉介|廣告|社群|自然搜尋|其他)$/,followup:/^(拒絕聯絡|暫緩決定|要求回電)$/
+  };
+  const commands=[];
+  for(const v of d.entries as Row[]){
+   if(!v||typeof v.kind!=='string'||!Object.hasOwn(rules,v.kind)||typeof v.value!=='string'||!rules[v.kind].test(v.value)||typeof v.id!=='string'||!/^[\w-]{1,180}$/.test(v.id))fail(400,'客情欄位錯誤');
+   const tm=typeof v.time==='string'&&/^[0-9T:.+ Z-]{0,36}$/.test(v.time)?v.time:'';
+   commands.push(stmt(env,`INSERT OR IGNORE INTO crm_line_signals SELECT p.operator_id,p.id,?,?,?,?,?,? FROM crm_people p WHERE p.id=? AND p.status='active' AND `+s.sql,key,v.kind,v.value,await digest(key+'|'+v.id),tm,now(),id,...s.args));
+  }
+  const wrote=await env.DB.batch(commands);
+  const added=wrote.reduce((sum,r)=>sum+r.meta.changes,0);
+  if(added)await audit(env,a,null,null,'crm_signal_added',{person_id:id,added}).run();
+  return json({ok:true,added});
+ }
  const canCreate=session&&personal&&(admin||a.role==='operator_sales');
  const remember=()=>stmt(env,'INSERT OR IGNORE INTO crm_panel_uids(operator_id,room_key,oa,line_uid) SELECT operator_id,room_key,?,? FROM panel_links WHERE operator_id=? AND room_key=?',d.oa,d.room,op,key);
  const auto=d.action==='autoCreate';
@@ -138,11 +238,13 @@ export async function panelRoute(req:Request,env:Env,session=false){
   return json({ok:true});
  }
  if(d.action!=='lookup')fail(400,'不支援的操作');
- const person=id?await stmt(env,`SELECT p.id,p.name,p.company_name,p.business_id,p.tags,u.name assigned FROM crm_people p LEFT JOIN staff_users u ON u.operator_id=p.operator_id AND u.id=p.assigned_id WHERE p.id=? AND p.status='active' AND `+s.sql,id,...s.args).first<Row>():null;
+ const person=id?await stmt(env,`SELECT p.id,p.name,p.company_name,p.business_id,p.tags,p.version,u.name assigned FROM crm_people p LEFT JOIN staff_users u ON u.operator_id=p.operator_id AND u.id=p.assigned_id WHERE p.id=? AND p.status='active' AND `+s.sql,id,...s.args).first<Row>():null;
  await audit(env,a,null,null,'panel_read',{room:key,person_id:person?.id||null}).run();
  if(!person)return json({available:false,canCreate:canCreate&&!id,linked:!!id,canLink:admin&&!id,manual:admin?manual?.person_id:null});
  const bid=person.business_id;
  const cases=bid?(await stmt(env,`SELECT o.title,o.stage,o.followup_at,o.next_action,u.name owner FROM opportunities o JOIN staff_users u ON u.operator_id=o.operator_id AND u.id=o.owner_id WHERE o.operator_id=? AND o.business_id=?`+(a.role==='operator_sales'?' AND o.owner_id=?':'')+' ORDER BY o.updated_at DESC LIMIT 8',op,bid,...(a.role==='operator_sales'?[a.id]:[])).all()).results:[];
  const contracts=bid?(await stmt(env,`SELECT l.name,c.starts_on,c.ends_on,c.status FROM address_contracts c JOIN locations l ON l.operator_id=c.operator_id AND l.id=c.location_id WHERE c.operator_id=? AND c.business_id=? ORDER BY c.ends_on DESC LIMIT 5`,op,bid).all()).results:[];
- return json({person,cases,contracts,manual:admin?manual?.person_id:null});
+ const signals=session&&personal?(await stmt(env,"SELECT kind,value,label_time,created_at FROM crm_line_signals WHERE operator_id=? AND person_id=? AND room_key=? AND (kind<>'risk' OR ?=1) ORDER BY created_at DESC",op,id,key,admin?1:0).all()).results:[];
+ const preference=session&&admin?await stmt(env,'SELECT allowed FROM crm_marketing_preferences WHERE operator_id=? AND person_id=? AND line_uid=?',op,id,d.room).first():null;
+ return json({person,cases,contracts,signals,admin,preference,manual:admin?manual?.person_id:null});
 }

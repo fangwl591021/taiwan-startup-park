@@ -152,6 +152,39 @@ test('floating assistant reuses a staff session and separates case review from p
  assert.equal((await (await post({room:unnamed.room})).json()).person.name,'後補姓名');
  assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM crm_people').get().n,3);
  assert.equal(db.sqlite.prepare('SELECT COUNT(*) n FROM crm_panel_uids').get().n,3);
+ const list=await (await post({action:'crmList'})).json();
+ assert.equal(list.total,3);
+ const signals={action:'signals',room:newRoom,entries:[{kind:'need',value:'公司設立',id:'m1'},{kind:'phone',value:'0912345678',id:'m2'}]};
+ assert.equal((await (await post(signals)).json()).added,2);
+ assert.equal((await (await post(signals)).json()).added,0);
+ assert.equal((await post({...signals,room:'C'+'1'.repeat(32)})).status,403);
+ assert.equal((await (await post({action:'crmList',query:'0912345678'})).json()).total,1);
+ await post({...signals,entries:[{kind:'risk',value:'客服疑似引導私聯',id:'r1'},{kind:'negative',value:'據點不符',id:'r2'}]});
+ const crmStats=await (await post({action:'insights'})).json();
+ assert.equal(crmStats.risks[0].line_uid,newRoom);
+ assert.ok(crmStats.summary.some(v=>v.stage==='未建案'));
+ assert.equal(crmStats.factors.length,0);
+ db.sqlite.exec("INSERT INTO businesses(id,operator_id,name,created_at) VALUES('analysis-b','tsp-primary-operator','測試','2026');INSERT INTO opportunities(id,operator_id,business_id,title,stage,owner_id,created_at,updated_at) VALUES('analysis-o','tsp-primary-operator','analysis-b','測試','lost','tsp-primary-owner','2026','2026')");
+ db.sqlite.prepare("INSERT INTO crm_case_requests VALUES('tsp-primary-operator',?,'r','h','analysis-o','analysis-b','2026')").run(autoPerson.id);
+ await post({...signals,entries:[{kind:'positive',value:'服務滿意',id:'r3'}]});
+ const factors=async()=>(await (await post({action:'insights'})).json()).factors;
+ assert.deepEqual(await factors(),[{stage:'未成交',value:'據點不符',n:1}]);
+ db.sqlite.exec("UPDATE opportunities SET stage='won' WHERE id='analysis-o'");
+ assert.deepEqual(await factors(),[{stage:'成交',value:'服務滿意',n:1}]);
+ const audience={action:'audience',entries:{mode:'all',tags:['需求 · 公司設立']}};
+ assert.equal((await (await post(audience)).json()).eligible,0);
+ const classify={action:'crmClassify',room:newRoom,entries:{personId:autoPerson.id,version:autoPerson.version,tags:['潛在客戶'],allow:true,evidence:'測試同意'}};
+ assert.equal((await post(classify)).status,200);
+ audience.entries.tags.push('人工 · 潛在客戶');
+ assert.equal((await (await post(audience)).json()).eligible,1);
+ const campaign={action:'campaignSave',entries:{title:'測試',message:'僅供測試',recipients:[newRoom]}};
+ const draft=await (await post(campaign)).json();
+ assert.ok(draft.id);
+ assert.equal((await post({action:'campaignApprove',entries:{id:draft.id}})).status,200);
+ assert.equal((await post({action:'campaignSend',entries:{id:draft.id,confirm:draft.id}})).status,403);
+ await post({...signals,entries:[{kind:'followup',value:'拒絕聯絡',id:'m3'}]});
+ assert.equal((await (await post(audience)).json()).eligible,0);
+ assert.equal((await post(campaign)).status,409);
  const item={action:'case',query:'登記流程',answer:'核對資料',speaker:'測試專員',time:'12:30'};
  assert.equal((await post({...item,query:'0933111222'})).status,400);
  for(let i=0;i<2;i++)assert.equal((await post(item)).status,200);
@@ -269,6 +302,8 @@ test('floating assistant reuses a staff session and separates case review from p
  assert.equal((await (await post(learn)).json()).cached,true);
  db.sqlite.exec('UPDATE platform_admin_grants SET active=0');
  assert.equal((await post(mark)).status,403);
+ assert.equal((await post(audience)).status,403);
+ assert.equal((await post(signals)).status,403);
  assert.equal((await post(hint)).status,200);
  db.sqlite.exec("UPDATE staff_users SET role='operator_service' WHERE id='tsp-primary-owner'");
  assert.equal((await post(hint)).status,200);
@@ -282,4 +317,21 @@ test('floating assistant reuses a staff session and separates case review from p
  assert.equal((await post({action:'library'})).status,403);
  await call('logout',{},cookie);
  assert.equal((await post()).status,401);
+});
+
+test('問卷與對話標籤、成交線索、拒絕聯絡及風險排除',async()=>{
+ const {runInNewContext}=await import('node:vm');
+ const source=await (await import('node:fs/promises')).readFile('extension/signals.js','utf8');
+ const rows=[
+  ['auto','如何得知'],['customer','朋友介紹'],
+  ['customer','公司名稱：青禾設計，營業區域：臺南，借址區域：台北，業種：設計，電話：0912-345-678'],
+  ['agent','請勿加我私人LINE或轉到我的帳戶'],['agent','不要讓公司知道'],
+  ['customer','不符合預算，不會太貴'],['customer','借址地點方便，時程不合'],
+  ['customer','請不要再聯絡'],['customer','帳號：12345678',true]
+ ];
+ const messages=rows.map(([role,text,media],i)=>({role,text,media,id:'m'+i}));
+ const fields=runInNewContext(source+';customerSignals(messages)',{messages});
+ const values=fields.map(v=>v.kind+':'+v.value);
+ for(const key of ['company:青禾設計','region:台南','desired:台北','industry:設計','phone:0912345678','source:轉介','risk:客服疑似繞過公司','followup:拒絕聯絡','positive:據點便利','negative:時程不符'])assert.ok(values.includes(key),key);
+ assert.equal(values.filter(v=>/^(positive|negative|risk):/.test(v)).length,3);
 });

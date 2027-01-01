@@ -38,7 +38,7 @@ async function control(msg,tab,room){
   const url=new URL(tab.url);
   url.hash='';url.search='';
   const bg=await chrome.tabs.create({windowId:tab.windowId,active:false,url:url.href});
-  const state={id:bg.id,run:Date.now(),running:true,note:'正在載入背景聊天室…'};
+  const state={crmOnly:!!msg.crmOnly,id:bg.id,run:Date.now(),running:true,note:'正在載入背景聊天室…'};
   transcripts.clear();listing.clear();sequence=0;await storeJob(state);
   await chrome.tabs.sendMessage(bg.id,{action:'runner'},{frameId:0}).catch(()=>{});
   return state;
@@ -79,7 +79,7 @@ chrome.runtime.onMessage.addListener((msg,s,reply)=>{
 async function handle(msg,id){
  const tab=await chrome.tabs.get(id),m=tab.url?.match(/^https:\/\/chat\.line\.biz\/(U49da51a4939ff030504d002cd688dd0b)\/chat\/([UCR][a-f0-9]{32})(?:[/?#]|$)/);
  const room=m?.[2]||'';
- if(msg.action==='context')return {room,runner:(await job()).id===id};
+ if(msg.action==='context'){const j=await job();return {room,runner:j.id===id,crmOnly:j.id===id&&!!j.crmOnly};}
  if(['start','stop','report','status'].includes(msg.action))return serial(()=>control(msg,tab,room));
  if(['checkpoint','rooms','older','select','restore','history','vision','asset'].includes(msg.action)&&(tab.active||(await job()).id!==id))return {error:'僅供背景掃描'};
  if(msg.action==='transcripts'&&room){
@@ -101,6 +101,9 @@ async function handle(msg,id){
    if(msg.action==='learn')return request({action:'learn',oa:m[1],room:msg.target,entries:msg.entries});
   }
  }
+ if(msg.action==='crmClassify'&&tab.active&&/^U[a-f0-9]{32}$/.test(msg.target))return request({action:'crmClassify',oa:m[1],room:msg.target,entries:msg.entries});
+ if(msg.action==='crmDetail'&&tab.active&&/^U[a-f0-9]{32}$/.test(msg.target))
+  return request({action:'lookup',oa:m[1],room:msg.target});
  if(msg.action==='openVisible'&&tab.active&&(await job()).id!==id&&room){
   return chrome.tabs.sendMessage(id,{action:'openVisible',room,uid:msg.uid,key:msg.key},{frameId:0});
  }
@@ -117,7 +120,7 @@ async function handle(msg,id){
   displayName=contact.displayName||'';
   if(auto&&!displayName&&msg.verifiedRoom===room&&typeof msg.listName==='string'&&msg.listName.length<=100&&!/[…]|\.\.\.|[\r\n]/.test(msg.listName)&&msg.listName!==room)displayName=msg.listName.trim();
  }
- if(!['checkpoint','autoCreate','create','lookup','search','link','unlink','case','history','library','documents','vision','hint','learn'].includes(msg.action))return {error:'未開放此功能'};
+ if(!['insights','campaigns','audience','campaignSave','campaignApprove','campaignReview','campaignSend','signals','crmList','checkpoint','autoCreate','create','lookup','search','link','unlink','case','history','library','documents','vision','hint','learn'].includes(msg.action))return {error:'未開放此功能'};
  const body={action:msg.action,oa:m[1],room,displayName:displayName||undefined,entries:msg.entries,query:msg.query,person:msg.person,answer:msg.answer,speaker:msg.speaker,time:msg.time};
  if(msg.action==='vision')Object.assign(body,{message:msg.message,page:msg.page,image:msg.image});
  return request(body);

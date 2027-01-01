@@ -15,6 +15,10 @@ const server=http.createServer(async(req,res)=>{
  const d=JSON.parse(raw);
  if(req.headers.cookie!=='staff=fixture'){res.writeHead(401);res.end('{}');return;}
  events.push([req.headers.origin,d.action||'login',req.url]);
+ if(d.action==='signals')return res.end('{"ok":true,"added":1}');
+ if(d.action==='campaigns')return res.end('{"items":[],"enabled":false}');
+ if(d.action==='insights')return res.end('{"summary":[{"stage":"成交","n":1}],"factors":[{"stage":"成交","value":"據點便利","n":1}],"risks":[{"name":"公司甲","value":"客服疑似引導私聯"}]}');
+ if(['crmList','audience'].includes(d.action))return res.end(JSON.stringify({total:2,eligible:1,options:[{tag:'借址'}],items:[{name:'公司甲',line_uid:a,labels:'["借址"]',allowed:1},{name:'公司丙',line_uid:'U'+'3'.repeat(32),blocked:1}]}));
  if(d.action==='learn'){
   learned.push(d);
   return res.end(JSON.stringify({state:'ready',question:'【流程案例】借址流程',answer:'1. 核對資料\n待核對：文件是否齊備',approved:false}));
@@ -133,6 +137,19 @@ try{
  console.log('PASS three independent columns and full height conversation');
  await el('#go-stats').click();
  await expect(el('#totals .row')).toHaveCount(41);
+ await el('[data-view=crm]').click();
+ await expect(el('#crm-list button')).toHaveCount(2);
+ await expect(el('#crm-info')).toContainText('借址');
+ await el('[data-view=outcomes]').click();
+ await expect(el('#outcome-data')).toContainText('據點便利');
+ await expect(el('#outcome-data')).toContainText('疑似引導私聯');
+ await el('[data-view=campaign]').click();
+ await expect(el('#delivery')).toContainText('外送關閉');
+ await el('#pick-page').click();
+ await expect(el('#audience-count')).toContainText('已選 1');
+ await el('#campaign-text').fill('借址服務');
+ await expect(el('#campaign-preview')).toHaveText('借址服務');
+ await el('[data-view=stats]').click();
  await el('#expand').click();
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(390);
  await expect(el('#draft textarea')).toHaveValue('private');
@@ -158,7 +175,7 @@ try{
  await expect(el('#customer')).toContainText('公司甲');
  await expect(el('#signatures')).not.toContainText('測試客服');
  expect(ctx.pages().length).toBe(1);
- expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
+ expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn','signals','crmList','insights','campaigns','audience'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
  expect(ctx.pages().length).toBe(1);
  await el('#close').click();
  await expect.poll(()=>!!frame()).toBe(false);
@@ -298,8 +315,8 @@ try{
  saturate=true;
  await el('#batch').click();
  await expect(el('#batch-note')).toContainText('知識庫已飽和',{timeout:50000});
- await expect(el('#batch-note')).toContainText('已掃描 1 / 5');
- expect(automatic.slice(start).map(d=>d.room)).toEqual([ids[4]]);
+ await expect(el('#batch-note')).toContainText('已掃描 1 / 7');
+ expect(new Set(automatic.slice(start).map(d=>d.room))).toEqual(new Set(ids.filter(x=>x!==b)));
  expect(marks.has(ids[4])).toBe(true);
  expect(marks.has(ids[5])).toBe(false);
  console.log('PASS first five start before list scroll, low coverage first, saved and stopped mid-batch');

@@ -35,7 +35,7 @@ window.addEventListener('unhandledrejection',event=>{
 });
 let pairs=[];
 let batch=false,stopBatch=false,automatic=false,selected='',filter='all',note='',directory=new Map(),threads=new Map(),visited=new Set(),errors=new Set(),originRoom='',loadingList=false;
-const tell=value=>{note=value;if(runner)void send({action:'report',note:value}).catch(()=>{});$('#batch-progress').textContent=value;$('#batch-note').textContent=value;};
+const tell=value=>{note=value;$('#crm-progress').textContent=value;if(runner)void send({action:'report',note:value}).catch(()=>{});$('#batch-progress').textContent=value;$('#batch-note').textContent=value;};
 const rooms=async(mode='read',offset=0)=>{
  const result=await send({action:'rooms',room,mode,offset});
  if(!result?.items)throw Error('清單無法讀取');
@@ -81,7 +81,7 @@ async function* discover(){
  const pending=[],seen=new Set();
  await rooms('first');
  let idle=0,number=0;
- while(!stopBatch&&!disposed&&!saturation){
+ while(!stopBatch&&!disposed){
   await pause(600);
   if(stopBatch||disposed)return;
   const page=await rooms();
@@ -103,7 +103,7 @@ async function* discover(){
    if(pending.length===5){
     moved=true;
     yield {number:++number,items:prioritize(pending.splice(0),library?.coverage)};
-    if(stopBatch||disposed||saturation)return;
+    if(stopBatch||disposed)return;
    }
   }
   idle=page.end&&before===seen.size?idle+1:0;
@@ -111,11 +111,11 @@ async function* discover(){
   tell('已找到 '+seen.size+' 間 · 已掃描 '+visited.size+' 間 · 下一批 '+pending.length+' / 5'+historySummary());
   // Selecting a chat can move or remount the virtual list. Resume the discovery page.
   if(moved){await rooms('seek',page.offset);await pause(380);}
-  if(stopBatch||disposed||saturation)return;
+  if(stopBatch||disposed)return;
   const next=await rooms('next');
   if(!page.end&&next.offset===page.offset)throw Error('清單捲動中斷');
  }
- if(pending.length&&!stopBatch&&!disposed&&!saturation)
+ if(pending.length&&!stopBatch&&!disposed)
   yield {number:++number,items:prioritize(pending,library?.coverage)};
  if(!seen.size&&!stopBatch&&!disposed)throw Error('找不到聊天室清單，請將 LINE OA 切至「全部」');
 }
@@ -132,6 +132,7 @@ async function goTo(entry,restore=false){
   if(stopBatch&&!restore)return false;
   const c=await send({action:'context'});
   if(!c.room||room!==c.room||(entry.uid?room!==entry.uid:room===before))continue;
+  // Wait for the actual message list before attributing customer fields.
   const data=await send({action:'scan',room});
   if(!data?.rows?.length&&i<27)continue;
   if(!data?.rows||room!==c.room)continue;
@@ -180,11 +181,26 @@ function keepThread(){
  if(!selected||(!batch&&!threads.has(selected)&&!directory.has(selected)))selected=room;
  renderList();renderThread();
 }
-let currentBatch='';
+let currentBatch='',crmOnly=false,signalCount=0,signalFailures=0;
+const captured=new Set();
+async function capture(active,list,rev){
+ if(!/^U[a-f0-9]{32}$/.test(active)||rev!==generation||disposed||stopBatch)return;
+ const fields=customerSignals(list).filter(v=>!captured.has(active+'|'+v.kind+'|'+v.value));
+ for(let i=0;i<fields.length;i+=20){
+  if(active!==room||rev!==generation||disposed||stopBatch)return;
+  const entries=fields.slice(i,i+20);
+  const r=await send({action:'signals',room:active,entries}).catch(()=>null);
+  if(rev!==generation||disposed)return;
+  if(r?.expired){library=null;return;}
+  if(!r?.ok){signalFailures++;return;}
+  signalCount+=r.added||0;
+  for(const v of entries)captured.add(active+'|'+v.kind+'|'+v.value);
+ }
+}
 async function batchRun(){
  if(disposed)return;
  if(batch||!library||!room||reading||running)return;
- saturation=false;unchanged=0;samples=0;
+ saturation=false;unchanged=0;samples=0;signalCount=signalFailures=0;
  const limit=library.policy?.cutoff;
  const incremental=!!limit;
  historyCounts={created:0,duplicate:0,skip:0,failed:0};
@@ -192,15 +208,17 @@ async function batchRun(){
  $('#batch').textContent=$('#batch-main').textContent='停止掃描';
  let reason='',added=0,existing=0,missing=0,failed=0;
  const registered=new Set();
- const totals=()=> ' · CRM 新增 '+added+'、已有 '+existing+'、待補名稱 '+missing+'、失敗 '+failed;
+ const totals=()=> ' · CRM 新增 '+added+'、已有 '+existing+'、待補名稱 '+missing+'、失敗 '+failed+' · 新線索 '+signalCount+'、線索未完成 '+signalFailures;
  try{
-  batches: for await(const chunk of discover()){
+  for await(const chunk of discover()){
    currentBatch='第 '+chunk.number+' 批 · ';
    for(const entry of chunk.items){
    if(stopBatch)break;
    if(entry.uid&&visited.has(entry.uid))continue;
-   if(limit&&Number.isFinite(entry.updated)&&entry.updated<Date.parse(limit)){unchanged++;continue;}
-   tell(currentBatch+(incremental?'增量更新 · ':'掃描中 · ')+visited.size+' / '+directory.size+' 間 · '+(entry.name||'聊天室'));
+   const skipHistory=crmOnly||saturation||(limit&&Number.isFinite(entry.updated)&&entry.updated<Date.parse(limit));
+   if(skipHistory&&entry.uid&&!entry.uid.startsWith('U'))continue;
+   if(skipHistory&&entry.uid&&registered.has(entry.uid))continue;
+   tell(currentBatch+(skipHistory?'CRM 建檔 · ':incremental?'增量更新 · ':'掃描中 · ')+(skipHistory?registered.size:visited.size)+' / '+directory.size+' 間 · '+(entry.name||'聊天室'));
    if(!await goTo(entry)){if(!stopBatch)errors.add(entry.key);continue;}
    if(stopBatch)break;
    if(visited.has(room))continue;
@@ -215,13 +233,23 @@ async function batchRun(){
     else if(result.existing)existing++;
     else {added++;if(result.needsName)missing++;}
    }
+   if(skipHistory){
+    if(target.startsWith('U')){
+     const rev=generation;
+     const data=await send({action:'scan',room:target});
+     if(rev===generation&&data?.rows)await capture(target,data.rows,rev);
+     else errors.add(entry.key);
+     if(!library&&room===target&&data?.expired)throw Error('工作階段已失效');
+    }
+    unchanged++;continue;
+   }
    if(!await scan(true,true)||room!==target){if(!stopBatch)errors.add(entry.key);}
    else visited.add(target);
-   if(saturation){reason='知識庫已飽和，停止歷史掃描 · 已評估 '+samples+' 間 · 後續只學習新對話';break batches;}
+   if(saturation){reason='知識庫已飽和，停止歷史掃描 · 已評估 '+samples+' 間 · 已繼續處理 CRM 名單';}
    if(!library&&!stopBatch&&room===target)throw Error('工作階段已失效');
    }
    if(stopBatch||disposed)break;
-   tell(currentBatch+'已掃描 '+visited.size+' 間 · 未完成 '+errors.size+historySummary());
+   tell(currentBatch+'已分析 '+visited.size+' 間 · 未完成 '+errors.size+totals()+historySummary());
   }
  }catch(e){reason=e.message||'掃描中斷';}
  finally{
@@ -233,23 +261,28 @@ async function batchRun(){
   }catch{}
   batch=false;cancelled=false;
   $('#batch').textContent=$('#batch-main').textContent='繼續背景掃描';
-  tell((reason||(stopBatch?'已停止':incremental?'增量更新結束':'本輪結束'))+' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 無新增 '+unchanged+' · 未完成 '+errors.size+totals()+historySummary());
+  tell((stopBatch?'已停止':reason||(crmOnly?'CRM 同步結束':incremental?'增量更新結束':'本輪結束'))+(crmOnly?' · 清單 '+directory.size+' 間':' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 略過分析 '+unchanged)+' · 未完成 '+errors.size+totals()+historySummary());
   if(room&&!runner){await refreshLibrary(generation);void load('lookup');if(restored&&!rows.size)void scan();}
   renderList();renderThread();
  }
 }
-let runner=false,remoteRunning=false,startedRunner=false,lastReport='',polling=false,reportRun=0,reportSeq=0;
-async function reportStatus(command='status',manual=false){
+let lastClientsRefresh=0,runner=false,remoteRunning=false,startedRunner=false,lastReport='',polling=false,reportRun=0,reportSeq=0;
+async function reportStatus(command='status',manual=false,only=false){
  if(disposed||runner||!room||!library||polling)return;
  polling=true;
  const rev=generation;
  try{
-  const info=await send({action:command,room,manual});
+  const info=await send({action:command,room,manual,crmOnly:only});
   if(disposed||rev!==generation||!info)return;
   remoteRunning=!!info.running;
+  $('#crm-sync').textContent=remoteRunning?'停止背景作業':'同步全部個人聊天室';
+  $('#crm-sync').hidden=!library;
   tell(info.note||(library?.policy?.cutoff?'已達飽和，只學習新對話':'背景掃描尚未啟動'));
   $('#batch').textContent=$('#batch-main').textContent=remoteRunning?'停止背景掃描':library?.policy?.cutoff?'更新新對話':'繼續背景掃描';
   const change=info.run+'|'+info.running+'|'+(info.version||0);
+  if(remoteRunning&&full&&view==='crm'&&Date.now()-lastClientsRefresh>20000&&clientPage===0&&!$('#crm-search input').value&&!$('#crm-info').contains(document.activeElement)&&!$('#crm-info details[open]')){
+   lastClientsRefresh=Date.now();void loadClients();
+  }
   if(info.run&&change!==lastReport&&(!remoteRunning||full)){
    if(reportRun!==info.run){reportRun=info.run;reportSeq=0;}
    while(rev===generation&&!disposed){
@@ -264,6 +297,7 @@ async function reportStatus(command='status',manual=false){
    if(rev!==generation)return;
    lastReport=change;renderList();renderThread();
    if(!remoteRunning){
+    if(full&&view==='crm')void loadClients();
     await refreshLibrary(rev);
     if(rev===generation&&!$('#find input').value&&!$('#results').childElementCount)void load('lookup');
    }
@@ -551,6 +585,7 @@ function suggest(uid,list){
  },650);
 }
 function wipe(){
+ if(typeof clearMarketing==="function"){clearMarketing();clearClients();}
  clearAnalysis();
  resetHint(true);hintRoom='';
  closeMedia();
@@ -573,7 +608,7 @@ async function sync(force=false){
   if(initial!==generation)return;
   if(c.error)throw Error();
   if(runner&&!c.runner){shutdown();return;}
-  runner=!!c.runner;const next=JSON.stringify([c.room,runner]);
+  runner=!!c.runner;crmOnly=!!c.crmOnly;const next=JSON.stringify([c.room,runner]);
   if(!force&&stamp===next)return;
   const changed=stamp!==next;
   if(changed)wipe();
@@ -597,7 +632,7 @@ async function load(action,extra={}){
   const context=await send({action:'context'});
   if(id!==request||rev!==generation)return;
   if(r.stale||context.room!==active){switchNow();return;}
-  if(r.expired){resetHint(true);reportSeq=0;lastReport='';threads.clear();directory.clear();renderList();renderThread();library=null;drawLibrary();status('請在同一瀏覽器登入員工後台，再按更新。');return;}
+  if(r.expired){captured.clear();clearClients();clearMarketing();resetHint(true);reportSeq=0;lastReport='';threads.clear();directory.clear();renderList();renderThread();library=null;drawLibrary();status('請在同一瀏覽器登入員工後台，再按更新。');return;}
   status(r.error||'',r.error?'error':'normal');
   if(r.error)return;
   if(action==='create'||action==='link'||action==='unlink')return load('lookup');
@@ -630,6 +665,8 @@ async function load(action,extra={}){
   }else{
    status('已建檔','linked');
    const p=r.person;
+   showSignals(box,r.signals);
+   if(library&&!runner&&rows.size)void capture(active,rows.values(),rev);
    if(!currentProfile.displayName&&p.name){
     currentProfile.crmName=p.name;
     const t=threads.get(active);
@@ -687,10 +724,17 @@ function display(next){
   renderList();renderThread();
  }else $('main').insertBefore(editor,$('#crm'));
  if((desk?selected:room)!==hintRoom){resetHint(true);hintRoom='';}
- if(!runner&&room&&(!desk||selected===room)){suggest(room,[...rows.values()]);void scan();}
+ if(!runner&&room&&view!=='crm'&&(!desk||selected===room)){suggest(room,[...rows.values()]);void scan();}
  $('#metrics').hidden=!full||view!=='all';
  $('main').classList.toggle('overview',view==='all');
  for(const s of document.querySelectorAll('main section'))s.hidden=full?view!=='all'&&s.id!==view:['stats','archive'].includes(s.id);
+ $('#clients').hidden=!(full&&view==='crm');
+ if(full&&view==='crm')$('#crm').hidden=true;
+ for(const page of ['campaign','outcomes'])$('#'+page).hidden=!full||view!==page||!library;
+ if(full&&library&&view==='campaign')void openCampaign();
+ if(full&&library&&view==='outcomes')void showOutcomes();
+ if(full&&view==='crm')void loadClients(0);
+ else clearClients();
  for(const b of document.querySelectorAll('nav button'))b.classList.toggle('active',b.dataset.view===view);
  $('#expand').textContent=full?'縮小':'放大';
  window.scrollTo(0,0);
@@ -717,6 +761,11 @@ const examples={
  '信件與轉寄':['如何確認能否轉寄？','核對方案及可轉寄的信件類別，確認收件授權、費用和寄送方式，經客戶同意後再安排並留存紀錄。']
 };
 function drawLibrary(){
+ for(const page of ['campaign','outcomes']){
+  $('[data-view="'+page+'"]').hidden=!library;
+  if(!library)$('#'+page).hidden=true;
+ }
+ $('#crm-sync').hidden=!library;
  const cases=$('#cases'),totals=$('#totals'),metrics=$('#metrics');
  const summary=$('#coverage');summary.replaceChildren();
  if(library?.coverage){
@@ -837,9 +886,11 @@ async function scan(manual=false,inside=false){
   if(rev!==generation)return;
   const changed=profileChanged||list.some(r=>!rows.has(r.id)||rows.get(r.id).name!==r.name);
   collect(list);
-  if(!runner&&(!full||view!=='monitor'||selected===room))suggest(room,list);
+  if(!runner&&view!=='crm'&&(!full||view!=='monitor'||selected===room))suggest(room,list);
   if(!library){started=true;threads.clear();if(!full)directory.clear();selected=room;organize();keepThread();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}
   if(!runner){
+   if((changed||manual||!started)&&library&&room.startsWith('U')&&$('#status').dataset.tone==='linked')await capture(active,list,rev);
+   if(rev!==generation)return;
    if(changed||manual||!started){organize();keepThread();}
    started=true;
    $('#progress').textContent='目前聊天室 · '+rows.size+' 則訊息';
@@ -852,6 +903,8 @@ async function scan(manual=false,inside=false){
   let delta=await freshRows(list,cursor,cutoff);
   if(rev!==generation||stopBatch)return false;
   await publishThread();
+  await capture(active,list,rev);
+  if(!library||rev!==generation)return false;
   if(delta.found&&!delta.items.length){unchanged++;return true;}
   const backfill=!delta.found&&(!cutoff||delta.items.length===list.length);
   started=true;running=true;cancelled=false;
@@ -881,6 +934,8 @@ async function scan(manual=false,inside=false){
    await read(true);
    if(rev!==generation||cancelled)return;
   }
+  await capture(active,rows.values(),rev);
+  if(!library||rev!==generation)return false;
   delta=await freshRows([...rows.values()],cursor,cutoff);
   const fresh=new Set(delta.items.map(m=>m.id));
   if(rev!==generation||stopBatch||steps>=10000)return false;
