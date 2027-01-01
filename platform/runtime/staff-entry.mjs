@@ -1,6 +1,6 @@
 // Dedicated employee entry. No database, secrets or public webhook bindings here.
 const site='https://taiwan-startup-park-staff.fangwl591021.workers.dev';
-const publicFiles=new Set(['/','/index.html','/app.js','/governance.js','/audit-center.js','/shared-inbox.js','/app.css','/shared-inbox.css','/workbench.js','/platform-workspaces.js','/insights.js','/intake.js','/line-workspace.js','/monitor-console.js','/assistant','/assistant.html','/tsp-assistant.zip','/chat-demo','/chat-demo.html','/chat-demo.js','/panel.css','/assistant-version.json','/assistant.js','/assistant.css','/favicon.ico']);
+const publicFiles=new Set(['/','/index.html','/app.js','/governance.js','/audit-center.js','/shared-inbox.js','/renewal-center.js','/app.css','/shared-inbox.css','/workbench.js','/platform-workspaces.js','/insights.js','/intake.js','/line-workspace.js','/monitor-console.js','/assistant','/assistant.html','/tsp-assistant.zip','/chat-demo','/chat-demo.html','/chat-demo.js','/panel.css','/assistant-version.json','/assistant.js','/assistant.css','/favicon.ico']);
 export default {
  async fetch(req,env){
   const url=new URL(req.url),p=url.pathname;
