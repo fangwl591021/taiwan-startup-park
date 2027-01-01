@@ -33,6 +33,9 @@ export function describe(url:URL,method:string){
  if(root==='auth'||root==='demo'&&k==='login'){type='session';action='login_success';}
  if(root==='logout'){type='session';action='logout';}
  if(root==='audit'){type='audit';action=k==='export'?'audit_export':'audit_access';resource=safeId(id);}
+ if(root==='crm'&&k==='management'){
+  type='management';if(method==='GET')action='report_view';resource=safeId(sub);
+ }
  if(root==='crm'&&k==='security'){
   type='security';resource=safeId(sub||id);if(id==='exports')action=more==='download'?'download':'export_request';if(id==='alerts'&&method==='POST')action='risk_reviewed';
  }
