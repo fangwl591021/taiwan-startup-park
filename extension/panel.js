@@ -886,6 +886,7 @@ function suggest(uid,list){
  },650);
 }
 function wipe(keepLists=false){
+ currentTaskTurns=[];
  $('#current-task').hidden=true;$('#current-task').replaceChildren();
  resetPreview();
  resetLineView();
@@ -1031,13 +1032,14 @@ syncTimer=setInterval(()=>{if(runner||!document.hidden)sync();},700);
 function redact(value){
  return value.replace(/(?:聯絡人|姓名|負責人|收件人|聯絡電話|手機|信箱|電郵|戶名|帳戶|公司名稱|抬頭|住址|統一編號|LINE\s*ID)\s*[:：是為]?\s*[^,，。!！?？\n]+|[\u4e00-\u9fff]{2,18}(?:有限公司|企業社|事務所)|[\u4e00-\u9fff]{2,4}(?:先生|小姐|女士)/gi,'〔已遮蔽〕').replace(/(?:我叫|我是|姓名[：:]?)\s*[一-龥]{2,4}|[A-Za-z]+(?=您好|你好)|(?:LINE|電話|手機|地址|統編|戶名|信箱)[:：]\s*[^，。\n]+/gi,'〔已遮蔽〕').replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+|[A-Z][12]\d{8}|\d[\d\s-]{5,}\d|[\u4e00-\u9fff]{2,8}(?:先生|小姐|有限公司)|[\u4e00-\u9fff]+(?:路|街|巷)\S*號/gi,'〔已遮蔽〕');
 }
+let currentTaskTurns=[];
 let full=false,view='all',running=false,cancelled=false,library=null,rows=new Map(),uploads=new Set(),reading=false,started=false;
 async function compactTask(active,rev){
  const box=$('#current-task');box.hidden=true;box.replaceChildren();
  if(full||runner||!/^U[a-f0-9]{32}$/.test(active))return;
  const data=await send({action:'dailyWork',entries:{mode:'current',room:active}}).catch(()=>null);
  if(full||disposed||rev!==generation||active!==room||!data?.id)return;
- box.hidden=false;window.mountServiceDaily(box,entries=>send({action:'dailyWork',entries}),{id:data.id,home:()=>$('#daily-entry').click(),customer:openDailyCustomer});
+ box.hidden=false;window.mountServiceDaily(box,entries=>send({action:'dailyWork',entries}),{id:data.id,room:active,turns:()=>currentTaskTurns,home:()=>$('#daily-entry').click(),customer:openDailyCustomer});
 }
 function openDailyCustomer(id,uid){
  if(/^U[a-f0-9]{32}$/.test(uid||'')){void showClient({line_uid:uid});return;}
@@ -1269,6 +1271,12 @@ async function scan(manual=false,inside=false,journeyOnly=false){
     old.media?.name!==r.media?.name||old.media?.duration!==r.media?.duration||r.media?.thumb&&!old.media?.thumb;
   });
   collect(list);
+  if(!runner&&!full&&active===room){
+   const tail=list.slice(list.findLastIndex(m=>m.media||m.role==='auto')+1).slice(-8);
+   currentTaskTurns=tail.filter(m=>['agent','customer'].includes(m.role)&&!m.media&&m.text?.trim())
+    .map(m=>({role:m.role,text:[m.quoted?'引用：'+redact(m.quoted).slice(0,140):'',redact(m.text.replace(/負責人(?=雙證件|身分證|身份證)/g,'辦理人')).slice(0,492)].filter(Boolean).join('\n')}));
+   $('#current-task .service-daily')?.onConversationChanged?.();
+  }
   if(!runner&&view!=='crm'&&!(full&&view==='all')&&(!full||view!=='monitor'||selected===room))suggest(room,list);
   if(!library){resetLineView();started=true;if(!full){threads.clear();directory.clear();selected=room;}organize();keepThread();$('#progress').textContent='僅本機預覽。自動匯入需要總管理員工作階段。';return;}
   if(!runner){

@@ -98,6 +98,7 @@ export function database(path=':memory:'){
  sqlite.exec(readFileSync(new URL('../migrations/0040_official_profiles.sql',import.meta.url),'utf8'));
  sqlite.exec(readFileSync(new URL('../migrations/0041_daily_next_step.sql',import.meta.url),'utf8'));
  sqlite.exec(readFileSync(new URL('../migrations/0042_person_followups.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0043_thread_conversation_briefs.sql',import.meta.url),'utf8'));
  function prepare(sql,values=[]){
   const execute=()=>{const st=sqlite.prepare(sql);if(st.columns().length)return {results:st.all(...values),meta:{changes:0}};
    const r=st.run(...values);return {results:[],meta:{changes:Number(r.changes)}};};

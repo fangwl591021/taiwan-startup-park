@@ -221,6 +221,8 @@
     const thumb=thumbnail(info.poster);
     if(thumb&&thumb.length<=remaining){media.thumb=thumb;remaining-=thumb.length;}
    }
+   const quote=item.querySelector('blockquote,.quoted,.reply-preview');
+   const quoted=quote?.getClientRects().length?quote.innerText.trim().slice(0,240):'';
    const raw=visibleText(item);
    const inline=item.matches(emoji)?item:item.querySelector(emoji);
    const emoticon=inline?.matches('img')?inline:inline?.querySelector('img')||inline;
@@ -237,7 +239,7 @@
    const instant=/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(time)?Date.parse(time):NaN;
    const label=Number.isFinite(instant)?new Date(instant+28800000).toISOString().slice(0,16).replace('T',' '):/^\d{4}-/.test(time)?time:date+time;
    const provider=row.dataset.messageId||item.dataset.messageId||row.closest('.chat')?.dataset.messageId;
-   list.push({media:media||extra,display,id:row.dataset.id,provider:/^\d{10,24}$/.test(provider||'')?provider:undefined,role:/自動回[覆應]|機器人回覆/.test(name)&&role==='agent'?'auto':role,time:label,name:role==='agent'?name.slice(0,56):'',text});
+   list.push({media:media||extra,display,quoted,id:row.dataset.id,provider:/^\d{10,24}$/.test(provider||'')?provider:undefined,role:/自動回[覆應]|機器人回覆/.test(name)&&role==='agent'?'auto':role,time:label,name:role==='agent'?name.slice(0,56):'',text});
   }
   return list;
  }

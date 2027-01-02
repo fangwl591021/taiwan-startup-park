@@ -186,6 +186,30 @@ test('daily home masks the pool, serializes competing claims, persists note and 
  await call('finance-a',path,{mode:'pending'},403);
 });
 
+test('daily conversation brief extracts grounded turns, reuses unchanged results and never sends',async t=>{
+ const {s,db,env,setup,call}=await fixture(t),id=await setup();
+ const {conversationBrief}=await import('../dist/conversation-brief.js');
+ const actor={id:'owner-a',operator_id:'op-a',role:'operator_owner'};
+ let calls=0;
+ env.DASHSCOPE_API_KEY='fixture';env.QWEN_OPERATOR_ID='op-a';
+ env.HTTP=async(_url,options)=>{
+  calls++;
+  const lines=JSON.parse(JSON.parse(options.body).messages[1].content);
+  assert.match(lines[0].text,/116\/1\/5/);assert.match(lines[1].text,/公司大小章/);
+  assert.equal(lines.at(-1).role,'customer');assert.doesNotMatch(JSON.stringify(lines),/0912345678/);
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({status:'已約定',action:'辦理換約',evidence:[0,1,3]})}}]});
+ };
+ const turns=[{role:'agent',text:'換約時間：116/1/5 上午10:00\n請攜帶負責人雙證件、公司大小章。\n電話：0912345678'},{role:'customer',text:'可以'}];
+ const run=()=>conversationBrief(env,actor,id,turns,async()=>{});
+ const result=await run();assert.equal(result.status,'已約定');assert.match(result.evidence[0].text,/10:00/);
+ assert.deepEqual(await run(),result);assert.equal(calls,1);
+ const lone=await conversationBrief(env,actor,id,[turns[1]],async()=>{});
+ assert.equal(lone.status,'待釐清');
+ await call('desk',base+'daily',{mode:'brief',id},404);
+ assert.equal(s.prepare('SELECT count(*) n FROM crm_inbox_outbox').get().n,0);
+ assert.doesNotMatch(s.prepare('SELECT summary FROM crm_thread_conversation_briefs').get().summary,/大小章/);
+});
+
 test('daily home includes an existing CRM case due today without a LINE thread',async t=>{
  const {s,call}=await fixture(t);
  const day=new Date(Date.now()+8*3600000).toISOString().slice(0,10);

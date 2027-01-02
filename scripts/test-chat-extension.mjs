@@ -69,6 +69,8 @@ const server=http.createServer(async(req,res)=>{
  if(d.action==='serviceReview')return res.end(JSON.stringify({items:[{label:'首接甲',rooms:1,replies:2}],unknown:{rooms:1,replies:1},customers:[{name:'公司甲',replies:1}]}));
  if(d.action==='crmFollowup')return res.end(JSON.stringify({ok:true,created_at:'2027-01-01T09:30:00.000Z',actor:'測試人員'}));
  if(d.action==='dailyWork'){
+  if(d.entries.mode==='current')return res.end(JSON.stringify({id:d.entries.room===a?'test-daily':null}));
+  if(d.entries.mode==='brief')return res.end(JSON.stringify({status:'待客服處理',action:'確認報價',evidence:[{role:'customer',text:'借址年費？'}]}));
   const row={id:'test-daily',name:'待辦測試客戶',version:1,responsible:'客服甲',next_action:'確認報價',day:'',edit:true};
   return res.end(JSON.stringify(d.entries.mode==='detail'?{item:row,question:'借址年費？',notes:[],tags:[]}:{manager:true,items:d.entries.mode==='pending'?[row]:[],more:false}));
  }
@@ -137,6 +139,8 @@ try{
  expect(await page.evaluate(()=>document.body.clientWidth)).toBe(before);
  await expect(el('[name=password]')).toHaveCount(0);
  await expect(el('#signatures')).toContainText('測試客服');
+ await expect(el('#current-task')).toContainText('待客服處理 · 確認報價');
+ await expect(el('#current-task form')).toBeHidden();
  await expect(el('[autofocus]')).toHaveCount(0);
  await expect(el('#sync-all')).toBeVisible();
  await expect(el('#batch-progress')).toContainText('同步全部聊天室');
@@ -183,6 +187,8 @@ try{
  await expect(el('#daily')).toContainText('借址年費？');
  await expect(el('#daily details')).not.toHaveAttribute('open','');
  await expect(el('#daily')).toContainText('客服甲');
+ await expect(el('#daily')).toContainText('待客服處理 · 確認報價');
+ await expect(el('#daily form')).toBeHidden();
  await el('[data-view=monitor]').click();
  await expect(el('#desk')).toBeVisible();
  await expect(el('#timeline .bubble')).toHaveCount(6);

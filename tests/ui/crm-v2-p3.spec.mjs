@@ -30,6 +30,9 @@ for(const [width,height] of [[1536,960],[390,844]])test('P3 shared inbox '+width
   await daily.getByRole('button',{name:/查看詢問/}).click();
   await expect(daily).toContainText('台北借址登記');
   await expect(daily.locator('details')).not.toHaveAttribute('open','');
+  await expect(daily.getByText('對話中的下一步')).toBeVisible();
+  await expect(daily.getByLabel('下一步行動')).toBeHidden();
+  await daily.getByText('查看完整資料').click();
   await daily.getByLabel('下一步行動').fill('確認借址方案');
   await daily.getByLabel('本次跟進紀錄').fill('已核對客戶問題');
   await daily.getByRole('button',{name:'儲存跟進'}).click();

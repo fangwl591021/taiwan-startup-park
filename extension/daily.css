@@ -3,6 +3,9 @@
 .service-daily h2,.service-daily h3,.service-daily p{margin:0 0 10px}.service-daily small,.service-daily strong{display:block}.service-daily button{justify-self:start;background:#07694e;color:white;border-radius:8px;border:0;padding:9px 14px;font:inherit;cursor:pointer}
 .service-daily .daily-bar,.service-daily .daily-row{display:flex;align-items:center;justify-content:space-between;gap:12px}.service-daily .daily-row{width:100%;text-align:left;background:white;border-top:1px solid #d7e4dd;border-radius:0;color:#19392e;padding:14px 0}.service-daily .daily-row span:last-child{color:#066548;white-space:nowrap}.service-daily .daily-row:hover{background:#f1f8f4}
 .service-daily label{display:grid;gap:4px;margin-bottom:10px}.service-daily :is(input,textarea){box-sizing:border-box;width:100%;border:1px solid #adccc0;border-radius:8px;padding:8px;font:inherit}.service-daily textarea{min-height:70px}.service-daily article>strong{margin-bottom:14px}.service-daily summary{cursor:pointer}.service-daily [hidden],.service-daily [role=status]:empty{display:none}.service-daily p{white-space:pre-wrap;overflow-wrap:anywhere}.service-daily [role=status] button{margin-left:8px}
+.service-daily [role=status] > b {display:inline-block;margin:2px 0 10px;color:#09634a}
+.service-daily [role=status] > p {margin:0 0 7px;padding-left:10px;border-left:2px solid #b8d9cb;line-height:1.55}
+.service-daily details[open] > h3 {margin-top:16px}
 #manager-link{color:#07694e;padding:8px;font-weight:600}body:has(#daily:not([hidden])) #sync-control{display:none}
 @media(max-width:520px){.service-daily article{padding:14px}.service-daily .daily-row{align-items:flex-start}}
 

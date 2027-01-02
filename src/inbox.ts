@@ -1,3 +1,4 @@
+import {conversationBrief} from './conversation-brief.js';
 import {pool} from './crm-policy.js';
 import {reassign} from './crm-governance.js';
 import type {Actor,Env,Statement} from './types.js';
@@ -383,6 +384,32 @@ export async function dailyRoute(env:Env,a:Actor,d:Row){
  const t=await read();if(!t)fail(404,'找不到可操作的客戶，請更新名單');
  env.auditTrail?.person(t.person_id);
  const summary=item(t);
+ if(d.mode==='brief'){
+  if(summary.masked)fail(403,'需有對話內容權限');
+  const check=async()=>{
+   const current=await read();
+   if(!current||item(current).masked||current.version!==t.version)fail(409,'對話權限或歸屬已變更');
+  };
+  let turns=d.turns;
+  if(turns!==undefined){
+   if(typeof d.room!=='string'||!/^U[a-f0-9]{32}$/.test(d.room))fail(400,'無效的個人聊天室');
+   const map=await dailyRoute(env,a,{mode:'current',room:d.room});
+   if(!d.room||(await map.json() as Row).id!==t.id)fail(403,'對話未對應此客戶');
+  }else{
+   const source=incoming(t);
+   const result=await stmt(env,`SELECT direction,body FROM (
+    SELECT direction,body,at,id FROM (${source.sql}) WHERE state='received'
+    UNION ALL SELECT 'out',q.body,unixepoch(q.created_at)*1000,q.id FROM crm_inbox_outbox q
+     WHERE q.operator_id=? AND q.thread_id=? AND q.state='accepted'
+    UNION ALL SELECT 'out',m.body,unixepoch(m.created_at)*1000,m.id FROM messages m
+     JOIN conversations c ON c.id=m.conversation_id AND c.operator_id=m.operator_id
+     WHERE c.operator_id=? AND c.opportunity_id=? AND m.direction='out' AND m.status='accepted' AND m.source IN ('human','ai_approved')
+    ) ORDER BY at DESC,id DESC LIMIT 8`,...source.args,a.operator_id,t.id,a.operator_id,t.case_id||'').all<Row>();
+   turns=result.results.reverse().filter(r=>r.body).map(r=>({role:r.direction==='out'?'agent':'customer',text:String(r.body).slice(0,640)}));
+   if(!turns.length)return json({empty:true});
+  }
+  return json(await conversationBrief(env,a,t.id,turns,check));
+ }
  if(d.mode==='detail'){
   if(summary.masked)return json({item:summary,notes:[],question:'',tags:[]});
   const src=incoming(t);

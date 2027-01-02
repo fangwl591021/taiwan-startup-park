@@ -215,6 +215,7 @@ async function handle(msg,id){
   if(!contact||current.url!==tab.url||current.active!==tab.active)return {stale:true};
   return request({action:'rememberGroup',oa:m[1],room,displayName:contact.displayName||''});
  }
+ if(msg.action==='dailyWork'&&msg.entries?.turns!==undefined&&(!room||msg.entries.room!==room))return {stale:true};
  if((atList||room)&&tab.active&&msg.action==='dailyWork')return request({action:'dailyWork',oa:'U49da51a4939ff030504d002cd688dd0b',room:'',entries:msg.entries});
  if((atList||room)&&tab.active&&['leadList','activityStamp','crmList','groupList','serviceReview','crmDetail','crmFollowup'].includes(msg.action)){
   const detail=msg.action==='crmDetail'||msg.action==='crmFollowup';
@@ -289,7 +290,7 @@ async function handle(msg,id){
 }
 async function request(body){
  const vision=body.action==='vision';
- const res=await fetch(site+'/api/staff-panel-session',{method:'POST',headers:{...(vision?{'X-TSP-Document':'1'}:body.action==='officialProfile'?{'X-TSP-Profile':'1'}:{}),'Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify(body),cache:'no-store',credentials:'include',redirect:'error',signal:AbortSignal.timeout(vision||body.action==='lineContent'?50000:['hint','learn'].includes(body.action)?24000:15000)});
+ const res=await fetch(site+'/api/staff-panel-session',{method:'POST',headers:{...(vision?{'X-TSP-Document':'1'}:body.action==='officialProfile'?{'X-TSP-Profile':'1'}:{}),'Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify(body),cache:'no-store',credentials:'include',redirect:'error',signal:AbortSignal.timeout(vision||body.action==='lineContent'?50000:body.action==='dailyWork'&&body.entries?.mode==='brief'?24000:['hint','learn'].includes(body.action)?24000:15000)});
  if(res.status===401)return {expired:true};
  if(body.action==='lineContent'){
   if(!res.ok)return {fallback:res.status===410,error:res.status===413?'原檔超過 32 MB，請至 LINE 開啟。':'LINE 未提供原檔，可能已收回或過期。'};
