@@ -297,10 +297,20 @@ function dailyScope(a:Actor){
 const stepJoin=` LEFT JOIN crm_thread_next_steps s ON s.thread_id=t.id AND s.operator_id=t.operator_id
  LEFT JOIN opportunities o ON o.id=(${dailyCase}) AND o.operator_id=t.operator_id`;
 const dueDay="date(CASE WHEN o.id IS NOT NULL THEN o.followup_at WHEN s.thread_id IS NOT NULL THEN t.followup_at ELSE coalesce(nullif(t.followup_at,''),o.followup_at) END,'+8 hours')";
-const scannedReply=`(SELECT max(unixepoch(substr(r.label_time,1,11)||printf('%02d',CAST(substr(r.label_time,12) AS INTEGER))||substr(r.label_time,instr(r.label_time,':')),'-8 hours')*1000+59999)
- FROM dialogue_replies r JOIN panel_line_sources x USING(operator_id,room_key) WHERE t.source='platform'
- AND x.operator_id=t.operator_id AND x.channel_id=t.channel_id AND x.api_user_id=t.user_id AND r.label_time GLOB '????-??-?? *:*')`;
-const pendingFilter=`t.status='open' AND t.last_customer_at>max(coalesce(t.last_reply_at,0),coalesce(${scannedReply},0))
+// Use only operator-scoped evidence for the same verified LINE room. A date without
+// a clock proves prior service, but only a later day proves a subsequent reply.
+const rosterReplies=` FROM dialogue_replies r JOIN panel_line_sources x USING(operator_id,room_key)
+ WHERE t.source='platform' AND x.operator_id=t.operator_id AND x.channel_id=t.channel_id AND x.api_user_id=t.user_id
+ AND trim(r.speaker) NOT IN ('','署名未確認')`;
+const scannedReply=`(SELECT max(unixepoch(CASE
+ WHEN r.label_time GLOB '????-??-?? *:*' THEN substr(r.label_time,1,11)||printf('%02d',CAST(substr(r.label_time,12) AS INTEGER))||substr(r.label_time,instr(r.label_time,':'))
+ WHEN trim(r.label_time) GLOB '????-??-??' THEN trim(r.label_time)||' 00:00' END,'-8 hours')*1000) ${rosterReplies})`;
+const staffSent=`(SELECT max(CAST(ROUND((julianday(m.updated_at)-2440587.5)*86400000) AS INTEGER))
+ FROM messages m JOIN line_outbox b ON b.id=m.id AND b.operator_id=m.operator_id
+ WHERE t.source='operator' AND m.operator_id=t.operator_id AND m.connection_id=t.connection_id AND b.connection_id=t.connection_id
+ AND b.recipient=t.user_id AND b.state='accepted' AND m.status='accepted' AND m.direction='out' AND m.source IN ('human','ai_approved'))`;
+const servedPreviously=`(t.last_reply_at IS NOT NULL OR ${staffSent} IS NOT NULL OR EXISTS(SELECT 1 ${rosterReplies}))`;
+const pendingFilter=`t.status='open' AND t.last_customer_at>max(coalesce(t.last_reply_at,0),coalesce(${scannedReply},0),coalesce(${staffSent},0))
  AND o.id IS NULL AND NOT EXISTS(SELECT 1 FROM crm_people cp WHERE cp.id=(${linkedPerson}) AND cp.operator_id=t.operator_id AND cp.business_id IS NOT NULL)`;
 export async function dailyRoute(env:Env,a:Actor,d:Row){
  if(!await inboxEnabled(env,a)||!d||typeof d!=='object')fail(403,'請使用已開通共用客服中心的員工帳號');
@@ -329,9 +339,10 @@ export async function dailyRoute(env:Env,a:Actor,d:Row){
   AND NOT EXISTS(SELECT 1 FROM crm_inbox_threads t WHERE t.operator_id=o.operator_id AND ${channelScope} AND (${dailyCase})=o.id)`;
  const caseRow=(r:Row)=>({id:'case:'+r.id,name:r.name,responsible:r.responsible,version:r.version,case_version:r.version,masked:false,take:false,edit:true,next_action:r.next_action,day:r.day||'',at:0});
  const caseFields="o.id,b.name,u.name responsible,o.version,o.next_action,date(o.followup_at,'+8 hours') day";
- if(['pending','today'].includes(d.mode)){
+ if(['pending','today','returning'].includes(d.mode)){
   const page=d.page??0;if(!Number.isSafeInteger(page)||page<0||page>100000)fail(400,'頁碼錯誤');
-  const condition=d.mode==='pending'?pendingFilter:`t.status<>'resolved' AND ${dueDay}=date('now','+8 hours')`;
+  const condition=d.mode==='today'?`t.status<>'resolved' AND ${dueDay}=date('now','+8 hours')`:
+   pendingFilter+' AND '+(d.mode==='returning'?servedPreviously:'NOT '+servedPreviously);
   const limit=20,offset=page*limit;
   const rows=(await stmt(env,'SELECT '+fields+base+' AND '+condition+' ORDER BY t.last_customer_at DESC,t.id LIMIT ? OFFSET ?',...params,limit+1,offset).all<Row>()).results;
   const items=rows.map(item);

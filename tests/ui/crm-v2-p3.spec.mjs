@@ -26,6 +26,7 @@ for(const [width,height] of [[1536,960],[390,844]])test('P3 shared inbox '+width
   if(width<600)await page.locator('[data-action=menu]').first().click();
   await page.locator('[data-page="daily"]').click();
   const daily=page.locator('.service-daily');await expect(daily).toContainText('今天要跟進');
+  await expect(daily.locator('summary').filter({hasText:'已接待客戶的新來訊'})).toBeVisible();
   await daily.getByRole('button',{name:/查看詢問/}).click();
   await expect(daily).toContainText('台北借址登記');
   await expect(daily.locator('details')).not.toHaveAttribute('open','');

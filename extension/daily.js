@@ -29,8 +29,11 @@ window.mountServiceDaily = function mountServiceDaily(host, request, options = {
  function list() {
   const token = ++screen;
   root.replaceChildren(); headline('今天要處理', list, '更新待辦');
-  for (const [mode, label, empty] of [['pending','新客待回覆','目前沒有待回覆的新客。'],['today','今天要跟進','今天沒有排定跟進的客戶。']]) {
-   const area = node(root,'article'); node(area,'h3',label);
+  for (const [mode, label, empty] of [['pending','新客待回覆','目前沒有待回覆的新客。'],['today','今天要跟進','今天沒有排定跟進的客戶。'],['returning','已接待客戶的新來訊','目前沒有需要核對的後續來訊。']]) {
+   const returning=mode==='returning';
+   const area=node(root,returning?'details':'article'); node(area,returning?'summary':'h3',label);
+   if(mode==='pending')node(area,'small','目前已同步的紀錄中，還找不到人工回覆。');
+   if(returning)node(area,'small','曾由客服接待，請核對最近來訊是否需要再回覆。');
    const rows = node(area,'div'), status = node(area,'small','讀取中…'); status.setAttribute('role','status');
    const more = button(area,'載入更多',()=>load()); more.hidden=true;
    let page=0;
@@ -44,7 +47,7 @@ window.mountServiceDaily = function mountServiceDaily(host, request, options = {
       const b=button(rows,'',()=>detail(r.id)); b.className='daily-row';
       const info=node(b,'span'); node(info,'strong',r.name);
       node(info,'small',[r.responsible||'待認領',r.next_action].filter(Boolean).join(' · '));
-      node(b,'span',mode==='pending'?'查看詢問 ›':'查看跟進 ›');
+      node(b,'span',mode==='today'?'查看跟進 ›':'查看詢問 ›');
      }
      page++; more.hidden=!data.more;status.textContent=rows.childElementCount?'':empty;
     }catch(e){if(live(token)){status.textContent=e.message;more.textContent='重試';more.hidden=false;}}

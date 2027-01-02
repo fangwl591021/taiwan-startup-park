@@ -202,3 +202,18 @@ test('daily home includes an existing CRM case due today without a LINE thread',
  assert.equal((await call('sales-a1',path,{id,mode:'detail'})).notes.length,1);
  assert.ok(!(await call('sales-a1',path,{mode:'today'})).items.some(r=>r.id===id));
 });
+
+test('daily separates prior service from first inquiries and reopens only on a later inbound',async t=>{
+ const {s,call,hook,event}=await fixture(t);
+ await hook([event()]);
+ const thread=s.prepare("SELECT id,last_customer_at FROM crm_inbox_threads WHERE operator_id='op-a'").get();
+ const queue=async mode=>(await call('owner-a',base+'daily',{mode})).items.map(i=>i.id);
+ assert.ok((await queue('pending')).includes(thread.id));
+ s.prepare('UPDATE crm_inbox_threads SET last_reply_at=? WHERE id=?').run(thread.last_customer_at-1000,thread.id);
+ assert.ok(!(await queue('pending')).includes(thread.id));
+ assert.ok((await queue('returning')).includes(thread.id));
+ assert.equal((await call('owner-b',base+'daily',{mode:'returning'})).items.length,0);
+ s.prepare('UPDATE crm_inbox_threads SET last_reply_at=? WHERE id=?').run(thread.last_customer_at+1000,thread.id);
+ assert.ok(!(await queue('pending')).includes(thread.id));
+ assert.ok(!(await queue('returning')).includes(thread.id));
+});

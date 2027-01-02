@@ -101,7 +101,7 @@ export class RequestAudit {
   const name=typeof d.action==='string'&&Object.hasOwn(panels,d.action)?d.action:'unknown';
   this.operation=name;
   this.target.action=panels[name]??'detail_view';
-  if(name==='dailyWork')this.target.action=['take','save-step'].includes(d.entries?.mode)?'update':['today','pending'].includes(d.entries?.mode)?'list_view':'detail_view';
+  if(name==='dailyWork')this.target.action=['take','save-step'].includes(d.entries?.mode)?'update':['today','pending','returning'].includes(d.entries?.mode)?'list_view':'detail_view';
   if(name==='crmSyncStatus'&&Number.isSafeInteger(d.entries?.run)){
    this.run=await digest(this.salt+'|backfill|'+this.actor!.id+'|'+d.entries.run);
    // The panel validates state and counts before writing its status row.
