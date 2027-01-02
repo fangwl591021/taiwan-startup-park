@@ -76,6 +76,20 @@ async function showClient(c){
  line(box,'p','案件主責人（下一步跟進） · '+(p.assigned||'待認領／指派'));
  line(box,'p','最近服務人 · '+(p.last_service||'待核對'));
  showServiceHistory(box,p.service_history);
+ for(const source of p.official_profiles||[]){
+  line(box,'h3','LINE OA 官方客戶資料');
+  line(box,'p','LINE 指派負責人 · '+(source.owner||'未指派'));
+  line(box,'p','官方標籤 · '+(source.tags.join('、')||'無'));
+  line(box,'small','來源：LINE OA Manager · '+new Date(source.synced_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}));
+  line(box,'h4','官方記事本（'+source.notes.length+'）');
+  for(const note of source.notes){
+   const card=line(box,'details',''),facts=note.purchase;
+   line(card,'summary',[note.written_at,note.author,...facts.services].filter(Boolean).join(' · ')||'記事');
+   line(card,'p',[facts.status,...facts.services,facts.months?facts.months+' 個月':''].filter(Boolean).join(' · '));
+   for(const v of facts.amounts)line(card,'p',v.label+' · NT$ '+v.amount.toLocaleString('zh-TW')+(v.included?'（已含）':''));
+   line(card,'p',note.body).style.whiteSpace='pre-wrap';
+  }
+ }
  const ownership=line(box,'a','認領、指派與交接紀錄');
  ownership.href='https://taiwan-startup-park-staff.fangwl591021.workers.dev/#crm-ownership='+encodeURIComponent(p.id);
  ownership.target='_blank';ownership.rel='noopener';
@@ -184,7 +198,7 @@ function updateSync(info){
  for(const [title,n] of [['已發現',c.found],['新增客戶',c.added],['既有客戶',c.existing],['已讀對話',c.threads],['已讀頭貼',c.avatars],['未完成',c.errors]]){
   const badge=line(box,'div','');line(badge,'small',title);line(badge,'b',String(n??0));
  }
- line(box,'small',status+' · 本輪讀取 '+c.messages+' 則訊息 · 圖片預覽 '+c.previews+' / '+c.images+' 張 · 群組 '+c.groups+' 間不建檔'+(c.errors&&c.unlocated!=null?' · 未開啟 '+c.unlocated+' 間、開啟後未完成 '+(c.errors-c.unlocated)+' 間':'')+' · 建檔失敗 '+c.failed+' 位 · 新線索 '+c.signals+' 筆'+(info.unconfirmed?' · 進度尚未回傳':''));
+ line(box,'small',status+' · 本輪讀取 '+c.messages+' 則訊息 · 圖片預覽 '+c.previews+' / '+c.images+' 張 · 群組 '+c.groups+' 間不建檔'+(c.errors&&c.unlocated!=null?' · 未開啟 '+c.unlocated+' 間、開啟後未完成 '+(c.errors-c.unlocated)+' 間':'')+' · 官方資料 '+(c.oaProfiles??0)+' 間、記事 '+(c.oaNotes??0)+' 筆、待補 '+(c.oaIncomplete??0)+' 間 · 建檔失敗 '+c.failed+' 位 · 新線索 '+c.signals+' 筆'+(info.unconfirmed?' · 進度尚未回傳':''));
 }
 async function startSync(only){
  const main=$('#sync-all'),button=$('#crm-sync'),status=$('#sync-summary');

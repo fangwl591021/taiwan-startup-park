@@ -1,3 +1,4 @@
+import {officialProfiles} from './official-profile.js';
 import {serviceRoles,serviceHistory,serviceReview} from './crm-service-roles.js';
 import {profile,personScope,forbid,teamScope} from './crm-policy.js';
 import type {Actor,Env} from './types.js';
@@ -110,7 +111,7 @@ export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|nul
  const p=await person(env,a,match[1]),action=match[2];
  if(req.method==='GET'&&!action){
   const record=await detail(env,a,p);
-  return json({...(await serviceRoles(env,a.operator_id,[record]))[0],service_history:await serviceHistory(env,a.operator_id,p.id)});
+  return json({...(await serviceRoles(env,a.operator_id,[record]))[0],service_history:await serviceHistory(env,a.operator_id,p.id),official_profiles:await canManageStaff(env,a)?await officialProfiles(env,a.operator_id,p.id):undefined});
  }
  if(a.policy&&req.method==='PATCH'&&action==='assign')forbid();
  if(a.policy&&req.method==='PATCH'&&!action){

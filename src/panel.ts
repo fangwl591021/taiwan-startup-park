@@ -1,3 +1,4 @@
+import {saveOfficial,officialProfiles} from './official-profile.js';
 import {serviceRoles,serviceHistory,serviceReview} from './crm-service-roles.js';
 import {resolvePolicy,forbid} from './crm-policy.js';
 import {activityStamp,leadList,purchases,saleDate,interactions,platformAccount} from './customer-journey.js';
@@ -22,8 +23,9 @@ export async function panelRoute(req:Request,env:Env,session=false){
  const admin=await canManageStaff(env,a);
  const upload=req.headers.get('x-tsp-document')==='1';
  if(upload&&(!session||!admin))fail(403,'僅總管理員可解析文件');
- const d=await body(req,upload?['action','room','oa','message','page','image']:['action','oa','room','query','person','answer','speaker','time','entries','displayName'],upload?2250000:16000);
+ const d=await body(req,upload?['action','room','oa','message','page','image']:['action','oa','room','query','person','answer','speaker','time','entries','displayName'],upload?2250000:session&&admin&&req.headers.get('x-tsp-profile')==='1'?12000000:16000);
  await env.auditTrail?.panel(d);
+ if(req.headers.get('x-tsp-profile')==='1'&&d.action!=='officialProfile')fail(400,'無效的官方資料操作');
  if(upload&&d.action!=='vision')fail(400,'無效的文件操作');
  if(!session&&d.action==='logout')return employeeLogout(req,env,true);
  if(op!=='tsp-primary-operator')fail(403,'無權限');
@@ -86,7 +88,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
   if(!data||!['started','running','completed','partial','stopped'].includes(data.state))fail(400,'無效同步狀態');
   const detail:Row={state:data.state,mode:data.mode==='crm'?'crm':'history'};
   if(['contacts','history'].includes(data.phase))detail.phase=data.phase;
-  for(const k of ['run','found','checked','added','existing','failed','missing','errors','unlocated','signals','signalFailures','avatars','threads','messages','groups','scanned','processed','images','previews']){
+  for(const k of ['run','found','checked','added','existing','failed','missing','errors','unlocated','signals','signalFailures','avatars','threads','messages','groups','scanned','processed','images','previews','oaProfiles','oaNotes','oaIncomplete']){
    const n=data[k]??0;
    if(!Number.isSafeInteger(n)||n<0)fail(400,'無效同步數量');
    detail[k]=n;
@@ -228,6 +230,10 @@ export async function panelRoute(req:Request,env:Env,session=false){
  const manual=await stmt(env,'SELECT person_id FROM panel_links WHERE operator_id=? AND room_key=?',op,key).first<Row>();
  const id=official?.person_id||manual?.person_id;
  if(d.action!=='lookup')env.auditTrail?.person(id);
+ if(d.action==='officialProfile'){
+  if(!session||!admin||!personal||!id||official&&manual&&official.person_id!==manual.person_id)forbid();
+  return json(await saveOfficial(env,a,d.room,id,d.entries as Row));
+ }
  if(d.action==='hint'){
   if(!session)fail(403,'請登入員工後台');
   if(limited&&(!personal||!id||official&&manual&&official.person_id!==manual.person_id||
@@ -355,7 +361,10 @@ export async function panelRoute(req:Request,env:Env,session=false){
  if(d.action!=='lookup')fail(400,'不支援的操作');
  const person=id?await stmt(env,`SELECT p.id,p.name,p.company_name,p.business_id,p.tags,p.version,u.name assigned FROM crm_people p LEFT JOIN staff_users u ON u.operator_id=p.operator_id AND u.id=p.assigned_id WHERE p.id=? AND p.status='active' AND `+s.sql,id,...s.args).first<Row>():null;
  if(session&&personal&&person)Object.assign(person,(await serviceRoles(env,op,[person]))[0]);
- if(session&&personal&&person&&d.query==='service-history')person.service_history=await serviceHistory(env,op,person.id);
+ if(session&&personal&&person&&d.query==='service-history'){
+  person.service_history=await serviceHistory(env,op,person.id);
+  if(admin)person.official_profiles=await officialProfiles(env,op,person.id);
+ }
  env.auditTrail?.person(person?.id);
  await audit(env,a,null,null,'panel_read',{room:key,person_id:person?.id||null}).run();
  if(limited)return json(person?{person:{...person,tags:'[]'},signals:[],contracts:[],cases:[],purchases:[],notes:[],admin:false}:{available:false,canCreate:false,linked:false,canLink:false});

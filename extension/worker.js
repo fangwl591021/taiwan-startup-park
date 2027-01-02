@@ -151,6 +151,40 @@ async function readPersonal(tab,uid){
   chrome.tabs.onActivated.removeListener(release);
  }
 }
+// A fresh inactive document provides a UID boundary when LINE's sidebar has no UID attribute.
+async function syncOfficial(tab,oa,room){
+ const url='https://chat.line.biz/'+oa+'/chat/'+room;
+ async function allowed(){
+  const t=await chrome.tabs.get(tab.id).catch(()=>null);
+  return t&&!t.active&&t.url===tab.url&&(await job()).id===tab.id;
+ }
+ if(!await allowed())return {stale:true};
+ const read=(id,direct)=>chrome.tabs.sendMessage(id,{action:'readOfficialProfile',room,direct},{frameId:0}).catch(()=>null);
+ const observedAt=Date.now();
+ let data=await read(tab.id,false),helper,owned=true;
+ const activated=({tabId})=>{if(helper?.id===tabId)owned=false;};
+ chrome.tabs.onActivated.addListener(activated);
+ try{
+  if(!data&&await allowed()){
+   helper=await chrome.tabs.create({windowId:tab.windowId,active:false,url});
+   const end=Date.now()+16000;
+   while(owned&&Date.now()<end&&await allowed()){
+    const t=await chrome.tabs.get(helper.id);
+    if(t.active||t.url&&t.url!==url)break;
+    if(t.status==='complete'&&t.url===url){data=await read(helper.id,true);break;}
+    await new Promise(resolve=>setTimeout(resolve,180));
+   }
+   const t=await chrome.tabs.get(helper.id).catch(()=>null);
+   if(!owned||!t||t.active||t.url!==url)return {stale:true};
+  }
+  if(data?.uid!==room||!await allowed())return {incomplete:true};
+  return request({action:'officialProfile',oa,room,entries:{...data,observedAt}});
+ }finally{
+  const t=helper&&await chrome.tabs.get(helper.id).catch(()=>null);
+  if(owned&&t&&!t.active&&t.url===url)await chrome.tabs.remove(t.id).catch(()=>{});
+  chrome.tabs.onActivated.removeListener(activated);
+ }
+}
 async function handle(msg,id){
  const tab=await chrome.tabs.get(id),m=tab.url?.match(/^https:\/\/chat\.line\.biz\/(U49da51a4939ff030504d002cd688dd0b)\/chat\/([UCR][a-f0-9]{32})(?:[/?#]|$)/);
  const room=m?.[2]||'';
@@ -209,6 +243,7 @@ async function handle(msg,id){
  if(room&&msg.action==='documents'&&transcripts.has(msg.room))return request({action:'documents',room:msg.room,oa:m[1]});
  if(atList&&msg.room===''&&['rooms','select'].includes(msg.action))return chrome.tabs.sendMessage(id,{action:msg.action,room,mode:msg.mode,key:msg.key,offset:msg.offset},{frameId:0});
  if((!room&&!(atList&&msg.action==='registerListed'))||room!==msg.room)return {stale:true};
+ if(msg.action==='officialProfile'&&/^U[a-f0-9]{32}$/.test(room)&&room!==m[1])return syncOfficial(tab,m[1],room);
  if(msg.action==='hint'||msg.action==='learn'){
   const background=(await job()).id===id;
   if(background?(tab.active||msg.action!=='learn'||msg.target!==room):!tab.active)return {stale:true};
@@ -253,7 +288,7 @@ async function handle(msg,id){
 }
 async function request(body){
  const vision=body.action==='vision';
- const res=await fetch(site+'/api/staff-panel-session',{method:'POST',headers:{...(vision?{'X-TSP-Document':'1'}:{}),'Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify(body),cache:'no-store',credentials:'include',redirect:'error',signal:AbortSignal.timeout(vision||body.action==='lineContent'?50000:['hint','learn'].includes(body.action)?24000:15000)});
+ const res=await fetch(site+'/api/staff-panel-session',{method:'POST',headers:{...(vision?{'X-TSP-Document':'1'}:body.action==='officialProfile'?{'X-TSP-Profile':'1'}:{}),'Content-Type':'application/json','X-Requested-With':'tsp-panel'},body:JSON.stringify(body),cache:'no-store',credentials:'include',redirect:'error',signal:AbortSignal.timeout(vision||body.action==='lineContent'?50000:['hint','learn'].includes(body.action)?24000:15000)});
  if(res.status===401)return {expired:true};
  if(body.action==='lineContent'){
   if(!res.ok)return {fallback:res.status===410,error:res.status===413?'原檔超過 32 MB，請至 LINE 開啟。':'LINE 未提供原檔，可能已收回或過期。'};

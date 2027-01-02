@@ -353,10 +353,11 @@ async function batchRun(){
  batch=true;stopBatch=false;visited.clear();errors.clear();directory.clear();
  threadSizes.clear();avatarRooms.clear();photoCounts.clear();photoTotal=photoReady=0;
  let reason='',phase='contacts',added=0,existing=0,missing=0,interrupted=false;
+ const oaCompleted=new Set(),oaMissed=new Set();let oaNotes=0;
  const registered=new Set(),failed=new Set(),processed=new Set(),groups=new Set(),unlocated=new Set();
  function progress(state,flush=false){
   if(!runner||disposed)return;
-  const counts={state,phase,found:directory.size,checked:registered.size,added,existing,failed:failed.size,missing,
+  const counts={state,phase,oaProfiles:oaCompleted.size,oaNotes,oaIncomplete:oaMissed.size,found:directory.size,checked:registered.size,added,existing,failed:failed.size,missing,
    errors:errors.size,unlocated:unlocated.size,signals:signalCount,signalFailures,processed:processed.size,groups:groups.size,
    threads:threadSizes.size,messages:messageTotal,avatars:avatarRooms.size,images:photoTotal,previews:photoReady,scanned:visited.size};
   return send({action:'report',progress:counts,flush}).catch(()=>null);
@@ -416,6 +417,12 @@ async function batchRun(){
       }
      }
      if(rev!==generation||target!==room||stopBatch){errors.add(entry.key);continue;}
+     if(target.startsWith('U')&&registered.has(target)&&!oaCompleted.has(target)){
+      const r=await send({action:'officialProfile',room:target}).catch(()=>null);
+      if(r?.expired)throw Error('工作階段已失效');
+      if(r?.ok){oaCompleted.add(target);oaMissed.delete(target);oaNotes+=r.notes||0;}
+      else oaMissed.add(target);
+     }
      if(contacts){
       if(processed.has(target))continue;
       let data;
@@ -461,13 +468,13 @@ async function batchRun(){
   clearInterval(heartbeat);
   if(disposed)return;
   batch=false;cancelled=false;
-  const incomplete=!directory.size||failed.size||errors.size||signalFailures;
+  const incomplete=!directory.size||failed.size||errors.size||signalFailures||oaMissed.size;
   const state=stopBatch||interrupted?'stopped':incomplete?'partial':'completed';
   await progress(state,true);
   const end=stopBatch?'已停止':reason||(crmOnly?'CRM 同步結束':limit?'增量更新結束':'本輪結束');
   tell(end+(crmOnly?' · 清單 '+directory.size+' 間':' · 已掃描 '+visited.size+' / '+directory.size+' 間 · 略過分析 '+unchanged)+
    ' · 未完成 '+errors.size+'（未開啟 '+unlocated.size+'） · CRM 新增 '+added+'、已有 '+existing+'、待補名稱 '+missing+'、失敗 '+failed.size+
-   ' · 已讀對話 '+threadSizes.size+' 間、頭貼 '+avatarRooms.size+' 間 · 新線索 '+signalCount+'、線索未完成 '+signalFailures+historySummary());
+   ' · 官方資料 '+oaCompleted.size+' 間、記事 '+oaNotes+' 筆、待補 '+oaMissed.size+' 間 · 已讀對話 '+threadSizes.size+' 間、頭貼 '+avatarRooms.size+' 間 · 新線索 '+signalCount+'、線索未完成 '+signalFailures+historySummary());
  }
 }
 let runner=false,remoteRunning=false,remoteCRM=false,startedRunner=false,lastReport='',polling=false,reportRun=0,reportSeq=0;

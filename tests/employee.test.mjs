@@ -613,6 +613,27 @@ test('verified acquisition, replies, sales, purchases and person-only notes shar
  await get('create',{displayName:'測試甲'});
  assert.equal((await get('lineThread',{entries:{ids:[mid]}})).linked,true);
  const {person}=await get('lookup');
+ const raw='簽約客戶 甲測試 0912345678\n12個月 借址登記\n合計$22,925元（含租金$13,125元＋公司代辦$9,800元）\n郵件通知費1年525元（已含）';
+ const snapshot={uid:room,tags:['代辦','方案甲'],owner:'OA專員乙',observedAt:Date.now()-10000,total:1,
+  notes:[{source_id:'note-1',body:raw,author:'測試作者',written_at:'2026/12/31 9:20'}]};
+ const sync=entries=>get('officialProfile',{entries});
+ await sync(snapshot);await sync(snapshot);
+ const privateProfile=async()=>(await get('lookup',{query:'service-history'})).person.official_profiles[0];
+ let profile=await privateProfile();
+ assert.deepEqual(profile.tags,['代辦','方案甲']);assert.equal(profile.owner,'OA專員乙');
+ assert.equal(profile.notes.length,1);assert.equal(profile.notes[0].body,raw);
+ assert.deepEqual(profile.notes[0].purchase.amounts.map(v=>[v.amount,v.included]),[[22925,false],[13125,false],[9800,false],[525,true]]);
+ assert.equal(profile.notes[0].purchase.months,12);assert.equal(profile.notes[0].purchase.status,'已記載簽約');
+ assert.notEqual((await get('lookup')).person.assigned,profile.owner);
+ assert.deepEqual(profile.notes[0].purchase.services,['借址登記','公司代辦','郵件通知']);
+ await sync({...snapshot,observedAt:snapshot.observedAt+1,notes:[{...snapshot.notes[0],body:'待簽約 · 辦公室租賃\n翻譯費 NT$ 200元'}]});
+ assert.equal((await post('officialProfile',{entries:snapshot})).status,409);
+ assert.equal((await post('officialProfile',{entries:{...snapshot,uid:who}})).status,400);
+ assert.equal((await post('officialProfile',{room:'C'+'1'.repeat(32),entries:snapshot})).status,403);
+ assert.equal((await post('officialProfile',{entries:{...snapshot,total:2}})).status,400);
+ profile=await privateProfile();assert.equal(profile.notes.length,1);assert.equal(profile.notes[0].purchase.status,'待核對');assert.equal(profile.notes[0].purchase.amounts[0].amount,200);
+ assert.equal(db.sqlite.prepare('SELECT count(*) n FROM dialogue_cases').get().n,0);
+ assert.equal(db.sqlite.prepare("SELECT count(*) n FROM activity_events WHERE detail LIKE '%0912345678%'").get().n,0);
  const note={person:person.id,query:'下午確認報價',entries:crypto.randomUUID()};
  await get('crmFollowup',note);await get('crmFollowup',note);
  assert.equal((await post('crmFollowup',{...note,person:'else'})).status,403);

@@ -65,6 +65,7 @@ const server=http.createServer(async(req,res)=>{
    {joined:1798789000000,messages:0}];
   return res.end(JSON.stringify({counts:{all:2,waiting:1,reply:1,followup:0,billing:0,silent:1,won:1},items:d.query==='all'?items:items.slice(0,1)}));
  }
+ if(d.action==='officialProfile')return res.end(JSON.stringify({ok:true,notes:d.entries.notes.length}));
  if(d.action==='serviceReview')return res.end(JSON.stringify({items:[{label:'首接甲',rooms:1,replies:2}],unknown:{rooms:1,replies:1},customers:[{name:'公司甲',replies:1}]}));
  if(d.action==='crmFollowup')return res.end(JSON.stringify({ok:true,created_at:'2027-01-01T09:30:00.000Z',actor:'測試人員'}));
  if(d.action==='overview'){
@@ -117,6 +118,7 @@ try{
  await ctx.route(/^https:\/\/(media\.nownews\.com|stickershop\.line-scdn\.net)\//,route=>route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4AWNgAAAAAgABc3UBGAAAAABJRU5ErkJggg==','base64')}));
  const page=ctx.pages()[0];
  const errors=[];
+ page.on('console',m=>{if(/Blocked autofocusing/i.test(m.text()))errors.push(m.text());});
  page.on('pageerror',e=>errors.push(e.message));
  firstPage=initial; backgroundHTML=initial;await page.goto(local+'/'+oa+'/chat/'+a);
  await page.waitForTimeout(900);
@@ -131,6 +133,7 @@ try{
  expect(await page.evaluate(()=>document.body.clientWidth)).toBe(before);
  await expect(el('[name=password]')).toHaveCount(0);
  await expect(el('#signatures')).toContainText('測試客服');
+ await expect(el('[autofocus]')).toHaveCount(0);
  await expect(el('#sync-all')).toBeVisible();
  await expect(el('#batch-progress')).toContainText('同步全部聊天室');
  await expect(el('#dialogues')).not.toContainText('0912345678');
@@ -364,7 +367,7 @@ try{
  await expect(el('#customer')).toContainText('公司甲');
  await expect(el('#signatures')).not.toContainText('測試客服');
  expect(ctx.pages().length).toBe(1);
- expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn','signals','crmList','groupList','rememberGroup','insights','overview','campaigns','audience','lineThread','linePreview','lineContent','leadList','activityStamp','crmFollowup','serviceReview'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
+ expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn','signals','crmList','groupList','rememberGroup','insights','overview','campaigns','audience','lineThread','linePreview','lineContent','leadList','activityStamp','crmFollowup','serviceReview','officialProfile'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
  expect(ctx.pages().length).toBe(1);
  await el('#close').click();
  await expect.poll(()=>!!frame()).toBe(false);
@@ -375,8 +378,11 @@ try{
   const list=document.createElement('div');list.style.cssText='overflow-y:auto;height:110px;width:330px';
   const chat=document.createElement('div');chat.className='chatroom';
   document.body.append(list,chat);
+  const profile=document.createElement('aside');document.body.append(profile);
   function show(i){
    const id=ids[i];
+   profile.dataset.userId=id;
+   profile.innerHTML='<div><span class="badge">代辦</span></div><p><span>負責人員</span> 測試專員</p><h3>記事本 1/1000</h3><article><p>測試專用記事，已簽約，借址登記，合計$1,200元</p><small>2026/12/31 9:20 測試作者</small></article>';
    history.pushState({},'','/'+oa+'/chat/'+id);
    chat.innerHTML='<div class="chat-body" data-id="'+i+'00" data-sender-role="customer"><div class="chat-item">0:38</div></div><div class="chat-body" data-id="'+i+'01" data-sender-role="customer"><div class="chat-item">登記申請 '+i+'</div></div><div class="chat chat-reverse"><div class="chat-content"><div class="chat-header"><span>測試客服</span></div><div class="chat-body" data-id="'+i+'02"><div class="chat-item">回覆 '+i+'</div></div></div></div>';
    if(i===1){
@@ -692,7 +698,9 @@ try{
  await expect(el('#timeline')).toContainText('https://example.test/API-unique');
  await expect(el('#timeline')).toContainText('訊息已收回');
  await expect(el('#timeline img[alt="LINE 預覽"]')).toHaveCount(2);
+ await el('#timeline img[alt="連結圖片"]').scrollIntoViewIfNeeded();
  await expect(el('#timeline img[alt="連結圖片"]')).toHaveJSProperty('naturalWidth',1);
+ await el('#timeline img[alt="貼圖"]').last().scrollIntoViewIfNeeded();
  await expect(el('#timeline img[alt="貼圖"]').last()).toHaveJSProperty('naturalWidth',1);
  await expect(el('#timeline')).toContainText('測試原文 <b>測試</b>');
  await expect(el('#timeline .bubble b')).toHaveCount(0);
@@ -763,6 +771,10 @@ try{
  expect(syncMetrics[0].state).toBe('started');
  expect(syncMetrics.some(v=>v.mode==='history'&&v.state==='running')).toBe(true);
  expect(syncMetrics.at(-1).mode).toBe('crm');
+ expect(syncMetrics.at(-1).oaProfiles).toBe(2);
+ expect(syncMetrics.at(-1).oaNotes).toBe(2);
+ expect(syncMetrics.at(-1).oaIncomplete).toBe(0);
+ expect(JSON.stringify([...learned,...hints])).not.toContain('測試專用記事');
  expect(syncMetrics.at(-1).avatars).toBe(1);
  expect(syncMetrics.at(-1).images).toBe(1);
  expect(syncMetrics.at(-1).previews).toBe(1);
@@ -793,7 +805,9 @@ try{
   list.style.cssText='overflow-y:auto;height:170px;width:330px';
   chat.className='chatroom';document.body.append(list,chat);
   const pad=document.createElement('div');pad.style.height='530px';list.append(pad);
+  const profile=document.createElement('aside');document.body.append(profile);
   const show=i=>{
+   profile.dataset.userId=ids[i];profile.innerHTML='<span class="badge">代辦</span><p><span>負責人員</span> 未指派</p><h3>記事本 0/1000</h3>';
    history.pushState({},'','/'+oa+'/chat/'+ids[i]);
    chat.innerHTML='<div class="chat-body" data-id="r'+i+'" data-sender-role="customer"><div class="chat-item">詢問 '+i+'</div></div>';
   };
