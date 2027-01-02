@@ -11,6 +11,10 @@ for(const [width,height] of [[1536,960],[390,844]])test('P3 shared inbox '+width
  INSERT INTO line_connections(id,operator_id,provider_id,channel_id,destination,enabled) VALUES('la','op-a','provider','channel','dest',1);
  INSERT INTO staff_users VALUES('desk','op-a','接待測試','operator_sales',1);
  INSERT INTO crm_staff_role_grants VALUES('op-a','desk',1,'desk',NULL,'owner-a','2026-01-01');`);
+ s.exec(`INSERT INTO crm_people(id,operator_id,name,source,created_at,updated_at) VALUES('clue','op-a','跟進測試客戶','line','2027-01-01','2027-01-01');
+ INSERT INTO panel_links VALUES('op-a','test-room','clue','owner-a','2027-01-01');
+ INSERT INTO crm_panel_uids VALUES('op-a','test-room','U49da51a4939ff030504d002cd688dd0b','Ubbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+ INSERT INTO crm_line_signals VALUES('op-a','clue','test-room','followup','客戶已傳附件','h','','2027-01-01');`);
  const raw=JSON.stringify({destination:'dest',events:[{type:'message',webhookEventId:'e1',timestamp:Date.now(),source:{type:'user',userId:'U'+'a'.repeat(32)},message:{type:'text',id:'12345678901234',text:'您好，請問台北借址登記的方案？'}}]});
  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode('fixture'),{name:'HMAC',hash:'SHA-256'},false,['sign']);
  const sign=Buffer.from(await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(raw))).toString('base64');
@@ -27,6 +31,12 @@ for(const [width,height] of [[1536,960],[390,844]])test('P3 shared inbox '+width
   await page.locator('[data-page="daily"]').click();
   const daily=page.locator('.service-daily');await expect(daily).toContainText('今天要跟進');
   await expect(daily.locator('summary').filter({hasText:'已接待客戶的新來訊'})).toBeVisible();
+  const unplanned=daily.locator('article').filter({has:page.getByRole('heading',{name:'待安排跟進'})});
+  const due=daily.locator('article').filter({has:page.getByRole('heading',{name:'今天要跟進'})});
+  await expect(unplanned).toContainText('待安排跟進 · 1 位');await expect(unplanned).toContainText('客戶已傳附件');await expect(unplanned).toContainText('主責人');
+  await unplanned.getByLabel('跟進日期').fill(new Date(Date.now()+8*3600000).toISOString().slice(0,10));
+  await unplanned.getByRole('button',{name:'排定跟進'}).click();
+  await expect(due).toContainText('跟進測試客戶');await expect(unplanned).not.toContainText('跟進測試客戶');
   await daily.getByRole('button',{name:/查看詢問/}).click();
   await expect(daily).toContainText('台北借址登記');
   await expect(daily.locator('details')).not.toHaveAttribute('open','');

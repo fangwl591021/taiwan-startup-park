@@ -7,3 +7,5 @@
 @media(max-width:520px){.service-daily article{padding:14px}.service-daily .daily-row{align-items:flex-start}}
 
 body:not(.full):has(#current-task:not([hidden])) main{display:flex;flex-direction:column}body:not(.full) #current-task{order:-1}
+
+.service-daily .daily-schedule{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:0 0 12px}.service-daily .daily-schedule label{margin:0;font-size:.9em}.service-daily .daily-schedule button{height:38px}

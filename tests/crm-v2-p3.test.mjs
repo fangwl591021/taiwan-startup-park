@@ -217,3 +217,40 @@ test('daily separates prior service from first inquiries and reopens only on a l
  assert.ok(!(await queue('pending')).includes(thread.id));
  assert.ok(!(await queue('returning')).includes(thread.id));
 });
+
+test('follow-up clues are one row per person with and without a linked thread, scoped and scheduled once',async t=>{
+ const {s,call,hook,event}=await fixture(t);
+ const path=base+'daily',uid='U'+'a'.repeat(32),today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+ const queue=async(who,mode)=>(await call(who,path,{mode})).items;
+ for(const [k,suffix] of [['one','a'],['two','b'],['stop','c']]){
+  s.prepare("INSERT INTO crm_people(id,operator_id,name,source,created_at,updated_at) VALUES(?,'op-a',?,'line','2027-01-01','2027-01-01')").run(k,k);
+  s.prepare("INSERT INTO panel_links VALUES('op-a',?,?,'owner-a','2027-01-01')").run(k,k);
+  s.prepare("INSERT INTO crm_panel_uids VALUES('op-a',?,'U49da51a4939ff030504d002cd688dd0b',?)").run(k,'U'+suffix.repeat(32));
+  for(const reason of (k==='stop'?['客戶已傳附件','拒絕聯絡']:['待核對成交','客戶已傳附件']))
+   s.prepare("INSERT INTO crm_line_signals VALUES('op-a',?,?,'followup',?,'hash','','2027-01-01')").run(k,k,reason);
+ }
+ await hook([event(1,Date.now(),uid)]);
+ s.prepare("INSERT OR IGNORE INTO line_contacts(id,operator_id,connection_id,user_id,created_at) VALUES('test-contact','op-a','la',?,'2027-01-01')").run(uid);
+ s.prepare("UPDATE crm_line_links SET person_id='one' WHERE operator_id='op-a' AND line_contact_id=(SELECT id FROM line_contacts WHERE operator_id='op-a' AND user_id=?)").run(uid);
+ const q=await queue('sales-a1','unscheduled');assert.equal(q.length,2);
+ assert.ok(q.every(r=>r.take&&r.masked&&r.reasons.length===2&&r.next_action.includes('核對')));
+ assert.deepEqual(await queue('owner-b','unscheduled'),[]);
+ const person=q.find(r=>r.id==='person:two'),thread=q.find(r=>!r.id.startsWith('person:'));
+ assert.ok(thread);assert.ok(person);
+ for(const row of [person,thread]){
+  const claim={mode:'take',id:row.id,fields:{version:row.version,request_key:requestKey()}};
+  await call('sales-a1',path,claim);await call('sales-a1',path,claim);
+  assert.ok(!(await queue('sales-a2','unscheduled')).some(r=>r.id===row.id));
+  const {item}=await call('sales-a1',path,{mode:'detail',id:row.id});
+  const save={mode:'save-step',id:row.id,fields:{request_key:requestKey(),version:item.version,case_version:item.case_version,next_action:'核對成交',followup_at:today,body:'安排跟進'}};
+  await call('sales-a1',path,save);await call('sales-a1',path,save);
+  assert.equal((await queue('sales-a1','today')).filter(r=>r.id===row.id).length,1);
+  assert.ok(!(await queue('owner-a','unscheduled')).some(r=>r.id===row.id));
+  const current=await call('sales-a1',path,{mode:'detail',id:row.id});
+  assert.equal(current.item.day,today);assert.equal(current.notes.length,1);
+  await call('sales-a1',path,{...save,fields:{...save.fields,version:current.item.version,request_key:requestKey(),followup_at:'2099-01-01'}});
+  assert.ok(!(await queue('sales-a1','today')).some(r=>r.id===row.id));
+  assert.ok(!(await queue('sales-a1','unscheduled')).some(r=>r.id===row.id));
+ }
+ assert.equal(s.prepare('SELECT count(*) n FROM crm_inbox_outbox').get().n,0);
+});
