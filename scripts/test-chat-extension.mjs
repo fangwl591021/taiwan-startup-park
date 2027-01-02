@@ -179,7 +179,6 @@ try{
  await expect(el('#expand')).toHaveText('縮小');
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(view.width);
  await expect(el('#daily')).toContainText('新客待回覆');
- await expect(el('#daily')).toContainText('待安排跟進');
  await el('#daily .daily-row').first().click();
  await expect(el('#daily')).toContainText('借址年費？');
  await expect(el('#daily details')).not.toHaveAttribute('open','');

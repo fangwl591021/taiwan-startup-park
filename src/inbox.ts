@@ -1,4 +1,4 @@
-import {personScope,pool} from './crm-policy.js';
+import {pool} from './crm-policy.js';
 import {reassign} from './crm-governance.js';
 import type {Actor,Env,Statement} from './types.js';
 import {stmt,fail,uid,now,digest,audit} from './shared.js';
@@ -168,7 +168,7 @@ async function mutate(req:Request,env:Env,a:Actor,t:Row,action:string,daily=fals
   }
   commands.push(stmt(env,'INSERT INTO crm_thread_next_steps VALUES(?,?,?) ON CONFLICT(operator_id,thread_id) DO UPDATE SET next_action=excluded.next_action',op,t.id,next),
    stmt(env,'INSERT INTO crm_thread_notes VALUES(?,?,?,?,?,?)',id,op,t.id,a.id,note,now()));
-  if(t.person_id)commands.push(stmt(env,'DELETE FROM crm_person_followups WHERE operator_id=? AND person_id=?',op,t.person_id),stmt(env,"INSERT INTO activity_events(id,operator_id,actor_id,action,detail,created_at) VALUES(?,?,?,'crm_followup',?,?)",uid(),op,a.id,JSON.stringify({person_id:t.person_id,note,next_action:next,followup_at:when}),now()));
+  if(t.person_id)commands.push(stmt(env,"INSERT INTO activity_events(id,operator_id,actor_id,action,detail,created_at) VALUES(?,?,?,'crm_followup',?,?)",uid(),op,a.id,JSON.stringify({person_id:t.person_id,note,next_action:next,followup_at:when}),now()));
  }else if(action==='assign'){
   if(!['owner','desk','lead'].includes(job||'')||t.owner_id&&job==='desk')fail(403,'無分派權限');
   const next=await target(env,a,t,d.owner_id);
@@ -312,22 +312,6 @@ const staffSent=`(SELECT max(CAST(ROUND((julianday(m.updated_at)-2440587.5)*8640
 const servedPreviously=`(t.last_reply_at IS NOT NULL OR ${staffSent} IS NOT NULL OR EXISTS(SELECT 1 ${rosterReplies}))`;
 const pendingFilter=`t.status='open' AND t.last_customer_at>max(coalesce(t.last_reply_at,0),coalesce(${scannedReply},0),coalesce(${staffSent},0))
  AND o.id IS NULL AND NOT EXISTS(SELECT 1 FROM crm_people cp WHERE cp.id=(${linkedPerson}) AND cp.operator_id=t.operator_id AND cp.business_id IS NOT NULL)`;
-const followupSteps:Record<string,string>={
- '待核對成交':'核對簽約或收款紀錄','要求回電':'確認回電需求及方便聯絡的時段',
- '客戶已傳附件':'檢查附件並確認是否需要補件','客戶已提供文件':'核對文件是否齊全',
- '已報價':'確認客戶收到報價及有無疑問','暫緩決定':'核對暫緩原因與合適的聯絡時間',
- '已有客戶來訊':'核對最近來訊及待處理事項'
-};
-const signalReasons=`SELECT v.operator_id,v.person_id,group_concat(DISTINCT v.value) reasons
- FROM crm_line_signals v JOIN panel_links l USING(operator_id,room_key,person_id)
- JOIN crm_panel_uids u USING(operator_id,room_key) WHERE v.operator_id=? AND u.oa='U49da51a4939ff030504d002cd688dd0b' AND v.kind='followup'
- AND v.value IN (${Object.keys(followupSteps).map(k=>"'"+k+"'").join(',')}) AND NOT EXISTS(
- SELECT 1 FROM crm_line_signals stop WHERE stop.operator_id=v.operator_id AND stop.person_id=v.person_id
- AND stop.kind='followup' AND stop.value='拒絕聯絡') GROUP BY v.operator_id,v.person_id`;
-function suggestStep(reasons:string){
- const labels=reasons.split(',');
- return Object.keys(followupSteps).filter(k=>labels.includes(k)).map(k=>followupSteps[k])[0]||'核對客戶需求';
-}
 export async function dailyRoute(env:Env,a:Actor,d:Row){
  if(!await inboxEnabled(env,a)||!d||typeof d!=='object')fail(403,'請使用已開通共用客服中心的員工帳號');
  const job=inboxJob(a),access=dailyScope(a),base=` FROM crm_inbox_threads t ${stepJoin} WHERE ${access.sql} AND ${actorGuard}`;
@@ -355,109 +339,17 @@ export async function dailyRoute(env:Env,a:Actor,d:Row){
   AND NOT EXISTS(SELECT 1 FROM crm_inbox_threads t WHERE t.operator_id=o.operator_id AND ${channelScope} AND (${dailyCase})=o.id)`;
  const caseRow=(r:Row)=>({id:'case:'+r.id,name:r.name,responsible:r.responsible,version:r.version,case_version:r.version,masked:false,take:false,edit:true,next_action:r.next_action,day:r.day||'',at:0});
  const caseFields="o.id,b.name,u.name responsible,o.version,o.next_action,date(o.followup_at,'+8 hours') day";
- const personAccess=personScope(a);
- const allowed=job==='sales'?'('+personAccess.sql+' OR (p.operator_id=? AND '+pool+'))':personAccess.sql;
- const personArgs=[...personAccess.args,...(job==='sales'?[a.operator_id]:[])];
- // Pick one actionable thread or case per CRM identity. A dated record takes
- // priority even when it belongs to another employee and cannot be disclosed.
- const planCte=`WITH signals AS (${signalReasons}),
- thread_links AS MATERIALIZED (SELECT t.id,t.operator_id,(${linkedPerson}) pid,${dueDay} day,t.status,t.last_customer_at,
- CASE WHEN ${access.sql} THEN 1 ELSE 0 END visible FROM crm_inbox_threads t ${stepJoin}
- WHERE t.operator_id=? AND ${channelScope}),
- case_links AS (SELECT r.person_id pid,o.id,o.owner_id,date(o.followup_at,'+8 hours') day,o.updated_at,
- CASE WHEN ${caseAccess} THEN 1 ELSE 0 END visible FROM crm_case_requests r JOIN opportunities o
- ON o.operator_id=r.operator_id AND o.id=r.opportunity_id WHERE r.operator_id=? AND o.stage NOT IN ('won','lost')),
- targets AS (SELECT p.id pid,p.name,p.version,p.assigned_id,p.business_id,p.contact_id,u.name responsible,
- signals.reasons,plan.followup_day,plan.next_action,
- (SELECT tl.id FROM thread_links tl WHERE tl.pid=p.id AND tl.status<>'resolved'
- ORDER BY tl.last_customer_at DESC,tl.id LIMIT 1) thread_id,
- (SELECT cl.id FROM case_links cl WHERE cl.pid=p.id ORDER BY cl.updated_at DESC,cl.id LIMIT 1) case_id
- FROM signals JOIN crm_people p ON p.operator_id=signals.operator_id AND p.id=signals.person_id
- LEFT JOIN crm_person_followups plan ON plan.operator_id=p.operator_id AND plan.person_id=p.id
- LEFT JOIN staff_users u ON u.operator_id=p.operator_id AND u.id=p.assigned_id
- WHERE p.status='active' AND ${actorGuard}
- AND NOT EXISTS(SELECT 1 FROM thread_links tl WHERE tl.pid=p.id AND tl.status<>'resolved' AND tl.day IS NOT NULL)
- AND NOT EXISTS(SELECT 1 FROM case_links cl WHERE cl.pid=p.id AND cl.day IS NOT NULL)
- AND ((${allowed}) OR EXISTS(SELECT 1 FROM thread_links tl WHERE tl.pid=p.id AND tl.visible=1)
- OR EXISTS(SELECT 1 FROM case_links cl WHERE cl.pid=p.id AND cl.visible=1)))`;
- const planArgs=[a.operator_id,...access.args,a.operator_id,...caseArgs,a.operator_id,...actorArgs(a),...personArgs];
- const visibleTarget=`(z.thread_id IS NULL OR EXISTS(SELECT 1 FROM thread_links tl WHERE tl.id=z.thread_id AND tl.visible=1))
- AND (z.case_id IS NULL OR z.thread_id IS NOT NULL OR EXISTS(SELECT 1 FROM case_links cl WHERE cl.id=z.case_id AND cl.visible=1))`;
- const personItem=(r:Row)=>{
-  const masked=job==='desk'||!r.assigned_id&&job!=='owner';
-  return {id:'person:'+r.pid,name:masked?String(r.name).slice(0,1)+'＊＊':r.name,version:r.version,
-   masked,take:job==='sales'&&!r.assigned_id&&!r.business_id&&!r.contact_id,
-   edit:!masked&&(r.assigned_id===a.id||job==='owner'||job==='lead'),responsible:r.responsible||'',
-   reasons:r.reasons.split(','),next_action:r.next_action||suggestStep(r.reasons),day:r.followup_day||''};
- };
- const personOnly="((z.thread_id IS NULL AND z.case_id IS NULL) OR nullif(z.followup_day,'') IS NOT NULL)";
- if(d.mode==='unscheduled'){
-  const page=d.page??0;if(!Number.isSafeInteger(page)||page<0||page>100000)fail(400,'頁碼錯誤');
-  const rows=(await stmt(env,planCte+` SELECT z.*,count(*) OVER() total FROM targets z WHERE ${visibleTarget}
-   AND nullif(z.followup_day,'') IS NULL ORDER BY z.name,z.pid LIMIT 21 OFFSET ?`,...planArgs,page*20).all<Row>()).results;
-  const visible=rows.slice(0,20);
-  const threadIds=visible.map(r=>r.thread_id).filter(Boolean),caseIds=visible.filter(r=>!r.thread_id&&r.case_id).map(r=>r.case_id);
-  const marks=(ids:string[])=>ids.map(()=>'?').join(',');
-  const threads=threadIds.length?(await stmt(env,'SELECT '+fields+base+' AND t.id IN ('+marks(threadIds)+')',...params,...threadIds).all<Row>()).results:[];
-  const cases=caseIds.length?(await stmt(env,'SELECT '+caseFields+separateCases+' AND o.id IN ('+marks(caseIds)+')',a.operator_id,...caseArgs,...actorArgs(a),...caseIds).all<Row>()).results:[];
-  const tasks=new Map<string,Row>([...threads.map(item),...cases.map(caseRow)].map(r=>[r.id,r]));
-  const items=[];
-  for(const r of visible){
-   const task=r.thread_id?tasks.get(r.thread_id):r.case_id?tasks.get('case:'+r.case_id):personItem(r);
-   if(task&&!task.day)items.push({...task,reasons:r.reasons.split(','),next_action:task.next_action||suggestStep(r.reasons)});
-  }
-  return json({items,total:rows[0]?.total||0,more:rows.length>20,manager:job==='owner'||job==='lead'});
- }
- if(typeof d.id==='string'&&/^person:[\w-]{1,120}$/.test(d.id)){
-  const id=d.id.slice(7);
-  const lookup=planCte+' SELECT z.* FROM targets z WHERE z.pid=? AND '+visibleTarget+' AND '+personOnly;
-  const args=[...planArgs,id],r=await stmt(env,lookup,...args).first<Row>();
-  if(!r)fail(409,'待辦或歸屬已異動，請更新');
-  const summary=personItem(r);
-  env.auditTrail?.person(id);
-  if(d.mode==='detail'){
-   const notes=summary.masked?[]:(await stmt(env,`SELECT e.created_at,u.name actor,json_extract(e.detail,'$.note') body FROM activity_events e JOIN staff_users u
-    ON u.operator_id=e.operator_id AND u.id=e.actor_id WHERE e.operator_id=? AND e.action='crm_followup'
-    AND json_extract(e.detail,'$.person_id')=? ORDER BY e.created_at DESC,e.id DESC LIMIT 30`,a.operator_id,id).all()).results;
-   return json({item:summary,question:'',notes,tags:[],person_id:summary.masked?null:id});
-  }
-  const f=d.fields;if(!f||!['take','save-step'].includes(d.mode))fail(400,'無效操作');
-  if(typeof f.request_key!=='string'||!/^[a-f0-9-]{36}$/.test(f.request_key))fail(400,'請求識別無效');
-  const v=version(f.version),eid=await digest([a.operator_id,a.id,d.id,f.request_key].join('|'));
-  const note=d.mode==='take'?'認領跟進線索':text(f.body,'跟進紀錄',1000);
-  const day=d.mode==='take'?'':followDay(f.followup_at),next=d.mode==='take'?'':text(f.next_action,'下一步',500,true);
-  const detail=JSON.stringify({person_id:id,note,followup_at:day,next_action:next,mode:d.mode});
-  const prior=await stmt(env,'SELECT detail FROM activity_events WHERE operator_id=? AND id=?',a.operator_id,eid).first<Row>();
-  if(prior){if(prior.detail!==detail)fail(409,'識別碼已使用');return json({ok:true});}
-  if(d.mode==='take'?!summary.take:!summary.edit)fail(403,'請核對案件歸屬');
-  const at=now(),commands=[stmt(env,`INSERT INTO activity_events(id,operator_id,actor_id,action,detail,created_at)
-   SELECT ?,?,?,?, ?,? WHERE EXISTS(SELECT 1 FROM (${lookup}) authorized WHERE authorized.version=?)`,
-   eid,a.operator_id,a.id,d.mode==='take'?'crm_pool_assigned':'crm_followup',detail,at,...args,v),
-   stmt(env,"INSERT INTO crm_v2_receipts SELECT NULL,'','','','','','' WHERE changes()<>1")];
-  if(d.mode==='take')commands.push(...reassign(env,a,'customers',id,null,a.id,v,note,pool.replaceAll('p.','b.')));
-  else commands.push(stmt(env,'UPDATE crm_people SET version=version+1,updated_at=? WHERE operator_id=? AND id=? AND version=?',at,a.operator_id,id,v),
-   stmt(env,`INSERT INTO crm_person_followups VALUES(?,?,?,?) ON CONFLICT(operator_id,person_id) DO UPDATE
-    SET followup_day=excluded.followup_day,next_action=excluded.next_action`,a.operator_id,id,day,next));
-  try{await env.DB.batch(commands);}catch(e){if(/crm_v2_receipts|UNIQUE constraint failed: activity_events/.test(String(e)))fail(409,'資料已異動，請更新');throw e;}
-  return json({ok:true});
- }
  if(['pending','today','returning'].includes(d.mode)){
   const page=d.page??0;if(!Number.isSafeInteger(page)||page<0||page>100000)fail(400,'頁碼錯誤');
   const condition=d.mode==='today'?`t.status<>'resolved' AND ${dueDay}=date('now','+8 hours')`:
    pendingFilter+' AND '+(d.mode==='returning'?servedPreviously:'NOT '+servedPreviously);
   const limit=20,offset=page*limit;
   const rows=(await stmt(env,'SELECT '+fields+base+' AND '+condition+' ORDER BY t.last_customer_at DESC,t.id LIMIT ? OFFSET ?',...params,limit+1,offset).all<Row>()).results;
-  const items:Row[]=rows.map(item);
+  const items=rows.map(item);
   if(d.mode==='today'&&job!=='desk'&&items.length<=limit){
    const n=await stmt(env,'SELECT count(*) n'+base+' AND '+condition,...params).first<{n:number}>();
    const other=await stmt(env,'SELECT '+caseFields+separateCases+" AND o.stage NOT IN ('won','lost') AND date(o.followup_at,'+8 hours')=date('now','+8 hours') ORDER BY o.followup_at,o.id LIMIT ? OFFSET ?",a.operator_id,...caseArgs,...actorArgs(a),limit+1-items.length,Math.max(0,offset-(n?.n||0))).all<Row>();
    items.push(...other.results.map(caseRow));
-   if(items.length<=limit){
-    const count=await stmt(env,'SELECT count(*) n'+separateCases+" AND o.stage NOT IN ('won','lost') AND date(o.followup_at,'+8 hours')=date('now','+8 hours')",a.operator_id,...caseArgs,...actorArgs(a)).first<{n:number}>();
-    const scheduled=await stmt(env,planCte+` SELECT z.* FROM targets z WHERE ${visibleTarget}
-     AND z.followup_day=date('now','+8 hours') ORDER BY z.name,z.pid LIMIT ? OFFSET ?`,...planArgs,limit+1-items.length,Math.max(0,offset-(n?.n||0)-(count?.n||0))).all<Row>();
-    for(const z of scheduled.results)items.push(personItem(z));
-   }
   }
   return json({items:items.slice(0,limit),more:items.length>limit,manager:job==='owner'||job==='lead'});
  }

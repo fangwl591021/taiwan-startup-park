@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "台灣創業園｜工作聊天室",
-  "version": "2.23.0",
+  "version": "2.22.1",
   "incognito": "split",
   "description": "在台灣創業園 LINE OA 依選取的對話顯示 CRM、據點、租約與官網知識。僅供人工客服。",
   "permissions": [
