@@ -58,9 +58,28 @@ function prioritize(chunk,coverage){
  return chunk.sort((a,b)=>score(a)-score(b)||(b.updated||0)-(a.updated||0));
 }
 async function listCard(d){
- return {key:d.uid||await mediaHash(d.key),uid:d.uid,name:d.name,avatar:d.avatar};
+ // Keep the same row alias before and after LINE exposes its verified UID.
+ return {key:d.key===d.uid?d.uid:await mediaHash(d.key),uid:d.uid,name:d.name,avatar:d.avatar};
+}
+const rowAliases=new Map();
+function resolveCard(d){
+ if(!d.key||d.key===d.uid)return d;
+ if(d.uid){
+  const prior=rowAliases.get(d.key);
+  if(prior===null)return d;
+  if(prior&&prior!==d.uid){rowAliases.set(d.key,null);return d;}
+  rowAliases.set(d.key,d.uid);
+  const old=directory.get(d.key);
+  directory.delete(d.key);
+  if(selected===d.key)selected=d.uid;
+  return {...d,avatar:d.avatar||old?.avatar,name:d.name||old?.name,localKey:d.localKey||old?.localKey};
+ }
+ const uid=rowAliases.get(d.key);
+ return uid?{...d,uid}:d;
 }
 function addCard(d){
+ if(!d.uid&&rowAliases.has(d.key)&&rowAliases.get(d.key)===null)return;
+ d=resolveCard(d);
  const id=d.uid||d.key;
  if(!id)return;
  const t=threads.get(id);
@@ -118,7 +137,7 @@ async function showVisible(){
  for(const card of cards){
   if(groups&&!isGroup(card.uid))continue;
   const old=threads.get(card.uid)||directory.get(card.key);
-  if(!old||old.crmOnly||!old.localKey&&!threads.has(card.uid)||card.avatar&&old.avatar!==card.avatar){
+  if(card.uid&&card.key!==card.uid||!old||old.crmOnly||!old.localKey&&!threads.has(card.uid)||card.avatar&&old.avatar!==card.avatar){
    addCard(card);changed=true;
   }
  }
@@ -233,7 +252,7 @@ async function publishThread(){
  const t=threads.get(room);
  if(!t)return false;
  const uid=room,rev=generation;
- const saved=await send({action:'report',thread:{...t,key:activeEntry?.cardKey,total:t.messages.length,messages:t.messages.slice(-200)}});
+  const saved=await send({action:'report',thread:{...t,key:activeEntry?.cardKey||t.key,total:t.messages.length,messages:t.messages.slice(-200)}});
  if(!saved?.accepted||rev!==generation||room!==uid)return false;
  const n=threadSizes.get(uid)||0;
  if(t.messages.length>n){messageTotal+=t.messages.length-n;threadSizes.set(uid,t.messages.length);}
@@ -248,6 +267,7 @@ async function publishThread(){
  return true;
 }
 function rememberThread(t){
+ if(!runner)t=resolveCard(t);
  const previous=threads.get(t.uid);
  for(const m of t.messages)if(m.role==='customer'&&withdrawals.has(t.uid+'|'+m.id)){
   m.display=m.text='';m.media={kind:'訊息已收回',id:m.id,removed:true};
@@ -255,7 +275,6 @@ function rememberThread(t){
  const listed=directory.get(t.key)||directory.get(t.uid);
  if(!runner){
   if(t.key&&selected===t.key)selected=t.uid;
-  if(t.key)directory.delete(t.key);
   directory.delete(t.uid);
  }
  if(!t.name||t.name.startsWith('LINE 客戶'))t.name=listed?.name||previous?.name;
@@ -299,7 +318,7 @@ async function rememberGroup(uid){
 function keepThread(){
  if(!room||!rows.size)return;
  const entry=runner?activeEntry:directory.get(room);
- rememberThread({name:currentProfile.displayName||entry?.name||currentProfile.crmName,avatar:currentProfile.avatar||entry?.avatar,uid:room,...formatThread(rows.values())});
+ rememberThread({key:currentProfile.cardKey||entry?.key,name:currentProfile.displayName||entry?.name||currentProfile.crmName,avatar:currentProfile.avatar||entry?.avatar,uid:room,...formatThread(rows.values())});
  if(!selected||(!batch&&!threads.has(selected)&&!directory.has(selected)))selected=room;
  renderList();renderThread();
  if(!runner&&full&&view==='crm')renderGroups();
@@ -309,10 +328,6 @@ const captured=new Set();
 async function capture(active,list,rev){
  if(!/^U[a-f0-9]{32}$/.test(active)||rev!==generation||disposed||stopBatch)return false;
  list=[...list];
- if(library&&(runner||!full||view!=='monitor')){
-  await connectIncoming(active,list,rev);
-  if(active!==room||rev!==generation||disposed||stopBatch)return false;
- }
  const fields=customerSignals(list).filter(v=>!captured.has(active+'|'+v.kind+'|'+v.value));
  for(let i=0;i<fields.length;i+=20){
   if(active!==room||rev!==generation||disposed||stopBatch)return false;
@@ -323,6 +338,10 @@ async function capture(active,list,rev){
   if(!r?.ok){signalFailures++;return false;}
   signalCount+=r.added||0;
   for(const v of entries)captured.add(active+'|'+v.kind+'|'+v.value);
+ }
+ if(library&&(runner||!full||view!=='monitor')){
+  await connectIncoming(active,list,rev);
+  if(active!==room||rev!==generation||disposed||stopBatch)return false;
  }
  return true;
 }
@@ -425,7 +444,7 @@ async function batchRun(){
       if(rev===generation&&registered.has(target))await capture(target,data.rows,rev);
      }else{
       if(visited.has(target))continue;
-      if(!await scan(true,true,pass==='journey')||room!==target){if(!stopBatch)errors.add(entry.key);continue;}
+     if(!await scan(true,true,pass==='journey')||room!==target){if(!stopBatch)errors.add(entry.key);await progress('running');continue;}
       visited.add(target);
       if(threadSizes.has(target))errors.delete(entry.key);
      }
@@ -485,10 +504,7 @@ async function reportStatus(command='status',manual=false,only=false){
     if(!res?.items)return;
     for(const item of res.items){
      if(item.messages)rememberThread(item);
-     else{
-      if(item.uid&&item.key!==item.uid)directory.delete(item.key);
-      addCard(item);
-     }
+     else addCard(item);
      reportSeq=item.seq;
     }
     if(full&&view==='crm'){refreshClientFaces();renderGroups();}
@@ -1181,6 +1197,12 @@ const pause=ms=>new Promise(resolve=>{
  const timer=setTimeout(()=>{delays.delete(timer);resolve();},ms);
  delays.set(timer,resolve);
 });
+// LINE runs in an inactive tab. Chromium heavily throttles chained page timers
+// there, so let the extension service worker pace historical pagination.
+async function historyPause(){
+ const result=await send({action:'historyPause',room});
+ if(!result?.ok)throw Error('背景歷史載入中斷');
+}
 async function scan(manual=false,inside=false,journeyOnly=false){
  if(disposed||batch&&!inside)return false;
  if(reading||running||!room)return;
@@ -1193,6 +1215,10 @@ async function scan(manual=false,inside=false,journeyOnly=false){
   if(rev===generation&&profile&&res.profile){
    for(const key of ['displayName','avatar'])if(res.profile[key]&&currentProfile[key]!==res.profile[key]){
     currentProfile[key]=res.profile[key];profileChanged=true;
+   }
+   if(res.profile.rowKey){
+    const cardKey=res.profile.rowKey===active?active:await mediaHash(res.profile.rowKey);
+    if(rev===generation)currentProfile.cardKey=cardKey;
    }
   }
   // Check the saved message boundary before OCR.
@@ -1229,17 +1255,20 @@ async function scan(manual=false,inside=false,journeyOnly=false){
    if(library.journeyComplete)return await capture(active,list,rev)&&await publishThread();
    running=true;cancelled=false;
    let idle=0,steps=0;
-   while(rev===generation&&!cancelled&&!stopBatch&&idle<3&&steps<10000){
+   const end=Date.now()+180000;
+   while(rev===generation&&!cancelled&&!stopBatch&&idle<3&&steps<10000&&Date.now()<end){
     $('#progress').textContent='回補成交歷程 · 已讀 '+rows.size+' 則';
+    tell(currentBatch+'成交歷程回補 · 已讀 '+rows.size+' 則 · 第 '+(steps+1)+' 頁');
     const result=await send({action:'older',room:active});
     if(!result?.ok)return false;
-    await pause(1250);
+    await historyPause();
     if(rev!==generation||cancelled||stopBatch)return false;
     const before=rows.size;collect(await read());steps++;
     idle=rows.size===before?idle+1:0;
    }
    if(rev!==generation||cancelled||stopBatch)return false;
-   if(!await capture(active,rows.values(),rev)||steps>=10000||rev!==generation||stopBatch||!await publishThread())return false;
+   if(!await capture(active,rows.values(),rev)||rev!==generation||stopBatch||!await publishThread())return false;
+   if(idle<3)return false;
    const last=[...rows.values()].at(-1);
    if(!last?.id)return false;
    const result=await send({action:'signals',room:active,entries:[{kind:'followup',value:'歷程已回補',id:last.id,time:last.time||''}]});
@@ -1257,14 +1286,15 @@ async function scan(manual=false,inside=false,journeyOnly=false){
   started=true;running=true;cancelled=false;
   $('#history').textContent='停止掃描';
   let idle=0,steps=0;
+  const end=Date.now()+180000;
   if(backfill){
    organize();keepThread();
-   while(rev===generation&&!cancelled&&idle<3&&steps<10000){
+   while(rev===generation&&!cancelled&&!stopBatch&&idle<3&&steps<10000&&Date.now()<end){
     $('#progress').textContent='回溯中 · 已讀 '+rows.size+' 則，完成後會返回原位置';
     const result=await send({action:'older',room:active});
     if(!result?.ok)throw Error();
     steps++;
-    await pause(1250);
+    await historyPause();
     if(rev!==generation||cancelled)return;
     const list=await read();
     if(rev!==generation)return;
@@ -1285,7 +1315,7 @@ async function scan(manual=false,inside=false,journeyOnly=false){
   if(!library||rev!==generation)return false;
   delta=await freshRows([...rows.values()],cursor,cutoff);
   const fresh=new Set(delta.items.map(m=>m.id));
-  if(rev!==generation||stopBatch||steps>=10000)return false;
+  if(rev!==generation||stopBatch||steps>=10000||backfill&&Date.now()>=end&&idle<3)return false;
   if(!fresh.size){unchanged++;return true;}
   await readAttachments(delta.items,active,rev);
   if(rev!==generation||stopBatch)return false;

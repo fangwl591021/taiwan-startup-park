@@ -569,6 +569,22 @@ try{
  await el('#drawer-close').click();
  await el('[data-view=monitor]').click();
  console.log('PASS separate group and personal lists, exact ID, same name, C/R, drawer, avatars and no personal actions');
+ // A LINE row without a direct UID may arrive before or after its verified transcript.
+ // Keep distinct same-name contacts visible, but retire the exact resolved row alias.
+ await frame().evaluate(()=>{
+  const uid='U'+'d'.repeat(32),other='U'+'e'.repeat(32),key='temporary-row-test';
+  addCard({key,name:'重名測試',avatar:'data:image/png;base64,AA=='});
+  rememberThread({key,uid,name:'重名測試',messages:[],pending:false});
+  addCard({key,name:'重名測試',avatar:'data:image/png;base64,AA=='});
+  addCard({key:other,uid:other,name:'重名測試'});
+  renderList();
+ });
+ await expect(el('#rooms .room-card').filter({hasText:'重名測試'})).toHaveCount(2);
+ expect(await frame().evaluate(()=>threads.get('U'+'d'.repeat(32)).avatar)).toBe('data:image/png;base64,AA==');
+ await frame().evaluate(()=>{
+  threads.delete('U'+'d'.repeat(32));directory.delete('U'+'e'.repeat(32));rowAliases.delete('temporary-row-test');renderList();
+ });
+ console.log('PASS exact row alias merges with verified UID, preserves avatar and distinct same-name CRM');
  await el('#back-panel').click();
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(390);
  expect(ctx.pages().length).toBe(1);
@@ -742,6 +758,7 @@ try{
  expect(syncMetrics.at(-1).images).toBe(1);
  expect(syncMetrics.at(-1).previews).toBe(1);
  expect(syncMetrics.at(-1).threads).toBe(2);
+ expect(syncMetrics.at(-1).scanned).toBe(2);
  expect(syncMetrics.at(-1).groups).toBe(1);
  await expect.poll(()=>frame().evaluate(()=>[...threads.values()].filter(t=>t.messages.length).length)).toBeGreaterThanOrEqual(2);
  console.log('PASS CRM sync click while polling, all personal rooms, no groups');

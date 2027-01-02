@@ -317,7 +317,7 @@
   // an incoming message avatar for a one-to-one conversation.
   const incoming=uid.startsWith('U')&&!root&&[...document.querySelectorAll('.chatroom .chat:not(.chat-reverse)')].find(n=>n.getClientRects().length&&n.querySelector('.chat-body[data-id]')&&n.querySelector('.chat-avatar img,.avatar img,img.avatar,.chat-profile img,.chat-icon img,.chat-picture img'));
   const face=incoming&&incoming.querySelector('.chat-avatar img,.avatar img,img.avatar,.chat-profile img,.chat-icon img,.chat-picture img');
-  return {displayName:name.length<=100&&!/[…。]|\.\.\./.test(name)&&name!==uid?name:'',avatar:avatar(entry?.node)||avatar(header)||(face?avatar(face):'')};
+  return {displayName:name.length<=100&&!/[…。]|\.\.\./.test(name)&&name!==uid?name:'',avatar:avatar(entry?.node)||avatar(header)||(face?avatar(face):''),rowKey:entry?.key||''};
  }
  // Only send category hints from the list, never the preview text.
  const topics=[

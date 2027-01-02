@@ -14,18 +14,19 @@ async function track(j,state){
  j.lastSent=Date.now();
 }
 async function finish(j,note){
- await track(j,j.terminal||'stopped');
  const id=j.id;
- await storeJob({note,running:false,run:j.run,version:sequence,counts:j.counts,unconfirmed:j.unconfirmed,terminal:j.terminal||'stopped'});
+ const ended={note,running:false,run:j.run,version:sequence,counts:j.counts,originRoom:j.originRoom,crmOnly:j.crmOnly,terminal:j.terminal||'stopped',unconfirmed:true};
+ await storeJob(ended);
  if(id){
   const tab=await chrome.tabs.get(id).catch(()=>null);
   if(tab&&!tab.active&&tab.url?.startsWith('https://chat.line.biz/U49da51a4939ff030504d002cd688dd0b/')&&['','chat'].includes(new URL(tab.url).pathname.split('/')[2]))await chrome.tabs.remove(id).catch(()=>{});
  }
+ await track(ended,ended.terminal);
+ await storeJob(ended);
 }
 chrome.tabs.onRemoved.addListener(id=>serial(async()=>{
  const j=await job();
- if(j.id===id)await track(j,"stopped");
- if(j.id===id)await storeJob({running:false,terminal:'stopped',counts:j.counts,unconfirmed:j.unconfirmed,run:j.run,note:'背景分頁已關閉，掃描停止'});
+ if(j.id===id)await finish(j,'背景分頁已關閉，掃描停止');
 }));
 chrome.tabs.onActivated.addListener(({tabId})=>serial(async()=>{
  const j=await job();
@@ -38,7 +39,17 @@ chrome.tabs.onUpdated.addListener((id,change)=>{if(change.status==='complete')se
  if(!ok)await finish(j,'背景分頁未能連接 LINE OA，請檢查登入狀態');
 });});
 async function control(msg,tab,room){
- const j=await job();
+ let j=await job();
+ if(j.running&&msg.action!=='report'&&msg.action!=='stop'){
+  const scanTab=await chrome.tabs.get(j.id).catch(()=>null);
+  if(!scanTab||j.lastBeat&&Date.now()-j.lastBeat>180000){
+   await finish(j,scanTab?'背景掃描超過三分鐘未回報，已停止並保留進度':'背景分頁已關閉，掃描停止');
+   j=await job();
+  }
+ }
+ if(msg.action==='status'&&!j.running&&j.unconfirmed&&Date.now()-(j.lastSent||0)>30000){
+  await track(j,j.terminal||'stopped');await storeJob(j);
+ }
  if(msg.action==='start'){
   if(j.running||(!msg.manual&&j.run))return j;
   if(msg.room!==room||!tab.active)return {stale:true};
@@ -47,7 +58,7 @@ async function control(msg,tab,room){
   const url=new URL(tab.url);
   url.hash='';url.search='';
   const bg=await chrome.tabs.create({windowId:tab.windowId,active:false,url:url.href});
-  const state={originRoom:room,crmOnly:!!msg.crmOnly,id:bg.id,run:Date.now(),running:true,note:'正在載入背景聊天室…'};
+  const state={originRoom:room,crmOnly:!!msg.crmOnly,id:bg.id,run:Date.now(),lastBeat:Date.now(),running:true,note:'正在載入背景聊天室…'};
   sequence=Math.max(sequence,j.version||0);await storeJob(state);
   await track(state,'started');await storeJob(state);
   await chrome.tabs.sendMessage(bg.id,{action:'runner'},{frameId:0}).catch(()=>{});
@@ -59,6 +70,7 @@ async function control(msg,tab,room){
  if(msg.action==='report'&&j.id===tab.id){
   if(msg.progress){
    const {state,...counts}=msg.progress;
+   j.lastBeat=Date.now();
    j.counts=counts;
    if(state!=='running')j.terminal=state;
    if(!j.terminal&&(msg.flush||Date.now()-(j.lastSent||0)>15000))await track(j,'running');
@@ -178,6 +190,11 @@ async function handle(msg,id){
  if((atList||room)&&msg.action==='overview'&&tab.active)return request({action:'overview',room:'',oa:'U49da51a4939ff030504d002cd688dd0b'});
  if(atList&&['library','insights'].includes(msg.action))return request({action:msg.action,room:'',oa:'U49da51a4939ff030504d002cd688dd0b'});
  if(msg.action==='context'){const j=await job();return {room,runner:j.id===id,crmOnly:j.id===id&&!!j.crmOnly};}
+ if(msg.action==='historyPause'){
+  if(!room||msg.room!==room||tab.active||(await job()).id!==id)return {stale:true};
+  await new Promise(resolve=>setTimeout(resolve,1250));
+  return {ok:(await job()).id===id};
+ }
  if(['start','stop','report','status'].includes(msg.action))return (room||atList)?serial(()=>control(msg,tab,room)):{stale:true};
  if(['checkpoint','rooms','older','select','restore','history','vision','asset'].includes(msg.action)&&(tab.active||(await job()).id!==id))return {error:'僅供背景掃描'};
  if(msg.action==='transcripts'&&(room||atList)){
