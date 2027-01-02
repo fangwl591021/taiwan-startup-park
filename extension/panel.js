@@ -307,23 +307,24 @@ function keepThread(){
 let currentBatch='',crmOnly=false,signalCount=0,signalFailures=0;
 const captured=new Set();
 async function capture(active,list,rev){
- if(!/^U[a-f0-9]{32}$/.test(active)||rev!==generation||disposed||stopBatch)return;
+ if(!/^U[a-f0-9]{32}$/.test(active)||rev!==generation||disposed||stopBatch)return false;
  list=[...list];
  if(library&&(runner||!full||view!=='monitor')){
   await connectIncoming(active,list,rev);
-  if(active!==room||rev!==generation||disposed||stopBatch)return;
+  if(active!==room||rev!==generation||disposed||stopBatch)return false;
  }
  const fields=customerSignals(list).filter(v=>!captured.has(active+'|'+v.kind+'|'+v.value));
  for(let i=0;i<fields.length;i+=20){
-  if(active!==room||rev!==generation||disposed||stopBatch)return;
+  if(active!==room||rev!==generation||disposed||stopBatch)return false;
   const entries=fields.slice(i,i+20);
   const r=await send({action:'signals',room:active,entries}).catch(()=>null);
-  if(rev!==generation||disposed)return;
-  if(r?.expired){library=null;return;}
-  if(!r?.ok){signalFailures++;return;}
+  if(rev!==generation||disposed)return false;
+  if(r?.expired){library=null;return false;}
+  if(!r?.ok){signalFailures++;return false;}
   signalCount+=r.added||0;
   for(const v of entries)captured.add(active+'|'+v.kind+'|'+v.value);
  }
+ return true;
 }
 async function batchRun(){
  if(disposed||batch||!library||reading||running)return;
@@ -351,10 +352,10 @@ async function batchRun(){
  // Process rendered rows before history. Do not wait for slow OCR or model calls
  // to reach later pages of the virtual list. Recover unresolved rows on pass two.
  try{
-  for(const pass of crmOnly?['contacts']:['contacts','history']){
+  for(const pass of crmOnly?['contacts','journey']:['contacts','history']){
    if(disposed||stopBatch)break;
-   phase=pass;
-   const contacts=phase==='contacts';
+   phase=pass==='journey'?'history':pass;
+   const contacts=pass==='contacts';
    for await(const chunk of contacts?discover():historyChunks()){
     currentBatch='第 '+chunk.number+' 批 · ';
     const uids=chunk.items.filter(e=>e.direct&&/^U[a-f0-9]{32}$/.test(e.uid)&&!registered.has(e.uid)).map(e=>e.uid);
@@ -366,14 +367,14 @@ async function batchRun(){
     }
     await progress('running',chunk.number===1);
     for(const entry of chunk.items){
-     if(disposed||stopBatch||(!contacts&&saturation))break;
+     if(disposed||stopBatch||(pass==='history'&&saturation))break;
      if(entry.uid&&/^[CR]/.test(entry.uid)){
       groups.add(entry.uid);
-      if(crmOnly)continue;
+      if(crmOnly||pass==='journey')continue;
      }
      if(entry.uid&&(contacts?processed:visited).has(entry.uid))continue;
-     if(!contacts&&limit&&Number.isFinite(entry.updated)&&entry.updated<Date.parse(limit)){unchanged++;continue;}
-     tell(currentBatch+(contacts?'同步名單與對話 · '+processed.size:'歷史分析 · '+visited.size)+' / '+directory.size+' 間');
+     if(pass==='history'&&limit&&Number.isFinite(entry.updated)&&entry.updated<Date.parse(limit)){unchanged++;continue;}
+     tell(currentBatch+(contacts?'同步名單與對話 · '+processed.size:(pass==='journey'?'成交歷程回補 · ':'歷史分析 · ')+visited.size)+' / '+directory.size+' 間');
      let opened=false;
      try{opened=await goTo(entry);}catch{opened=false;}
      if(disposed||stopBatch)break;
@@ -424,7 +425,7 @@ async function batchRun(){
       if(rev===generation&&registered.has(target))await capture(target,data.rows,rev);
      }else{
       if(visited.has(target))continue;
-      if(!await scan(true,true)||room!==target){if(!stopBatch)errors.add(entry.key);continue;}
+      if(!await scan(true,true,pass==='journey')||room!==target){if(!stopBatch)errors.add(entry.key);continue;}
       visited.add(target);
       if(threadSizes.has(target))errors.delete(entry.key);
      }
@@ -433,7 +434,7 @@ async function batchRun(){
     }
     if(disposed||stopBatch)break;
     await progress('running',true);
-    if(!contacts&&saturation){reason='知識庫已飽和，停止歷史掃描';break;}
+    if(pass==='history'&&saturation){reason='知識庫已飽和，停止歷史掃描';break;}
    }
   }
  }catch(e){interrupted=true;reason=e.message||'掃描中斷';}
@@ -1180,7 +1181,7 @@ const pause=ms=>new Promise(resolve=>{
  const timer=setTimeout(()=>{delays.delete(timer);resolve();},ms);
  delays.set(timer,resolve);
 });
-async function scan(manual=false,inside=false){
+async function scan(manual=false,inside=false,journeyOnly=false){
  if(disposed||batch&&!inside)return false;
  if(reading||running||!room)return;
  const rev=generation,active=room;
@@ -1224,6 +1225,26 @@ async function scan(manual=false,inside=false){
   }
   if(!library.policy)throw Error('伺服器尚未支援進度保存');
   if(!list.length){$('#progress').textContent='等待 LINE OA 載入對話…';return;}
+  if(journeyOnly){
+   if(library.journeyComplete)return await capture(active,list,rev)&&await publishThread();
+   running=true;cancelled=false;
+   let idle=0,steps=0;
+   while(rev===generation&&!cancelled&&!stopBatch&&idle<3&&steps<10000){
+    $('#progress').textContent='回補成交歷程 · 已讀 '+rows.size+' 則';
+    const result=await send({action:'older',room:active});
+    if(!result?.ok)return false;
+    await pause(1250);
+    if(rev!==generation||cancelled||stopBatch)return false;
+    const before=rows.size;collect(await read());steps++;
+    idle=rows.size===before?idle+1:0;
+   }
+   if(rev!==generation||cancelled||stopBatch)return false;
+   if(!await capture(active,rows.values(),rev)||steps>=10000||rev!==generation||stopBatch||!await publishThread())return false;
+   const last=[...rows.values()].at(-1);
+   if(!last?.id)return false;
+   const result=await send({action:'signals',room:active,entries:[{kind:'followup',value:'歷程已回補',id:last.id,time:last.time||''}]});
+   return result?.ok===true;
+  }
   if(started&&!manual&&!changed)return;
   const {cursor,cutoff}=library.policy||{};
   let delta=await freshRows(list,cursor,cutoff);

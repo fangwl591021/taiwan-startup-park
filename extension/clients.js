@@ -138,7 +138,7 @@ function updateSync(info){
  $('#crm-sync').textContent=info.running?(info.crmOnly?'停止個人同步':'改為只同步個人'):'只同步個人聊天室';
  const box=$('#sync-metrics');box.hidden=!c;
  if(!c){top.textContent=info.running?'背景同步啟動中':info.note||'可同步 LINE 名單';return;}
- const status=info.running?(c.phase==='contacts'?'名單同步':'歷史分析'):({completed:'已完成',partial:'部分完成',stopped:'已停止'}[info.terminal]||'已停止');
+ const status=info.running?(c.phase==='contacts'?'名單同步':info.crmOnly?'成交歷程回補':'歷史分析'):({completed:'已完成',partial:'部分完成',stopped:'已停止'}[info.terminal]||'已停止');
  top.textContent=status+' · '+(c.phase==='contacts'?c.processed:c.scanned)+' / '+c.found+' 間';
  const signature=JSON.stringify([status,c,info.unconfirmed]);
  if(box.dataset.state===signature)return;

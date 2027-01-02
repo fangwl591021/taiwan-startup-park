@@ -15,6 +15,7 @@ const dialog=document.querySelector<HTMLDialogElement>('#modal')!;
 let me:Row;let page='dashboard';let staff:Row[]=[];let opps:Row[]=[];let tenants:Row[]=[];let chats:Row[]=[];let selectedChat='';let chatLine:Row={bound:false,send_enabled:false};let filter='';let search='';let busy=false;let opsBusiness='';let opsTab='overview';let opsData:Row;let opsCatalog:Row;let revenueTerms:Row[]=[];let lineSettings:Row={connections:[]};
 let platformWorkspaceData:Row={};
 let workspaceData:Row={};let workspaceModules:Row[]=[];
+let linePipelineData:Row|null=null,linePipelineStage='all',linePipelineOffset=0,linePipelineSearch='';
 let systemView=false;let platformData:Row={};let platformOffset=0;
 const stageNames:Row={contact:'接觸',onboarding:'導入',billing:'收費',won:'成交',paused:'暫緩',lost:'未成交'};
 const roleNames:Row={operator_owner:'業者管理員',operator_sales:'業務',operator_service:'維運',operator_finance:'財務',platform_admin:'系統總管理員',business_admin:'企業管理員'};
@@ -25,6 +26,7 @@ const money=(v:number)=>'NT$ '+Number(v||0).toLocaleString('zh-TW');
 const date=(v:string)=>v?new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v)):'未安排';
 const owner=()=>me?.role==='operator_owner';
 const seller=()=>['operator_owner','operator_sales'].includes(me?.role);
+const linePipelineAvailable=()=>owner()&&me?.operator_id==='tsp-primary-operator'&&workspaceModules.some(m=>m.key==='crm'&&m.enabled);
 const salesView=()=>['operator_owner','operator_sales','operator_finance'].includes(me?.role);
 const chatView=()=>!['desk','service'].includes(me?.crm_job)&&['operator_owner','operator_sales','operator_service'].includes(me?.role);
 const futureDigital=()=>me?.digital_preview===true;
@@ -193,10 +195,10 @@ async function loadPageData(){
   const result=await api('/dashboard');if(revision!==viewRevision||page!==current)return false;
   dashboardSnapshot=result.stats;opps=result.opportunities;attentionData=result.attention;
  }else if(['pipeline','tenants','chat'].includes(current)){
-  const [result,summary]=await Promise.all([api(listPath(current)),current==='pipeline'?api('/dashboard'):Promise.resolve(null)]);
+  const [result,summary,lineData]=await Promise.all([api(listPath(current)),current==='pipeline'?api('/dashboard'):Promise.resolve(null),current==='pipeline'&&linePipelineAvailable()?api('/crm/line-pipeline?'+new URLSearchParams({stage:linePipelineStage,offset:String(linePipelineOffset),q:linePipelineSearch})):Promise.resolve(null)]);
   if(revision!==viewRevision||page!==current)return false;
   listMeta[current]=result;
-  if(current==='pipeline'){opps=result.items;dashboardSnapshot=summary.stats;}
+  if(current==='pipeline'){opps=result.items;dashboardSnapshot=summary.stats;linePipelineData=lineData;}
   if(current==='tenants')tenants=result.items;
   if(current==='chat')chats=result.items;
  }else if(current==='operations'||current==='integrations'){
@@ -483,7 +485,18 @@ function caseRows(rows:Row[]){
 }
 function pipeline(){
  const rows=opps;
- return '<section class="panel"><div class="list-toolbar"><div class="tabs">'+['','open',...Object.keys(stageNames)].map(s=>'<button data-filter="'+s+'" class="'+(filter===s?'selected':'')+'">'+(s==='open'?'進行中':s?stageNames[s]:'全部')+' <small>'+(s==='open'?dashboardSnapshot?.open_count||0:s?dashboardSnapshot?.stage_counts[s]||0:Object.values(dashboardSnapshot?.stage_counts||{}).reduce((n:number,v:any)=>n+Number(v),0))+'</small></button>').join('')+'</div><form id="search-form" class="search"><input name="q" aria-label="搜尋案件" placeholder="搜尋企業或案件" value="'+e(search)+'"><button type="submit" aria-label="搜尋">⌕</button></form></div><div class="list-caption"><span>企業 / 下一步</span><span>負責人 · 跟進時間 · 階段</span></div>'+caseRows(rows)+pagination('pipeline')+'</section>';
+ return linePipelinePanel()+'<section class="panel">'+(linePipelineData?'<div class="panel-heading"><h2>正式成交案件</h2></div>':'')+'<div class="list-toolbar"><div class="tabs">'+['','open',...Object.keys(stageNames)].map(s=>'<button data-filter="'+s+'" class="'+(filter===s?'selected':'')+'">'+(s==='open'?'進行中':s?stageNames[s]:'全部')+' <small>'+(s==='open'?dashboardSnapshot?.open_count||0:s?dashboardSnapshot?.stage_counts[s]||0:Object.values(dashboardSnapshot?.stage_counts||{}).reduce((n:number,v:any)=>n+Number(v),0))+'</small></button>').join('')+'</div><form id="search-form" class="search"><input name="q" aria-label="搜尋案件" placeholder="搜尋企業或案件" value="'+e(search)+'"><button type="submit" aria-label="搜尋">⌕</button></form></div><div class="list-caption"><span>企業 / 下一步</span><span>負責人 · 跟進時間 · 階段</span></div>'+caseRows(rows)+pagination('pipeline')+'</section>';
+}
+const lineStages:Row={all:'全部',joined:'已建檔／待互動',inquiry:'詢問／互動',documents:'已提供文件／附件',quote:'已報價',verify:'待核對成交',paused:'暫緩／拒絕聯絡',case:'已建案件'};
+function linePipelinePanel(){
+ const data=linePipelineData;if(!data)return '';
+ const count=linePipelineStage==='all'?data.total:data.counts[linePipelineStage];
+ const controls=Object.entries(lineStages).map(([key,label])=>'<button data-line-stage="'+key+'" class="'+(linePipelineStage===key?'selected':'')+'">'+e(label)+' <small>'+e(key==='all'?data.total:data.counts[key])+'</small></button>').join('');
+ const list=data.items.map((r:Row)=>{
+  const signals=[r.joined?'已驗簽加入':null,r.messages?`API 來訊 ${r.messages} 則`:null,r.replies?`人工回覆 ${r.replies} 則`:null,r.needs,r.progress,r.document_seen?'文件已辨識':r.attachment_seen?'已驗簽附件':null,r.historic_document_hint?'歷史文件線索':null,r.historic_quote_hint?'歷史報價線索':null,r.historic_sale_hint?'歷史成交線索':null].filter(Boolean).join(' · ');
+  return '<button class="case-row" data-line-person="'+e(r.id)+'"><span class="company-icon">'+e(r.name.slice(0,1))+'</span><span class="case-main"><strong>'+e(r.company_name||r.company_hint||r.name)+'</strong><small>'+e(signals||'已綁定 LINE 聊天室，等待同步')+'</small></span><span class="case-owner">'+e(r.owner||'未指派')+'</span>'+badge(r.actual_stage?stageNames[r.actual_stage]:lineStages[r.stage],r.stage==='verify'?'amber':'green')+'<span class="row-arrow">›</span></button>';
+ }).join('');
+ return '<section class="panel"><div class="panel-heading"><h2>LINE 客戶成交歷程</h2><button class="primary" data-action="refresh">更新歷程</button></div><p class="muted" style="padding:0 20px">依 CRM 綁定及聊天室已有證據即時整理。疑似成交需人工核對'+(data.pending?' · 另有 '+e(data.pending)+' 位 API 來客待核對身分':'')+'。</p><div class="list-toolbar"><div class="tabs">'+controls+'</div><form id="line-pipeline-search" class="search"><input name="q" aria-label="搜尋 LINE 客戶" placeholder="搜尋 LINE 客戶、公司或需求" value="'+e(linePipelineSearch)+'"><button type="submit">搜尋</button></form></div><div class="list-caption"><span>客戶 / 對話證據</span><span>負責人 · 歷程階段</span></div><div class="case-list">'+(list||'<p class="nothing-due">此階段目前沒有符合的客戶。</p>')+'</div><div class="list-pagination"><span>共 '+e(count)+' 位 · 第 '+(linePipelineOffset/50+1)+' 頁</span><div><button data-line-page="previous" '+(!linePipelineOffset?'disabled':'')+'>上一頁</button><button data-line-page="next" '+(linePipelineOffset+50>=count?'disabled':'')+'>下一頁</button></div></div></section>';
 }
 function tenantList(){
  const rows=tenants;
@@ -727,6 +740,7 @@ document.addEventListener('submit',async event=>{
   }
   if(form.id==='login-form'){await api('/demo/login','POST',d);await start();}
   if(form.id==='search-form'){search=d.q;resetList(page);render(true);await refresh();}
+  if(form.id==='line-pipeline-search'){linePipelineSearch=d.q;linePipelineOffset=0;await refresh(true);}
   if(form.id==='tenant-form'){const result=await api('/tenants','POST',d);dialog.close();page='tenants';search='';await refresh();await showTenant(result.business_id);toast('既有租戶已建檔，未自動成交、收款或開通功能');}
   if(form.id==='staff-form'){const added=await api('/staff','POST',d);dialog.close();staff=await api('/staff');render();if(me.employee_login)credentials(added.id);else toast('人員資料已新增，待完成登入身分綁定');}
   if(form.id==='opportunity-form'){
@@ -811,6 +825,16 @@ document.addEventListener('click',async event=>{
  if(d.action==='new-tenant'&&owner())await newTenant();
  if(d.action==='new-staff'&&owner())newStaff();
  if(d.filter!==undefined){filter=d.filter;resetList('pipeline');render(true);await refresh();}
+ if(d.lineStage){linePipelineStage=d.lineStage;linePipelineOffset=0;await refresh(true);return;}
+ if(d.linePage){linePipelineOffset=Math.max(0,linePipelineOffset+(d.linePage==='next'?50:-50));await refresh(true);return;}
+ if(d.linePerson){
+  const row=linePipelineData?.items.find((r:Row)=>r.id===d.linePerson);
+  if(!row)return;
+  const details=[['公司',row.company_name||row.company_hint||'待確認'],['負責人',row.owner||'未指派'],['加入時間',row.joined?date(new Date(row.joined).toISOString()):'未取得驗簽加入事件'],['已核對來訊',row.messages+' 則'],['已整理客服回覆',row.replies+' 則'],['客戶需求',row.needs||'待補'],['對話線索',row.progress||'待同步']];
+  showModal('<h2>'+e(row.name)+'</h2><p>'+badge(row.actual_stage?stageNames[row.actual_stage]:lineStages[row.stage],row.stage==='verify'?'amber':'green')+'</p><div class="form-grid">'+details.map(([label,value])=>'<div><small>'+e(label)+'</small><p>'+e(value)+'</p></div>').join('')+'</div>'+(row.historic_sale_hint?'<p>歷史問答案例含成交相關敘述，請核對原始對話。</p>':'')+'<div class="tenant-detail-actions"><button data-lw-person="'+e(row.id)+'">查看 CRM 客戶</button>'+(!row.actual_stage&&seller()?'<button data-line-create="'+e(row.id)+'" class="primary">'+(!row.assigned_id&&!row.business_id?'指派並建立案件':'建立案件')+'</button>':'')+'</div>');
+  return;
+ }
+ if(d.lineCreate){await workspaces.openLineCase(d.lineCreate);return;}
  if(d.listPage){const kind=d.listPage;if(d.direction==='next'&&listMeta[kind]?.next_cursor){listCursors[kind][listIndex[kind]+1]=listMeta[kind].next_cursor;listIndex[kind]++;}else if(d.direction==='previous'&&listIndex[kind]>0)listIndex[kind]--;render(true);await refresh();}
  if(d.opp)await showOpportunity(d.opp);
  if(d.tenant)await showTenant(d.tenant);

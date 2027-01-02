@@ -187,7 +187,8 @@ export async function panelRoute(req:Request,env:Env,session=false){
    const counts=(await stmt(env,'SELECT speaker,COUNT(*) n,COUNT(DISTINCT room_key) rooms FROM dialogue_replies WHERE operator_id=? GROUP BY speaker',op).all()).results;
    const cases=(await stmt(env,'SELECT (SELECT category FROM dialogue_flow_index x WHERE x.operator_id=c.operator_id AND x.canonical_id=c.id LIMIT 1) AS category,question,answer,speaker,label_time,approved_by IS NOT NULL AS approved FROM dialogue_cases c WHERE operator_id=? ORDER BY created_at DESC LIMIT 200',op).all()).results;
    const total=await stmt(env,'SELECT COUNT(*) n FROM dialogue_cases WHERE operator_id=?',op).first<Row>();
-   return json({policy:await scanState(env,op,key),coverage:await coverage(env,op),labels:roster.map(r=>r.label),counts,cases,total:total?.n||0});
+   const journeyComplete=personal&&!!await stmt(env,"SELECT 1 FROM crm_line_signals v JOIN panel_links l ON l.operator_id=v.operator_id AND l.person_id=v.person_id AND l.room_key=v.room_key WHERE v.operator_id=? AND v.room_key=? AND v.kind='followup' AND v.value='歷程已回補'",op,key).first();
+   return json({policy:await scanState(env,op,key),coverage:await coverage(env,op),labels:roster.map(r=>r.label),counts,cases,total:total?.n||0,journeyComplete});
   }
   if(!Array.isArray(d.entries)||!d.entries.length||d.entries.length>20)fail(400,'批次格式錯誤');
   const batch=[],ids=new Set<string>();
@@ -278,7 +279,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
    company:/^(?!.*(?:\d{6}|電話|身分證|帳號))[\p{Script=Han}A-Za-z0-9&· /~$()-]{2,50}$/u,
    need:/^(借址登記|公司設立|工商登記|記帳報稅|辦公空間|遷址變更|續約|解約|詢價|預約參觀|簽約|信件轉寄)$/,
    ...Object.fromEntries(['industry','region','desired','timing','budget','source_detail','purpose','area'].map(k=>[k,/^(?!.*(?:\d{6}|先生|小姐|女士|地址|[路街巷弄].*號|身分證|電話|姓名|統編|帳號))[\p{Script=Han}A-Za-z0-9&· /~$()-]{1,50}$/u])),
-   source:/^(轉介|廣告|社群|自然搜尋|其他)$/,followup:/^(拒絕聯絡|暫緩決定|要求回電)$/
+   source:/^(轉介|廣告|社群|自然搜尋|其他)$/,followup:/^(拒絕聯絡|暫緩決定|要求回電|已有客戶來訊|客戶已傳附件|客戶已提供文件|已報價|待核對成交|歷程已回補)$/
   };
   const commands=[];
   for(const v of d.entries as Row[]){

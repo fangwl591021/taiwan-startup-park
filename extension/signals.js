@@ -5,6 +5,22 @@ function customerSignals(messages){
  const question=/公司名稱|公司名|業種|產業別|營業項目|主要營業區域|營業區域|希望借址區域|借址區域|區域|如何得知|從哪裡得知|詢問來源|來源說明|借址目的|申辦時間|預算|其他需求|聯絡電話|手機/;
  const fields={'公司名稱':'company','公司名':'company','業種':'industry','產業別':'industry','營業項目':'industry','主要營業區域':'region','營業區域':'region','希望借址區域':'desired','借址區域':'desired','區域':'area','如何得知':'source','從哪裡得知':'source','詢問來源':'source','來源說明':'source_detail','借址目的':'purpose','申辦時間':'timing','預算':'budget','其他需求':'need'};
  for(const m of messages){
+  if(/^[\w-]{1,180}$/.test(m.id)){
+   const progress=value=>result.set('followup|'+value,{kind:'followup',value,id:m.id,time:m.time||''});
+   if(m.role==='customer'){
+    if(m.media&&['圖片','PDF','檔案'].includes(m.media.kind)&&!m.media.removed&&!m.media.pending)progress('客戶已傳附件');
+    if(!m.media&&m.text?.trim()&&m.text!=='〔非文字訊息〕')progress('已有客戶來訊');
+   }
+   if(!m.media&&['customer','agent'].includes(m.role)&&m.text){
+    const s=m.text.normalize('NFKC');
+    // A completed action must be stated, not a question, promise, or requirement.
+    if(!/[?？]|是否|如果|假如|尚未|還沒|未完成|沒有|未收到|不能|無法|請先|待確認|需要|預計|之後|將會/.test(s)){
+     if(m.role==='customer'&&/(?:已經|已|剛剛)(?:提供|傳送|傳上|上傳|寄出|寄送)(?:相關|所需|申請|公司|登記|營登|簽約)?(?:文件|資料|合約|證明)/.test(s))progress('客戶已提供文件');
+     if(m.role==='agent'&&/(?:已經|已)(?:提供|發送|傳送|寄出|寄送)(?:正式)?報價(?:單)?/.test(s))progress('已報價');
+     if(/(?:已經|已|剛剛)(?:完成簽約|簽約完成|完成付款|完成匯款|簽署合約|收到款項|收到租金|確認收款|成交|匯款|付款)/.test(s)||/^(?:簽約|付款|匯款|成交)(?:已)?完成[。！!\s]*$/.test(s))progress('待核對成交');
+    }
+   }
+  }
   if(m.role==='agent'&&!m.media&&/^[\w-]{1,180}$/.test(m.id)){
    const risk=(value)=>result.set('risk|'+value+'|'+m.id,{kind:'risk',value,id:m.id,time:m.time||''});
    if(!/勿|禁止|不可|請別|不會要求|不要(?!走公司|讓公司知道)|請小心|請注意詐騙|不可以|不應/.test(m.text)){

@@ -7,6 +7,7 @@ import {purchases,saleDate,interactions,leadList} from './customer-journey.js';
 import {incomingCount} from './panel-line.js';
 import {listPage} from './paging.js';
 import {processInbox} from './line.js';
+import {linePipeline} from './line-pipeline.js';
 type Row=Record<string,any>;
 export function scope(a:Actor){
  if(a.policy)return personScope(a);
@@ -48,6 +49,7 @@ async function detail(env:Env,a:Actor,p:Row){
 export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|null>{
  const url=new URL(req.url),path=url.pathname;if(!path.startsWith('/api/crm'))return null;
  await requireModule(env,a,'crm');scope(a);
+ if(path==='/api/crm/line-pipeline'&&req.method==='GET')return linePipeline(env,a,url);
  if(req.method==='POST'&&(path==='/api/crm/assistant/search'||path==='/api/crm/assistant/open')){
   const search=path.endsWith('/search');
   const d=await body(req,[search?'q':'id','actor','operator']);

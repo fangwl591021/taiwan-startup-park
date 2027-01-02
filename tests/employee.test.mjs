@@ -362,6 +362,44 @@ test('問卷與對話標籤、成交線索、拒絕聯絡及風險排除',async(
  assert.equal(values.filter(v=>/^(positive|negative|risk):/.test(v)).length,3);
 });
 
+test('LINE 客戶歷程保留未建案、附件和成交待核對，並隔離其他業者',async t=>{
+ const {db,env,call,req}=setup(t);
+ await setEmployee(req(root,data),env,actor,actor.id);
+ const cookie=(await call('auth/employee',data)).headers.get('set-cookie').split(';')[0];
+ const op=actor.operator_id,oa='U49da51a4939ff030504d002cd688dd0b';
+ for(const [i,stage] of ['joined','inquiry','documents','verify'].entries()){
+  const id='journey-'+i,room='U'+String(i+1).repeat(32),key='journey-key-'+i;
+  db.sqlite.prepare("INSERT INTO crm_people(id,operator_id,name,source,created_at,updated_at) VALUES(?,?,?,'line_panel','2026','2026')").run(id,op,stage);
+  db.sqlite.prepare('INSERT INTO panel_links VALUES(?,?,?,?,?)').run(op,key,id,actor.id,'2026');
+  db.sqlite.prepare('INSERT INTO crm_panel_uids VALUES(?,?,?,?)').run(op,key,oa,room);
+  if(i>0)db.sqlite.prepare('INSERT INTO crm_line_signals VALUES(?,?,?,?,?,?,?,?)').run(op,id,key,'followup',['','已有客戶來訊','客戶已傳附件','待核對成交'][i],'hash','2026','2026');
+ }
+ const result=await call('crm/line-pipeline',undefined,cookie);
+ assert.equal(result.status,200);const out=await result.json();
+ assert.equal(out.total,4);assert.equal(out.counts.joined,1);assert.equal(out.counts.inquiry,1);assert.equal(out.counts.documents,1);assert.equal(out.counts.verify,1);
+ const verify=await (await call('crm/line-pipeline?stage=verify',undefined,cookie)).json();
+ assert.equal(verify.items.length,1);assert.equal(verify.items[0].actual_stage,null);
+ assert.equal(db.sqlite.prepare('SELECT count(*) n FROM opportunities').get().n,0);
+ db.sqlite.prepare("INSERT INTO crm_v2_settings(operator_id,enabled,reminder_days) VALUES(?,1,7)").run(op);
+ const assignment=await call('crm/v2/customers/journey-3/assign',{owner_id:actor.id,version:1,reason:'虛構案件測試',request_key:crypto.randomUUID()},cookie);
+ assert.equal(assignment.status,200,await assignment.text());
+ const profile=await (await call('crm/people/journey-3',undefined,cookie)).json();
+ const created=await call('crm/people/journey-3/case',{title:'虛構借址',company_name:'虛構公司',owner_id:actor.id,amount:0,next_action:'核對',followup_at:'',version:profile.version,request_key:crypto.randomUUID()},cookie);
+ assert.equal(created.status,201,await created.text());
+ const updated=await (await call('crm/line-pipeline?stage=case',undefined,cookie)).json();
+ assert.equal(updated.items.length,1);assert.equal(updated.items[0].actual_stage,'contact');
+ assert.equal(db.sqlite.prepare('SELECT count(*) n FROM crm_people WHERE id=?').get('journey-3').n,1);
+ const {runInNewContext}=await import('node:vm');
+ const source=await (await import('node:fs/promises')).readFile('extension/signals.js','utf8');
+ const fields=runInNewContext(source+';customerSignals(messages)',{messages:[
+  {role:'customer',id:'m1',text:'已匯款嗎？'},
+  {role:'customer',id:'m2',media:{kind:'PDF'},text:'檔案'},
+  {role:'agent',id:'m3',text:'已提供報價單'},
+  {role:'customer',id:'m4',text:'已完成付款'}]});
+ assert.equal(fields.find(v=>v.value==='待核對成交').id,'m4');
+ assert.ok(fields.some(v=>v.value==='客戶已傳附件'));assert.ok(fields.some(v=>v.value==='已報價'));
+});
+
 test('overview uses first LINE follow, Taipei days, scoped CRM, close events, unique cases and no customer fields',async t=>{
  const {db,env,call,req}=setup(t);
  await setEmployee(req(root,data),env,actor,actor.id);
