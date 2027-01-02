@@ -1,3 +1,4 @@
+import {dailyRoute} from './inbox.js';
 import {saveOfficial,officialProfiles} from './official-profile.js';
 import {serviceRoles,serviceHistory,serviceReview} from './crm-service-roles.js';
 import {resolvePolicy,forbid} from './crm-policy.js';
@@ -30,6 +31,15 @@ export async function panelRoute(req:Request,env:Env,session=false){
  if(!session&&d.action==='logout')return employeeLogout(req,env,true);
  if(op!=='tsp-primary-operator')fail(403,'無權限');
  await resolvePolicy(env,a);
+ if(d.action==='dailyWork'){
+  if(!session||d.oa!=='U49da51a4939ff030504d002cd688dd0b'||d.room!=='')forbid();
+  const entries=d.entries as Row;
+  if(entries?.mode==='current'){
+   if(typeof entries.room!=='string'||!/^U[a-f0-9]{32}$/.test(entries.room))forbid();
+   return dailyRoute(env,a,{mode:'current',room:entries.room});
+  }
+  return dailyRoute(env,a,entries);
+ }
  if(a.policy&&(a.policy.job==='desk'||a.policy.job==='finance'))forbid();
  const limited=!!a.policy&&!admin;
  if(limited&&!['me','lookup','crmList','hint'].includes(String(d.action)))forbid();

@@ -1,3 +1,5 @@
+import {pool} from './crm-policy.js';
+import {reassign} from './crm-governance.js';
 import type {Actor,Env,Statement} from './types.js';
 import {stmt,fail,uid,now,digest,audit} from './shared.js';
 import {body,text,version,json} from './workspace-common.js';
@@ -5,6 +7,11 @@ import {inboxEnabled,inboxJob,scope,actorGuard,actorArgs,linkedPerson,linkedCase
 import {inboxToken,sendSwitch} from './inbox-outbox.js';
 import {intakeStatements,platformOperator,platformChannel} from './inbox-intake.js';
 type Row=Record<string,any>;
+function followDay(raw:unknown){
+  const day=text(raw??'','跟進日期',10,true);
+  if(day&&(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day))fail(400,'日期無效');
+ return day;
+}
 const dbTime=()=>Date.now(),lockMs=90000;
 const views=['all','unassigned','mine','team','unread','open','waiting','overdue','resolved'];
 const unread=`NOT EXISTS(SELECT 1 FROM crm_thread_reads r WHERE r.operator_id=t.operator_id AND r.thread_id=t.id
@@ -122,15 +129,15 @@ async function attachment(env:Env,a:Actor,t:Row,id:string){
  const content=new Uint8Array(size);let pos=0;for(const part of parts){content.set(part,pos);pos+=part.length;}
  return new Response(content,{headers:{'Content-Type':'application/octet-stream','Content-Disposition':'attachment','Cache-Control':'private, no-store'}});
 }
-async function mutate(req:Request,env:Env,a:Actor,t:Row,action:string){
- const d=await body(req,['request_key','version','lock_version','owner_id','reason','body','read_at','read_id','assignment_id','decision','tags','followup_at','message_id']);
+async function mutate(req:Request,env:Env,a:Actor,t:Row,action:string,daily=false){
+ const d=await body(req,['request_key','version','lock_version','owner_id','reason','body','read_at','read_id','assignment_id','decision','case_version','next_action','tags','followup_at','message_id']);
  const key=text(d.request_key,'請求編號',100);
  const fingerprint=await digest(JSON.stringify([t.id,action,Object.entries(d).sort()]));
  const previous=await stmt(env,'SELECT * FROM crm_inbox_receipts WHERE operator_id=? AND actor_id=? AND request_key=?',a.operator_id,a.id,key).first<Row>();
  if(previous){if(previous.fingerprint!==fingerprint)fail(409,'請求編號已使用');return json({ok:true,id:previous.result_id,idempotent:true});}
  const v=version(d.version),job=inboxJob(a),editor=t.owner_id===a.id&&job!=='desk';
  if(v!==t.version)fail(409,'對話已更新，請重新整理');
- const s=scope(a),time=dbTime(),id=uid(),op=a.operator_id,commands:Statement[]=[];
+ const s=daily?dailyScope(a):scope(a),time=dbTime(),id=uid(),op=a.operator_id,commands:Statement[]=[];
  const guard=`t.id=? AND t.version=? AND ${s.sql} AND ${actorGuard}`;
  const params=[t.id,v,...s.args,...actorArgs(a)];
  const update=(set:string,args:unknown[],extra='1',other:unknown[]=[])=>stmt(env,`UPDATE crm_inbox_threads AS t SET ${set},version=version+1 WHERE ${guard} AND ${extra}`,...args,...params,...other);
@@ -140,7 +147,29 @@ async function mutate(req:Request,env:Env,a:Actor,t:Row,action:string){
  const requireChange=()=>commands.push(stmt(env,"INSERT INTO crm_inbox_receipts SELECT NULL,NULL,NULL,NULL,NULL,NULL WHERE changes()<1"));
  const lock=()=>{if(!editor||t.lock_owner!==a.id||t.lock_until<=time||d.lock_version!==t.lock_version)fail(409,'請先接手此聊天室或重新接手');};
  let resultId=id;
- if(action==='assign'){
+ if(daily&&action==='take'){
+  if(job!=='sales'||t.owner_id||t.canonical_owner&&t.canonical_owner!==a.id)fail(409,'此客戶已有人負責，請更新待辦');
+  commands.push(update('owner_id=?,team_id=?',[a.id,a.policy?.team??null],'t.owner_id IS NULL'));requireChange();
+  if(t.person_id&&!t.canonical_owner){
+   const p=await stmt(env,'SELECT p.version FROM crm_people p WHERE p.operator_id=? AND p.id=? AND '+pool,op,t.person_id).first<Row>();
+   if(!p)fail(409,'請由主管核對客戶歸屬');
+   commands.push(...reassign(env,a,'customers',t.person_id,null,a.id,p.version,'客服首頁認領',pool.replaceAll('p.','b.')));
+  }
+  commands.push(stmt(env,"INSERT INTO crm_thread_assignments VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",id,op,t.id,null,a.id,a.id,a.id,'認領新客詢問',now(),now(),'approved',v));
+ }else if(daily&&action==='save-step'){
+  if(t.owner_id!==a.id&&t.canonical_owner!==a.id&&job!=='owner'&&job!=='lead')fail(403,'請先認領');
+  if(job==='desk'||(t.lock_owner&&t.lock_owner!==a.id&&t.lock_until>time))fail(409,'請與目前處理人員確認後重試');
+  const note=text(d.body,'跟進紀錄',1000),next=text(d.next_action??'','下一步',500,true);
+  const day=followDay(d.followup_at);
+  const when=day?day+'T12:00:00+08:00':null;
+  commands.push(update('followup_at=?',[when]));requireChange();
+  if(t.case_id){
+   commands.push(stmt(env,'UPDATE opportunities SET followup_at=?,next_action=?,updated_at=?,version=version+1 WHERE operator_id=? AND id=? AND version=? AND owner_id=?',when||'',next,now(),op,t.case_id,version(d.case_version),t.canonical_owner));requireChange();
+  }
+  commands.push(stmt(env,'INSERT INTO crm_thread_next_steps VALUES(?,?,?) ON CONFLICT(operator_id,thread_id) DO UPDATE SET next_action=excluded.next_action',op,t.id,next),
+   stmt(env,'INSERT INTO crm_thread_notes VALUES(?,?,?,?,?,?)',id,op,t.id,a.id,note,now()));
+  if(t.person_id)commands.push(stmt(env,"INSERT INTO activity_events(id,operator_id,actor_id,action,detail,created_at) VALUES(?,?,?,'crm_followup',?,?)",uid(),op,a.id,JSON.stringify({person_id:t.person_id,note,next_action:next,followup_at:when}),now()));
+ }else if(action==='assign'){
   if(!['owner','desk','lead'].includes(job||'')||t.owner_id&&job==='desk')fail(403,'無分派權限');
   const next=await target(env,a,t,d.owner_id);
   if(t.owner_id)fail(409,'請使用交接申請及主管核准');
@@ -208,6 +237,7 @@ async function mutate(req:Request,env:Env,a:Actor,t:Row,action:string){
 export async function inboxRoute(req:Request,env:Env,a:Actor){
  if(!await inboxEnabled(env,a))fail(403,'共用客服中心尚未啟用或無權限');
  const url=new URL(req.url),p=url.pathname.slice('/api/crm/inbox/'.length),method=req.method;
+ if(p==='daily'&&method==='POST')return dailyRoute(env,a,await body(req,['mode','id','page','fields']));
  if(p==='threads'&&method==='GET')return list(env,a,url);
  if(p==='agents'&&method==='GET')return agents(env,a);
  if(p==='backfill'&&method==='POST'){
@@ -251,4 +281,110 @@ export async function inboxRoute(req:Request,env:Env,a:Actor){
  if(method==='GET'&&action==='attachment'&&match[3])return attachment(env,a,t,match[3]);
  if(method==='POST'&&!match[3])return mutate(req,env,a,t,action);
  fail(405,'不支援的操作');
+}
+
+// Sales may see masked, unassigned intake rows before claiming them. Full messages
+// and writes require a fresh check of both the thread and the linked CRM owner.
+const dailyCase=`coalesce(${linkedCase},(SELECT r.opportunity_id FROM crm_case_requests r JOIN opportunities o ON o.id=r.opportunity_id AND o.operator_id=r.operator_id WHERE r.operator_id=t.operator_id AND r.person_id=(${linkedPerson}) AND o.stage NOT IN ('won','lost') ORDER BY r.created_at DESC,r.opportunity_id DESC LIMIT 1))`;
+const dailyOwner=canonicalOwner.replace(linkedCase,dailyCase);
+function dailyScope(a:Actor){
+ const normal=scope(a);normal.sql=normal.sql.replaceAll(canonicalOwner,dailyOwner);
+ if(inboxJob(a)!=='sales')return normal;
+ return {sql:`(${normal.sql} OR (t.operator_id=? AND ${channelScope} AND t.owner_id IS NULL AND
+  ((${dailyOwner})=? OR ((${dailyOwner}) IS NULL AND ((${linkedPerson}) IS NULL OR EXISTS(
+   SELECT 1 FROM crm_people p WHERE p.operator_id=t.operator_id AND p.id=(${linkedPerson}) AND ${pool}))))))`,args:[...normal.args,a.operator_id,a.id]};
+}
+const stepJoin=` LEFT JOIN crm_thread_next_steps s ON s.thread_id=t.id AND s.operator_id=t.operator_id
+ LEFT JOIN opportunities o ON o.id=(${dailyCase}) AND o.operator_id=t.operator_id`;
+const dueDay="date(CASE WHEN o.id IS NOT NULL THEN o.followup_at WHEN s.thread_id IS NOT NULL THEN t.followup_at ELSE coalesce(nullif(t.followup_at,''),o.followup_at) END,'+8 hours')";
+const scannedReply=`(SELECT max(unixepoch(substr(r.label_time,1,11)||printf('%02d',CAST(substr(r.label_time,12) AS INTEGER))||substr(r.label_time,instr(r.label_time,':')),'-8 hours')*1000+59999)
+ FROM dialogue_replies r JOIN panel_line_sources x USING(operator_id,room_key) WHERE t.source='platform'
+ AND x.operator_id=t.operator_id AND x.channel_id=t.channel_id AND x.api_user_id=t.user_id AND r.label_time GLOB '????-??-?? *:*')`;
+const pendingFilter=`t.status='open' AND t.last_customer_at>max(coalesce(t.last_reply_at,0),coalesce(${scannedReply},0))
+ AND o.id IS NULL AND NOT EXISTS(SELECT 1 FROM crm_people cp WHERE cp.id=(${linkedPerson}) AND cp.operator_id=t.operator_id AND cp.business_id IS NOT NULL)`;
+export async function dailyRoute(env:Env,a:Actor,d:Row){
+ if(!await inboxEnabled(env,a)||!d||typeof d!=='object')fail(403,'請使用已開通共用客服中心的員工帳號');
+ const job=inboxJob(a),access=dailyScope(a),base=` FROM crm_inbox_threads t ${stepJoin} WHERE ${access.sql} AND ${actorGuard}`;
+ const params=[...access.args,...actorArgs(a)];
+ const fields=`o.version case_version,${select.replaceAll(canonicalOwner,dailyOwner).replace('('+linkedCase+') case_id','('+dailyCase+') case_id')},coalesce((SELECT name FROM staff_users WHERE operator_id=t.operator_id AND id=(${dailyOwner})),(SELECT name FROM staff_users WHERE operator_id=t.operator_id AND id=t.owner_id)) responsible,
+ ${dueDay} due_day,coalesce(o.next_action,s.next_action,'') next_action`;
+ const item=(r:Row)=>{
+  const masked=job==='desk'||job==='sales'&&!r.owner_id&&r.canonical_owner!==a.id||job==='lead'&&!r.owner_id&&!r.canonical_owner;
+  return {id:r.id,name:masked&&r.person_name?String(r.person_name).slice(0,1)+'＊＊':r.person_name||'LINE 來客 · '+r.id.slice(-6),
+   responsible:r.responsible||'',version:r.version,case_version:r.case_version,masked,take:job==='sales'&&!r.owner_id&&(!r.canonical_owner||r.canonical_owner===a.id),
+   edit:job!=='desk'&&(r.owner_id===a.id||r.canonical_owner===a.id||job==='owner'||job==='lead'&&!masked),
+   next_action:masked?'':r.next_action,day:r.due_day||'',at:r.last_customer_at};
+ };
+ if(d.mode==='current'){
+  const current=await stmt(env,'SELECT t.id'+base+` AND EXISTS(SELECT 1 FROM panel_line_sources map
+   JOIN crm_panel_uids u USING(operator_id,room_key) JOIN panel_links pl USING(operator_id,room_key)
+   WHERE t.source='platform' AND map.operator_id=t.operator_id AND map.channel_id=t.channel_id AND map.api_user_id=t.user_id
+   AND u.oa='U49da51a4939ff030504d002cd688dd0b' AND u.line_uid=? AND pl.person_id=(${linkedPerson})) LIMIT 2`,...params,d.room).all<Row>();
+  return json({id:current.results.length===1?current.results[0].id:null});
+ }
+ const caseAccess=job==='owner'?'1':"o.owner_id=?";
+ const caseArgs=job==='owner'?[]:[a.id];
+ const separateCases=` FROM opportunities o JOIN businesses b ON b.id=o.business_id AND b.operator_id=o.operator_id
+  JOIN staff_users u ON u.operator_id=o.operator_id AND u.id=o.owner_id WHERE o.operator_id=? AND ${caseAccess} AND ${actorGuard}
+  AND NOT EXISTS(SELECT 1 FROM crm_inbox_threads t WHERE t.operator_id=o.operator_id AND ${channelScope} AND (${dailyCase})=o.id)`;
+ const caseRow=(r:Row)=>({id:'case:'+r.id,name:r.name,responsible:r.responsible,version:r.version,case_version:r.version,masked:false,take:false,edit:true,next_action:r.next_action,day:r.day||'',at:0});
+ const caseFields="o.id,b.name,u.name responsible,o.version,o.next_action,date(o.followup_at,'+8 hours') day";
+ if(['pending','today'].includes(d.mode)){
+  const page=d.page??0;if(!Number.isSafeInteger(page)||page<0||page>100000)fail(400,'頁碼錯誤');
+  const condition=d.mode==='pending'?pendingFilter:`t.status<>'resolved' AND ${dueDay}=date('now','+8 hours')`;
+  const limit=20,offset=page*limit;
+  const rows=(await stmt(env,'SELECT '+fields+base+' AND '+condition+' ORDER BY t.last_customer_at DESC,t.id LIMIT ? OFFSET ?',...params,limit+1,offset).all<Row>()).results;
+  const items=rows.map(item);
+  if(d.mode==='today'&&job!=='desk'&&items.length<=limit){
+   const n=await stmt(env,'SELECT count(*) n'+base+' AND '+condition,...params).first<{n:number}>();
+   const other=await stmt(env,'SELECT '+caseFields+separateCases+" AND o.stage NOT IN ('won','lost') AND date(o.followup_at,'+8 hours')=date('now','+8 hours') ORDER BY o.followup_at,o.id LIMIT ? OFFSET ?",a.operator_id,...caseArgs,...actorArgs(a),limit+1-items.length,Math.max(0,offset-(n?.n||0))).all<Row>();
+   items.push(...other.results.map(caseRow));
+  }
+  return json({items:items.slice(0,limit),more:items.length>limit,manager:job==='owner'||job==='lead'});
+ }
+ if(typeof d.id==='string'&&/^case:[\w-]{1,100}$/.test(d.id)&&job!=='desk'){
+  const id=d.id.slice(5);
+  const args=[a.operator_id,...caseArgs,...actorArgs(a),id];
+  const readCase=()=>stmt(env,'SELECT '+caseFields+separateCases+' AND o.id=?',...args).first<Row>();
+  const c=await readCase();if(!c)fail(404,'找不到可跟進案件');
+  if(d.mode==='detail'){
+   const q=await stmt(env,"SELECT m.body FROM messages m JOIN conversations v ON v.id=m.conversation_id AND v.operator_id=m.operator_id WHERE v.operator_id=? AND v.opportunity_id=? AND m.direction='in' AND m.status<>'removed' ORDER BY m.created_at DESC,m.id DESC LIMIT 1",a.operator_id,id).first<Row>();
+   const log=await stmt(env,"SELECT json_extract(e.detail,'$.note') body,e.created_at,u.name actor FROM activity_events e JOIN staff_users u ON u.id=e.actor_id AND u.operator_id=e.operator_id WHERE e.operator_id=? AND e.opportunity_id=? AND e.action='crm_followup' ORDER BY e.created_at DESC LIMIT 30",a.operator_id,id).all();
+   if(!(await readCase()))fail(404,'案件歸屬已變更');
+   return json({item:caseRow(c),question:q?.body||'尚無可核對的客戶來訊',tags:[],notes:log.results});
+  }
+  if(d.mode!=='save-step'||!d.fields)fail(400,'無效操作');
+  const f=d.fields,v=version(f.version),note=text(f.body,'跟進紀錄',1000),next=text(f.next_action??'','下一步',500,true),day=followDay(f.followup_at);
+  if(typeof f.request_key!=='string'||!/^[a-f0-9-]{36}$/.test(f.request_key))fail(400,'請求識別無效');
+  const eid=await digest([a.operator_id,a.id,id,f.request_key].join('|')),details=JSON.stringify({note,next_action:next,followup_at:day});
+  const replay=await stmt(env,'SELECT detail FROM activity_events WHERE operator_id=? AND id=?',a.operator_id,eid).first<Row>();
+  if(replay){if(replay.detail!==details)fail(409,'請求識別已使用');return json({ok:true});}
+  const at=now();
+  const result=await env.DB.batch([
+   stmt(env,'UPDATE opportunities SET next_action=?,followup_at=?,version=version+1,updated_at=? WHERE id IN(SELECT o.id'+separateCases+' AND o.id=? AND o.version=?)',next,day?day+'T12:00:00+08:00':'',at,...args,v),
+   stmt(env,"INSERT INTO activity_events(id,operator_id,opportunity_id,actor_id,action,detail,created_at) SELECT ?,?,?,?,'crm_followup',?,? WHERE changes()=1",eid,a.operator_id,id,a.id,details,at)
+  ]);
+  if(!result[0].meta.changes)fail(409,'案件已變更，請更新');
+  return json({ok:true});
+ }
+ if(typeof d.id!=='string'||!/^[-\w]{1,100}$/.test(d.id))fail(400,'請選擇對話');
+ const read=()=>stmt(env,'SELECT t.*,'+fields+base+' AND t.id=?',...params,d.id).first<Row>();
+ const t=await read();if(!t)fail(404,'找不到可操作的客戶，請更新名單');
+ env.auditTrail?.person(t.person_id);
+ const summary=item(t);
+ if(d.mode==='detail'){
+  if(summary.masked)return json({item:summary,notes:[],question:'',tags:[]});
+  const src=incoming(t);
+  const message=await stmt(env,'SELECT body,detail FROM ('+src.sql+") WHERE state<>'removed' ORDER BY at DESC,id DESC LIMIT 1",...src.args).first<Row>();
+  const notes=(await stmt(env,'SELECT n.body,n.created_at,u.name actor FROM crm_thread_notes n JOIN staff_users u ON n.operator_id=u.operator_id AND n.actor_id=u.id WHERE n.operator_id=? AND n.thread_id=? ORDER BY n.created_at DESC,n.id DESC LIMIT 30',a.operator_id,t.id).all()).results;
+  const panelRoom=t.person_id&&t.source==='platform'?await stmt(env,`SELECT u.line_uid FROM panel_line_sources x JOIN crm_panel_uids u USING(operator_id,room_key) JOIN panel_links p USING(operator_id,room_key)
+   WHERE x.operator_id=? AND x.channel_id=? AND x.api_user_id=? AND p.person_id=? AND u.oa='U49da51a4939ff030504d002cd688dd0b' LIMIT 2`,a.operator_id,t.channel_id,t.user_id,t.person_id).all<Row>():null;
+  const current=await read();if(!current||current.version!==t.version||item(current).masked)fail(409,'資料已異動，請重新開啟');
+  const kind=message?.detail&&JSON.parse(message.detail).type;
+  const label:Record<string,string>={image:'圖片',video:'影片',audio:'語音',sticker:'貼圖',file:'檔案'};
+  return json({item:summary,question:message?.body||(message?'客戶傳送了'+(label[kind]||'附件'):'尚無可讀的客戶問題'),notes,tags:JSON.parse(t.tags||'[]'),room_uid:panelRoom?.results.length===1?panelRoom.results[0].line_uid:null,person_id:t.person_id,case_id:t.case_id});
+ }
+ if(!['take','save-step'].includes(d.mode)||!d.fields||typeof d.fields!=='object')fail(400,'無效操作');
+ if(d.mode==='save-step'&&!summary.edit)fail(403,'請先認領或由主責人記錄');
+ return mutate(new Request('https://local.invalid/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d.fields)}),env,a,t,d.mode,true);
 }

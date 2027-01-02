@@ -87,7 +87,7 @@ async function input(req:Request,env:Env,a:Actor,path:string,fields:string[]){
  }
  return {d,replay:null};
 }
-function reassign(env:Env,a:Actor,k:Kind,id:string,prev:string|null,to:string,v:number,reason:string,guard="1"){
+export function reassign(env:Env,a:Actor,k:Kind,id:string,prev:string|null,to:string,v:number,reason:string,guard="1"){
  const {field,table,col}=resources[k],op=a.operator_id,at=now();
  const check=k==='tenants'?'is_tenant=1 AND '+serviceVersion+'=?':'version=?'+(k==='customers'?" AND status='active'":'');
  return [

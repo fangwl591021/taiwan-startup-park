@@ -160,3 +160,45 @@ test('P3.6 verified staff gateway concurrent reply and platform OA isolation',as
  assert.equal(row.operator_id,platform);assert.equal(row.provider_id,'fixture-provider');assert.equal(row.user_id,uid);
  assert.equal((await f.list('owner-a')).items.length,1);
 });
+
+test('daily home masks the pool, serializes competing claims, persists note and Taipei follow-up once',async t=>{
+ const {s,hook,event,call,raw}=await fixture(t);
+ await hook([event()]);
+ const path=base+'daily',queue=async(who,mode='pending')=>(await call(who,path,{mode})).items;
+ const first=(await queue('sales-a1'))[0];
+ assert.ok(first.masked&&first.take);
+ assert.equal((await call('sales-a1',path,{mode:'detail',id:first.id})).question,'');
+ assert.deepEqual(await queue('owner-b'),[]);
+ const take=who=>raw(who,path,{mode:'take',id:first.id,fields:{version:first.version,request_key:requestKey()}});
+ const results=await Promise.all(['sales-a1','sales-a2'].map(take));
+ assert.equal(results.filter(r=>r.status===200).length,1);
+ const winner=results[0].status===200?'sales-a1':'sales-a2',other=winner==='sales-a1'?'sales-a2':'sales-a1';
+ assert.deepEqual(await queue(other),[]);
+ const d=await call(winner,path,{mode:'detail',id:first.id});
+ assert.match(d.question,/借址/);assert.ok(d.item.responsible);
+ const day=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+ const save={mode:'save-step',id:first.id,fields:{version:d.item.version,body:'已核對需求',next_action:'確認報價',followup_at:day,request_key:requestKey()}};
+ await call(winner,path,save);await call(winner,path,save);
+ const next=await queue(winner,'today');assert.equal(next.length,1);assert.equal(next[0].next_action,'確認報價');
+ assert.equal((await call(winner,path,{mode:'detail',id:first.id})).notes.length,1);
+ assert.equal(s.prepare('SELECT count(*) n FROM crm_inbox_outbox').get().n,0);
+ await call(other,path,save,404);
+ await call('finance-a',path,{mode:'pending'},403);
+});
+
+test('daily home includes an existing CRM case due today without a LINE thread',async t=>{
+ const {s,call}=await fixture(t);
+ const day=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+ const c=s.prepare("SELECT id,owner_id FROM opportunities WHERE operator_id='op-a' AND owner_id='sales-a1' LIMIT 1").get();
+ s.prepare("UPDATE opportunities SET followup_at=?,next_action='聯絡承辦人',stage='contact' WHERE id=?").run(day+'T09:30:00+08:00',c.id);
+ const path=base+'daily',id='case:'+c.id;
+ const list=await call('sales-a1',path,{mode:'today'});
+ assert.ok(list.items.some(r=>r.id===id));
+ await call('sales-a2',path,{mode:'detail',id},404);
+ const {item}=await call('sales-a1',path,{mode:'detail',id});
+ assert.equal(item.next_action,'聯絡承辦人');
+ const save={id,mode:'save-step',fields:{version:item.version,body:'已電話跟進',next_action:'等待補件',followup_at:'',request_key:requestKey()}};
+ await call('sales-a1',path,save);await call('sales-a1',path,save);
+ assert.equal((await call('sales-a1',path,{id,mode:'detail'})).notes.length,1);
+ assert.ok(!(await call('sales-a1',path,{mode:'today'})).items.some(r=>r.id===id));
+});

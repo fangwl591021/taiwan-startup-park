@@ -27,7 +27,7 @@ export function icon(key:string){
  return '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="'+icons[key==='management'?'dashboard':key==='security'?'activity':key==='renewal'?'contracts':key==='shared-inbox'?'chat':key==='audit'?'activity':key==='governance'?'staff':key]+'"/></svg>';
 }
 const sections=[
- ['日常工作','dashboard','management','governance','visitors','pipeline','shared-inbox','chat','crm','knowledge'],
+ ['日常工作','daily','dashboard','management','governance','visitors','pipeline','shared-inbox','chat','crm','knowledge'],
  ['借址服務','tenants','renewal','catalog'],
  ['主管核查','changes','review','risk','activity','audit','security'],
  ['工具與設定','templates','line-hub','platform-workspaces','staff','modules','line-settings','integrations']

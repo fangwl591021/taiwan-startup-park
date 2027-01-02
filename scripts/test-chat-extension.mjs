@@ -68,6 +68,10 @@ const server=http.createServer(async(req,res)=>{
  if(d.action==='officialProfile')return res.end(JSON.stringify({ok:true,notes:d.entries.notes.length}));
  if(d.action==='serviceReview')return res.end(JSON.stringify({items:[{label:'首接甲',rooms:1,replies:2}],unknown:{rooms:1,replies:1},customers:[{name:'公司甲',replies:1}]}));
  if(d.action==='crmFollowup')return res.end(JSON.stringify({ok:true,created_at:'2027-01-01T09:30:00.000Z',actor:'測試人員'}));
+ if(d.action==='dailyWork'){
+  const row={id:'test-daily',name:'待辦測試客戶',version:1,responsible:'客服甲',next_action:'確認報價',day:'',edit:true};
+  return res.end(JSON.stringify(d.entries.mode==='detail'?{item:row,question:'借址年費？',notes:[],tags:[]}:{manager:true,items:d.entries.mode==='pending'?[row]:[],more:false}));
+ }
  if(d.action==='overview'){
   const days=Array.from({length:60},(_,i)=>({date:new Date(Date.UTC(2026,10,3+i)).toISOString().slice(0,10),joined:i%13+4,first_in:i%7+1,purchased:i%2,registered:i%9+3,opened:i%6+1,won:i%3+1,lost:i%2,amount:10000*(i%3+1)}));
   if(overviewOffline)for(const v of days){v.joined=v.first_in=null;v.won=v.lost=v.amount=0;}
@@ -174,6 +178,12 @@ try{
  await el('#expand').click();
  await expect(el('#expand')).toHaveText('縮小');
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(view.width);
+ await expect(el('#daily')).toContainText('新客待回覆');
+ await el('#daily .daily-row').first().click();
+ await expect(el('#daily')).toContainText('借址年費？');
+ await expect(el('#daily details')).not.toHaveAttribute('open','');
+ await expect(el('#daily')).toContainText('客服甲');
+ await el('[data-view=monitor]').click();
  await expect(el('#desk')).toBeVisible();
  await expect(el('#timeline .bubble')).toHaveCount(6);
  await expect(el('#timeline .bubble').filter({hasText:'公司甲的來訊'})).toHaveCount(1);
@@ -285,7 +295,7 @@ try{
  await el('#crm-everyone').click();
  await expect(el('#crm-list button')).toHaveCount(2);
  console.log('PASS event-only refresh, stable list, preserved notes on offline poll and CRM event tab');
- await el('[data-view=all]').click();
+ await frame().evaluate(()=>display('all')); // retained aggregate renderer
  await expect(el('#ov-data')).toBeVisible();
  await expect(el('#lead-rows .lead-item')).toHaveCount(2);
  await expect(el('#lead-rows')).toContainText('待核對身分');
@@ -341,7 +351,7 @@ try{
  await expect(el('#audience-count')).toContainText('已選 1');
  await el('#campaign-text').fill('借址服務');
  await expect(el('#campaign-preview')).toHaveText('借址服務');
- await el('[data-view=stats]').click();
+ await el('[data-view=daily]').click();
  await el('#expand').click();
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(390);
  await expect(el('#draft textarea')).toHaveValue('private');
@@ -367,7 +377,7 @@ try{
  await expect(el('#customer')).toContainText('公司甲');
  await expect(el('#signatures')).not.toContainText('測試客服');
  expect(ctx.pages().length).toBe(1);
- expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn','signals','crmList','groupList','rememberGroup','insights','overview','campaigns','audience','lineThread','linePreview','lineContent','leadList','activityStamp','crmFollowup','serviceReview','officialProfile'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
+ expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn','signals','crmList','groupList','rememberGroup','insights','overview','campaigns','audience','lineThread','linePreview','lineContent','leadList','activityStamp','crmFollowup','serviceReview','officialProfile','dailyWork'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
  expect(ctx.pages().length).toBe(1);
  await el('#close').click();
  await expect.poll(()=>!!frame()).toBe(false);
@@ -437,6 +447,7 @@ try{
  await expect.poll(()=>!!frame()).toBe(true);
  await el('#expand').click();
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(view.width);
+ await el('[data-view=monitor]').click();
  await expect(el('#sync-all')).toBeEnabled();
  await el('#sync-all').click();
  await expect.poll(()=>ctx.pages().length,{timeout:12000}).toBe(2);
@@ -461,6 +472,7 @@ try{
  await page.mouse.click(view.width-60,view.height-100);
  await expect.poll(()=>!!frame()).toBe(true);
  await el('#expand').click();
+ await el('[data-view=monitor]').click();
  await expect(el('#batch-note')).toContainText('已掃描 3 / 3',{timeout:9000});
  expect(marks.size).toBe(3);
  expect(syncMetrics.some(r=>r.phase==='contacts'&&r.threads===3&&r.avatars===2&&r.groups===1&&r.checked===2&&r.scanned===0)).toBe(true);
@@ -649,6 +661,7 @@ try{
  expect(delta).toEqual([['next'],['current','next']]);
  console.log('PASS saturation stop, skipped unchanged room and incremental message boundary');
  await el('#expand').click();
+ await el('[data-view=monitor]').click();
  await page.evaluate(()=>{
   const a=document.createElement('a');
   a.href=location.pathname.split('/chat/')[0]+'/chat/U'+'9'.repeat(32);
@@ -752,7 +765,7 @@ try{
  console.log('PASS select unscanned customer in same page');
  await el('#expand').click();
  await expect.poll(()=>frame().evaluate(()=>innerWidth)).toBe(view.width);
- await el('#home').click();
+ await expect(el('#daily')).toBeVisible();
  await expect(el('nav')).toBeVisible();
  await el('[data-view=crm]').click();
  await page.evaluate(()=>{history.pushState({},'',location.pathname.replace(/U9{32}$/,'U'+'8'.repeat(32)));});

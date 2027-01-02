@@ -714,9 +714,9 @@ for(const b of document.querySelectorAll('[data-filter]'))b.onclick=()=>{
  for(const a of document.querySelectorAll('[data-filter]'))a.classList.toggle('active',a===b);
  renderList();
 };
-$('#home').onclick=()=>display('all');
+$('#home').onclick=()=>display('daily');
 $('#back-panel').onclick=()=>$('#expand').click();
-$('#go-stats').onclick=()=>display('stats');
+$('#go-stats').onclick=()=>display('daily');
 $('#go-library').onclick=()=>display('archive');
 
 let room='',generation=0,stamp='',checking=false,request=0;
@@ -886,6 +886,7 @@ function suggest(uid,list){
  },650);
 }
 function wipe(keepLists=false){
+ $('#current-task').hidden=true;$('#current-task').replaceChildren();
  resetPreview();
  resetLineView();
  if(typeof clearMarketing==="function"){
@@ -933,7 +934,7 @@ async function sync(force=false){
     if(full&&view==='monitor')void loadMonitorClients();
     void showVisible().catch(()=>{});
    }
-   void scan(force);void load('lookup');
+   void scan(force);void load('lookup');if(!full)void compactTask(room,generation);
   }
  }catch{wipe();stamp='';$('#status').dataset.tone='error';$('#status').textContent='請重新整理 LINE OA 或重新載入擴充功能。';}
  finally{checking=false;}
@@ -950,7 +951,7 @@ async function load(action,extra={}){
   const context=await send({action:'context'});
   if(id!==request||rev!==generation)return;
   if(r.stale||context.room!==active){switchNow();return;}
-  if(r.expired){resetLineView();library=null;invalidateOverview();captured.clear();invalidateDirectory();clearMarketing();resetHint(true);reportSeq=0;lastReport='';threads.clear();directory.clear();renderList();renderThread();drawLibrary();status('請在同一瀏覽器登入員工後台，再按更新。');return;}
+  if(r.expired){$('#current-task').replaceChildren();$('#daily').replaceChildren();$('#manager-link').hidden=true;if(full&&view==='daily')mountDaily();resetLineView();library=null;invalidateOverview();captured.clear();invalidateDirectory();clearMarketing();resetHint(true);reportSeq=0;lastReport='';threads.clear();directory.clear();renderList();renderThread();drawLibrary();status('請在同一瀏覽器登入員工後台，再按更新。');return;}
   status(r.error||'',r.error?'error':'normal');
   if(r.error)return;
   if(action==='create'||action==='link'||action==='unlink')return load('lookup');
@@ -1031,10 +1032,28 @@ function redact(value){
  return value.replace(/(?:聯絡人|姓名|負責人|收件人|聯絡電話|手機|信箱|電郵|戶名|帳戶|公司名稱|抬頭|住址|統一編號|LINE\s*ID)\s*[:：是為]?\s*[^,，。!！?？\n]+|[\u4e00-\u9fff]{2,18}(?:有限公司|企業社|事務所)|[\u4e00-\u9fff]{2,4}(?:先生|小姐|女士)/gi,'〔已遮蔽〕').replace(/(?:我叫|我是|姓名[：:]?)\s*[一-龥]{2,4}|[A-Za-z]+(?=您好|你好)|(?:LINE|電話|手機|地址|統編|戶名|信箱)[:：]\s*[^，。\n]+/gi,'〔已遮蔽〕').replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+|[A-Z][12]\d{8}|\d[\d\s-]{5,}\d|[\u4e00-\u9fff]{2,8}(?:先生|小姐|有限公司)|[\u4e00-\u9fff]+(?:路|街|巷)\S*號/gi,'〔已遮蔽〕');
 }
 let full=false,view='all',running=false,cancelled=false,library=null,rows=new Map(),uploads=new Set(),reading=false,started=false;
+async function compactTask(active,rev){
+ const box=$('#current-task');box.hidden=true;box.replaceChildren();
+ if(full||runner||!/^U[a-f0-9]{32}$/.test(active))return;
+ const data=await send({action:'dailyWork',entries:{mode:'current',room:active}}).catch(()=>null);
+ if(full||disposed||rev!==generation||active!==room||!data?.id)return;
+ box.hidden=false;window.mountServiceDaily(box,entries=>send({action:'dailyWork',entries}),{id:data.id,home:()=>$('#daily-entry').click(),customer:openDailyCustomer});
+}
+function openDailyCustomer(id,uid){
+ if(/^U[a-f0-9]{32}$/.test(uid||'')){void showClient({line_uid:uid});return;}
+ window.open('https://taiwan-startup-park-staff.fangwl591021.workers.dev/#daily-person='+encodeURIComponent(id),'_blank','noopener');
+}
+function mountDaily(){
+ window.mountServiceDaily($('#daily'),entries=>send({action:'dailyWork',entries}),{
+  manager:allowed=>{$('#manager-link').hidden=!allowed;},
+  customer:openDailyCustomer
+ });
+}
 function display(next){
  if(!full||next!=='monitor'){resetLineView();closeMedia();$('#timeline').replaceChildren();}
  if(!full||next!=='monitor')resetPreview();
  view=next;
+ if(full){$('#current-task').hidden=true;$('#current-task').replaceChildren();}else void compactTask(room,generation);
  document.body.classList.toggle('full',full);
  const desk=full&&view==='monitor';
  $('#desk').hidden=!desk;
@@ -1048,11 +1067,13 @@ function display(next){
   renderList();renderThread();
  }else $('main').insertBefore(editor,$('#crm'));
  if((desk?selected:room)!==hintRoom){resetHint(true);hintRoom='';}
- if(!runner&&room&&view!=='crm'&&!(full&&view==='all')&&(!desk||selected===room)){suggest(room,[...rows.values()]);void scan();}
+ if(!runner&&room&&view!=='daily'&&view!=='crm'&&!(full&&view==='all')&&(!desk||selected===room)){suggest(room,[...rows.values()]);void scan();}
  const overview=full&&view==='all';
  $('#overview').hidden=!overview;
  $('main').classList.toggle('overview',overview);
- for(const s of document.querySelectorAll('main section'))s.hidden=full?s.id!==(view==='current'?'crm':view):['stats','archive'].includes(s.id);
+ for(const s of document.querySelectorAll('main > section'))s.hidden=full?s.id!==(view==='current'?'crm':view):['stats','archive'].includes(s.id);
+ $('#daily').hidden=!full||view!=='daily';
+ if(full&&view==='daily')mountDaily();else $('#daily').replaceChildren();
  if(overview)void loadOverview();else clearOverview();
  if(full&&['all','crm'].includes(view))showLeads(view);
  else clearLeads();
@@ -1064,11 +1085,13 @@ function display(next){
  if(full&&view==='crm'){if(!$('#crm-list').childElementCount)void loadClients(0);}
  else clearClients();
  for(const b of document.querySelectorAll('nav button'))b.classList.toggle('active',b.dataset.view===view);
+ $('#daily-entry').hidden=full;
  $('#expand').textContent=full?'縮小':'放大';
  window.scrollTo(0,0);
 }
+$('#daily-entry').onclick=()=>{full=true;parent.postMessage('full','https://chat.line.biz');display('daily');};
 $('#expand').onclick=()=>{
- full=!full;parent.postMessage(full?'full':'compact','https://chat.line.biz');display(full?'monitor':'all');
+ full=!full;parent.postMessage(full?'full':'compact','https://chat.line.biz');display(full?'daily':'all');
  if(full)refreshLibrary(generation);
 };
 for(const b of document.querySelectorAll('nav button'))b.onclick=()=>display(b.dataset.view);
@@ -1094,6 +1117,7 @@ function drawLibrary(){
   if(!library)$('#'+page).hidden=true;
  }
  if(full&&view==='crm'&&library)$('#crm-tabs').hidden=false;
+ if(view!=='daily')$('#manager-link').hidden=!library;
  if(!library&&!runner)$('#sync-summary').textContent='需總管理員登入';
  const cases=$('#cases'),totals=$('#totals');
  const summary=$('#coverage');summary.replaceChildren();

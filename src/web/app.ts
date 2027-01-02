@@ -177,8 +177,10 @@ function pagination(kind:string){
  const meta=listMeta[kind];if(!meta)return '';
  return '<div class="list-pagination" aria-label="列表分頁"><span>共 '+e(meta.total)+' 筆 · 第 '+(listIndex[kind]+1)+' 頁</span><div><button data-list-page="'+kind+'" data-direction="previous" '+(listIndex[kind]===0?'disabled':'')+'>上一頁</button><button data-list-page="'+kind+'" data-direction="next" '+(!meta.next_cursor?'disabled':'')+'>下一頁</button></div></div>';
 }
+const dailyHome=()=>!!me?.shared_inbox&&['sales','lead','desk','owner'].includes(me.crm_job);
 async function loadPageData(){
  const current=page,revision=++viewRevision;
+ if(current==='daily')return true;
  if(current==='knowledge'){const r=await api('/website-knowledge');if(revision!==viewRevision||page!==current)return false;kb=r;return true;}
  if(current==='changes'){const r=await api('/changes');if(revision!==viewRevision||page!==current)return false;changeData=r;return true;}
  if(current==='visitors'||current==='review'){const result=await api(analysis.path(current));if(revision!==viewRevision||page!==current)return false;insightData=result;return true;}
@@ -273,7 +275,7 @@ async function loginScreen(){
 }
 async function start(){
 
- try{me=await api('/me');systemView=me.platform_access&&(me.role==='platform_admin'||new URL(location.href).searchParams.get('workspace')==='platform');page=systemView?(['line-login','line-account'].includes(new URL(location.href).searchParams.get('section')||'')?'system-login':'system-overview'):'dashboard';if(me.role==='business_admin')page='platform-workspaces';[staff,workspaceModules]=['platform_admin','business_admin'].includes(me.role)?[[],[]]:await Promise.all([api('/staff'),api('/workspace/modules').then(r=>r.modules)]);const member=location.hash.match(/^#assistant=([a-zA-Z0-9_-]{1,100})$/)?.[1];
+ try{me=await api('/me');systemView=me.platform_access&&(me.role==='platform_admin'||new URL(location.href).searchParams.get('workspace')==='platform');page=systemView?(['line-login','line-account'].includes(new URL(location.href).searchParams.get('section')||'')?'system-login':'system-overview'):'dashboard';if(!systemView&&dailyHome()&&(me.crm_job==='sales'||me.crm_job==='desk'||location.hash==='#daily'))page='daily';if(!systemView&&location.hash==='#supervisor'&&me.management_center)page='management';if(me.role==='business_admin')page='platform-workspaces';[staff,workspaceModules]=['platform_admin','business_admin'].includes(me.role)?[[],[]]:await Promise.all([api('/staff'),api('/workspace/modules').then(r=>r.modules)]);const member=location.hash.match(/^#assistant=([a-zA-Z0-9_-]{1,100})$/)?.[1];
  if(member)window.history.replaceState(null,'',location.pathname+location.search);
  const fromAssistant=member&&!systemView&&chatView()&&workspaceModules.some(m=>m.key==='crm'&&m.enabled);
  const chatLink=location.hash.match(/^#chat(?:-new|=([a-zA-Z0-9_-]{1,100})(?:&cursor=([^&]{0,1000}))?)?$/);
@@ -284,12 +286,15 @@ async function start(){
   if(chatLink[2]){listIndex.chat=1;listCursors.chat.push(new URLSearchParams(location.hash.slice(1)).get('cursor'));}
   window.history.replaceState(null,'',location.pathname+location.search);
  }
+ const dailyPerson=location.hash.match(/^#daily-person=([\w-]{1,100})$/)?.[1];
+ if(dailyPerson&&!systemView&&dailyHome()&&me.crm_job!=='desk')page='crm';
  if(fromAssistant)page='crm';
  if(/^#crm-ownership(?:=[\w-]+)?$/.test(location.hash)&&me.crm_job)page='governance';
  const setup=(location.hash==='#staff-setup'||new URL(location.href).searchParams.get('setup')==='staff')&&me.manage_staff&&!me.staff_site&&owner();
  if(setup){systemView=false;page='staff';window.history.replaceState(null,'',location.pathname);}
- if(me.crm_job==='desk')page=me.shared_inbox?'shared-inbox':'governance';
+ if(me.crm_job==='desk')page=me.shared_inbox?'daily':'governance';
  root.innerHTML='';await refresh();
+ if(dailyPerson&&page==='crm'){window.history.replaceState(null,'',location.pathname+location.search);await workspaces.showPerson(dailyPerson);}
  if(openChat&&chatLink[1]&&!locked&&selectedChat!==chatLink[1]){
   selectedChat='';const content=document.querySelector('#chat-detail');
   if(content)content.textContent='找不到原對話，請更新側欄後重新選取。';
@@ -327,13 +332,14 @@ function render(loading=false){
   const entry=['governance','','職務與歸屬'];
   nav=me.crm_job==='desk'?[entry]:[...nav,entry];
  }
+ if(dailyHome()&&enabled('crm'))nav=[['daily','','客服待辦'],...nav.filter(n=>!(['sales','desk'].includes(me.crm_job)&&n[0]==='dashboard'))];
  if(me.management_center&&enabled('crm'))nav.push(['management','','經營儀表板']);
  if(me.security_center&&enabled('crm'))nav.push(['security','','資料治理']);
  if(me.renewal_center&&enabled('crm'))nav.push(['renewal','','合約與續約']);
  if(me.shared_inbox&&enabled('crm'))nav.push(['shared-inbox','','LINE 共用客服中心']);
  if(me.audit_center&&enabled('crm'))nav.push(['audit','','操作稽核中心']);
  const title=page==='operations'?'租戶維運':nav.find(n=>n[0]===page)?.[2]||'總覽';
- const shellHtml='<div class="shell workbench"><button class="scrim" data-action="menu-close" aria-label="關閉導覽"></button><aside class="sidebar" id="workspace-sidebar"><a class="brand" href="#" data-page="'+(me.role==='business_admin'?'platform-workspaces':'dashboard')+'"><span class="brand-mark">園</span><span class="brand-label">台灣創業園<small>TAIWAN STARTUP PARK</small></span></a><div class="workspace-label">'+(me.role==='business_admin'?'企業工作台':'業者工作台')+'</div><nav>'+navigation(nav,page)+'</nav><div class="learning-links">'+(chatView()&&enabled('crm')&&!me.sandbox?'<a data-action="assistant" href="/assistant.html" target="_blank" rel="noopener" title="客服助手" aria-label="客服助手"><span aria-hidden="true">◫</span><span class="link-label">客服助手</span></a>':'')+'<a href="/tutorial.html" aria-label="操作教學影片" title="操作教學影片"><span aria-hidden="true">▶</span><span class="link-label">操作教學影片</span></a>'+(me.sandbox?'<a href="https://taiwan-startup-park.fangwl591021.workers.dev/" target="_blank" rel="noopener" aria-label="返回正式工作台" title="返回正式工作台"><span aria-hidden="true">↗</span><span class="link-label">返回正式工作台</span></a>':owner()?'<a href="https://taiwan-startup-park-demo.fangwl591021.workers.dev/" target="_blank" rel="noopener" aria-label="開啟測試帳號模擬" title="開啟測試帳號模擬"><span aria-hidden="true">↗</span><span class="link-label">開啟測試帳號模擬</span></a>':'')+'</div><div class="sidebar-bottom"><span class="status-dot"></span>'+(me.demo?'獨立測試環境':'企業工作環境')+'<small>借址登記服務</small></div></aside><div class="workspace"><header class="topbar"><button class="sidebar-toggle" data-action="sidebar-toggle" aria-controls="workspace-sidebar" aria-expanded="true" aria-label="收合側欄" title="收合側欄">⇤</button><button class="menu-button" data-action="menu" aria-label="開啟導覽">☰</button><div class="crumb">工作台 <span>/</span> '+e(title)+'</div><div class="identity"><span class="avatar">'+e(me.name.slice(-1))+'</span><div>'+e(me.name)+'<small>'+e(me.manage_staff?'總管理員':roleNames[me.role])+'</small></div><button class="text-button" data-action="logout">登出</button></div></header>'+(me.demo?'<div class="demo-strip"><span>示範</span>虛構資料，與正式環境分開<button class="text-button" data-action="logout">切換測試帳號</button></div>':'')+'<main id="main"><div class="page-heading"><div><p class="eyebrow">'+e(me.operator_name)+'</p><h1>'+e(title)+'</h1><p class="subtitle">'+e(({'platform-workspaces':'業者與企業分開管理，原平台完整模組持續整合。',visitors:'每份問卷連結一筆案件，點選來客可更新跟進進度。',knowledge:'查詢台灣創業園的服務、方案與據點，點選來源可核對官網。',changes:'收集客戶的程式輸出調整需求，審核後再交由開發人員修改。',review:'主管專用 · 點選提醒查看依據、記錄處理結果。',management:'依授權統計新增、成交、服務、續約與收款。',security:'稽核異常存取、匯出申請及人員交接。',renewal:'核對合約、簽署、報價及續約進度。','shared-inbox':'依授權分派新客、接手對話及人工回覆。',audit:'查核誰在何時存取或變更資料。時間以台北時間顯示。',governance:'依職務分派新客、查看負責人與核准交接。',dashboard:'點選下方數字查看案件、合約與租戶。',pipeline:'按階段篩選，點選案件就能安排跟進或轉交。',tenants:'選擇企業，查看借址合約、帳款與續約紀錄。',chat:'每一次回覆，都能追溯實際操作人員。',activity:'每個關鍵操作，保留人員與時間。',staff:'一人一帳號，清楚分工。','line-settings':'管理官方帳號、LINE Login 與 Messaging API。',integrations:'確認連線狀態，讓每一位來客都有明確歸屬。',operations:'合約、帳務與日常服務，一次掌握。',catalog:'第一期管理登記據點；數位合作與分潤欄位預留。',risk:'查看已授權的工作對話、回覆人員和群組商機。',crm:'從 LINE 來客到借址租戶，沿用同一份客戶資料。',templates:'共用與業者私有模板，先預覽，再人工套用。',modules:'工作區權益與租戶數位租用分開管理。','line-hub':'接收、CRM、需求分類與借址成交，集中在一起。'} as Row)[page])+'</p></div>' +headingActions()+'</div><section id="content"></section><footer>台灣創業園 · 時間以台北時間顯示<span>工作通訊與操作將留存服務歷程</span></footer></main></div></div>';
+ const shellHtml='<div class="shell workbench"><button class="scrim" data-action="menu-close" aria-label="關閉導覽"></button><aside class="sidebar" id="workspace-sidebar"><a class="brand" href="#" data-page="'+(me.role==='business_admin'?'platform-workspaces':dailyHome()&&['sales','desk'].includes(me.crm_job)?'daily':'dashboard')+'"><span class="brand-mark">園</span><span class="brand-label">台灣創業園<small>TAIWAN STARTUP PARK</small></span></a><div class="workspace-label">'+(me.role==='business_admin'?'企業工作台':'業者工作台')+'</div><nav>'+navigation(nav,page)+'</nav><div class="learning-links">'+(chatView()&&enabled('crm')&&!me.sandbox?'<a data-action="assistant" href="/assistant.html" target="_blank" rel="noopener" title="客服助手" aria-label="客服助手"><span aria-hidden="true">◫</span><span class="link-label">客服助手</span></a>':'')+'<a href="/tutorial.html" aria-label="操作教學影片" title="操作教學影片"><span aria-hidden="true">▶</span><span class="link-label">操作教學影片</span></a>'+(me.sandbox?'<a href="https://taiwan-startup-park.fangwl591021.workers.dev/" target="_blank" rel="noopener" aria-label="返回正式工作台" title="返回正式工作台"><span aria-hidden="true">↗</span><span class="link-label">返回正式工作台</span></a>':owner()?'<a href="https://taiwan-startup-park-demo.fangwl591021.workers.dev/" target="_blank" rel="noopener" aria-label="開啟測試帳號模擬" title="開啟測試帳號模擬"><span aria-hidden="true">↗</span><span class="link-label">開啟測試帳號模擬</span></a>':'')+'</div><div class="sidebar-bottom"><span class="status-dot"></span>'+(me.demo?'獨立測試環境':'企業工作環境')+'<small>借址登記服務</small></div></aside><div class="workspace"><header class="topbar"><button class="sidebar-toggle" data-action="sidebar-toggle" aria-controls="workspace-sidebar" aria-expanded="true" aria-label="收合側欄" title="收合側欄">⇤</button><button class="menu-button" data-action="menu" aria-label="開啟導覽">☰</button><div class="crumb">工作台 <span>/</span> '+e(title)+'</div><div class="identity"><span class="avatar">'+e(me.name.slice(-1))+'</span><div>'+e(me.name)+'<small>'+e(me.manage_staff?'總管理員':roleNames[me.role])+'</small></div><button class="text-button" data-action="logout">登出</button></div></header>'+(me.demo?'<div class="demo-strip"><span>示範</span>虛構資料，與正式環境分開<button class="text-button" data-action="logout">切換測試帳號</button></div>':'')+'<main id="main"><div class="page-heading"><div><p class="eyebrow">'+e(me.operator_name)+'</p><h1>'+e(title)+'</h1><p class="subtitle">'+e(({'platform-workspaces':'業者與企業分開管理，原平台完整模組持續整合。',visitors:'每份問卷連結一筆案件，點選來客可更新跟進進度。',knowledge:'查詢台灣創業園的服務、方案與據點，點選來源可核對官網。',changes:'收集客戶的程式輸出調整需求，審核後再交由開發人員修改。',review:'主管專用 · 點選提醒查看依據、記錄處理結果。',management:'依授權統計新增、成交、服務、續約與收款。',security:'稽核異常存取、匯出申請及人員交接。',renewal:'核對合約、簽署、報價及續約進度。','shared-inbox':'依授權分派新客、接手對話及人工回覆。',audit:'查核誰在何時存取或變更資料。時間以台北時間顯示。',governance:'依職務分派新客、查看負責人與核准交接。',daily:'',dashboard:'點選下方數字查看案件、合約與租戶。',pipeline:'按階段篩選，點選案件就能安排跟進或轉交。',tenants:'選擇企業，查看借址合約、帳款與續約紀錄。',chat:'每一次回覆，都能追溯實際操作人員。',activity:'每個關鍵操作，保留人員與時間。',staff:'一人一帳號，清楚分工。','line-settings':'管理官方帳號、LINE Login 與 Messaging API。',integrations:'確認連線狀態，讓每一位來客都有明確歸屬。',operations:'合約、帳務與日常服務，一次掌握。',catalog:'第一期管理登記據點；數位合作與分潤欄位預留。',risk:'查看已授權的工作對話、回覆人員和群組商機。',crm:'從 LINE 來客到借址租戶，沿用同一份客戶資料。',templates:'共用與業者私有模板，先預覽，再人工套用。',modules:'工作區權益與租戶數位租用分開管理。','line-hub':'接收、CRM、需求分類與借址成交，集中在一起。'} as Row)[page])+'</p></div>' +headingActions()+'</div><section id="content"></section><footer>台灣創業園 · 時間以台北時間顯示<span>工作通訊與操作將留存服務歷程</span></footer></main></div></div>';
  if(!root.querySelector('.shell'))root.innerHTML=shellHtml;
  else {
   const template=document.createElement('template');template.innerHTML=shellHtml;
@@ -360,6 +366,7 @@ function render(loading=false){
  if(page==='shared-inbox')mountSharedInbox(content,api,e,me);
  if(page==='audit')mountAudit(content,api,e,me);
  if(page==='governance')mountGovernance(content,api,e,me);
+ if(page==='daily'&&dailyHome())(window as any).mountServiceDaily(content,(d:Row)=>api('/crm/inbox/daily','POST',d),{customer:(id:string)=>workspaces.showPerson(id).catch(err=>toast(err.message))});
  if(page==='dashboard')content.innerHTML=dashboard();
  if(page==='pipeline')content.innerHTML=pipeline();
  if(page==='tenants')content.innerHTML=tenantList();
@@ -821,7 +828,7 @@ document.addEventListener('click',async event=>{
  if(d.action==='menu-close')document.querySelector('.shell')?.classList.remove('menu-open');
  if(d.action==='close')dialog.close();
  if(d.action==='logout'){notifyAssistant();analysis.reset();insightData={};viewRevision++;clearReads();await api('/logout','POST',{});opps=[];tenants=[];chats=[];staff=[];platformData={};workspaceData={};workspaceModules=[];systemView=false;platformOffset=0;for(const kind of ['pipeline','tenants','chat'])resetList(kind);me=undefined as unknown as Row;page='dashboard';search='';filter='';dialog.close();await loginScreen();}
- if(d.page){if(me?.crm_job==='desk'&&!(me.shared_inbox&&d.page==='shared-inbox'))d.page='governance';event.preventDefault();analysis.reset(d.page);insightData={};workspaces.reset(d.page);page=d.page;search='';filter=d.stage||'';platformOffset=0;resetList(page);render(true);window.scrollTo(0,0);await refresh();}
+ if(d.page){if(me?.crm_job==='desk'&&!(me.shared_inbox&&['shared-inbox','daily'].includes(d.page)))d.page='governance';event.preventDefault();analysis.reset(d.page);insightData={};workspaces.reset(d.page);page=d.page;search='';filter=d.stage||'';platformOffset=0;resetList(page);render(true);window.scrollTo(0,0);await refresh();}
  if(d.action==='new')await newOpportunity();
  if(d.action==='new-tenant'&&owner())await newTenant();
  if(d.action==='new-staff'&&owner())newStaff();

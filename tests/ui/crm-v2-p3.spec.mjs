@@ -24,6 +24,16 @@ for(const [width,height] of [[1536,960],[390,844]])test('P3 shared inbox '+width
   await page.setViewportSize({width,height});await page.goto('/');
   await page.getByLabel('示範身分').selectOption('owner-a');await page.getByRole('button',{name:'進入示範工作台'}).click();
   if(width<600)await page.locator('[data-action=menu]').first().click();
+  await page.locator('[data-page="daily"]').click();
+  const daily=page.locator('.service-daily');await expect(daily).toContainText('今天要跟進');
+  await daily.getByRole('button',{name:/查看詢問/}).click();
+  await expect(daily).toContainText('台北借址登記');
+  await expect(daily.locator('details')).not.toHaveAttribute('open','');
+  await daily.getByLabel('下一步行動').fill('確認借址方案');
+  await daily.getByLabel('本次跟進紀錄').fill('已核對客戶問題');
+  await daily.getByRole('button',{name:'儲存跟進'}).click();
+  await expect(daily).toContainText('已儲存跟進紀錄');
+  if(width<600)await page.locator('[data-action=menu]').first().click();
   await page.locator('[data-page="shared-inbox"]').click();
   const root=page.locator('.shared-inbox');await expect(root.locator('[data-room]')).toHaveCount(1);
   await root.locator('[data-room]').click();await expect(root.locator('[data-si-messages]')).toContainText('台北借址登記');
@@ -33,7 +43,7 @@ for(const [width,height] of [[1536,960],[390,844]])test('P3 shared inbox '+width
   await root.getByRole('button',{name:'接手',exact:true}).click();
   await expect(root.getByRole('button',{name:'確認送出'})).toBeDisabled();
   await root.getByLabel('內部備註').fill('虛構內部跟進');await root.getByRole('button',{name:'儲存備註'}).click();
-  await expect(root.locator('.si-note')).toContainText('虛構內部跟進');
+  await expect(root.locator('.si-note').filter({hasText:'虛構內部跟進'})).toHaveCount(1);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   if(process.env.P3_CAPTURE==='1')await page.screenshot({path:'docs/crm-v2/p3-'+width+'.png',fullPage:true});
  }finally{await page.unrouteAll({behavior:'wait'});db.close();}

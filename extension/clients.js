@@ -599,7 +599,7 @@ $('#lead-refresh').onclick=()=>loadLeads(leadMode,leadPage);
 $('#activity-update').onclick=()=>{
  $('#activity-update').hidden=true;monitorLoaded=false;
  if(view==='crm'){selectDirectory('intake');return;}
- if(view!=='all')display('all');else{void loadOverview();void loadLeads();}
+ display('daily');
 };
 async function loadLeads(mode='all',page=0){
  if(!full||runner||page<0||!['all','crm'].includes(view))return;

@@ -1,10 +1,10 @@
-<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台灣創業園｜人工客服</title><link rel="stylesheet" href="panel.css"><link rel="stylesheet" href="overview.css">
-<header><strong>園</strong><h1>台灣創業園<small>人工客服 · 自動回覆關閉　<span id="version"></span></small></h1><button id="activity-update" hidden>有新動態 · 查看</button><div id="sync-control"><button id="sync-all" disabled class="primary" title="依 LINE 清單同步，可能標記已讀，歷史分析依用量計費">同步全部聊天室</button><small id="sync-summary" role="status">確認登入狀態中</small></div><button id="expand" disabled>放大</button><button id="close">收合</button></header>
-<nav hidden><b>服務中心</b><button data-view="all">工作總覽</button><button data-view="monitor">AI 聊天室監控</button><button data-view="crm">客戶 CRM</button><button data-view="outcomes" hidden>成交與風險分析</button><button data-view="campaign" hidden>分眾推播</button><b>資料中心</b><button data-view="archive">對話知識庫</button><button data-view="stats">客服回覆統計</button><button data-view="web">官網知識庫</button><button data-view="current">目前對話資料</button><button data-view="draft">AI 建議與草稿</button></nav>
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台灣創業園｜人工客服</title><link rel="stylesheet" href="panel.css"><link rel="stylesheet" href="overview.css"><link rel="stylesheet" href="daily.css">
+<header><strong>園</strong><h1>台灣創業園<small>人工客服 · 自動回覆關閉　<span id="version"></span></small></h1><button id="activity-update" hidden>有新動態 · 查看</button><div id="sync-control"><button id="sync-all" disabled class="primary" title="依 LINE 清單同步，可能標記已讀，歷史分析依用量計費">同步全部聊天室</button><small id="sync-summary" role="status">確認登入狀態中</small></div><button id="daily-entry">客服待辦</button><button id="expand" disabled>放大</button><button id="close">收合</button></header>
+<nav hidden><b>服務中心</b><button data-view="daily">客服待辦</button><a id="manager-link" hidden target="_blank" rel="noopener" href="https://taiwan-startup-park-staff.fangwl591021.workers.dev/#supervisor">主管後台 ↗</a><button data-view="monitor">AI 聊天室監控</button><button data-view="crm">客戶 CRM</button><button data-view="outcomes" hidden>成交與風險分析</button><button data-view="campaign" hidden>分眾推播</button><b>資料中心</b><button data-view="archive">對話知識庫</button><button data-view="web">官網知識庫</button><button data-view="current">目前對話資料</button><button data-view="draft">AI 建議與草稿</button></nav>
 <div id="desk" hidden>
 <aside><div class="row"><button id="back-panel">← 返回聊天室</button><button id="home">主控台</button></div>
 <h2>聊天室名單 <small id="room-count"></small></h2>
-<div class="row tools"><button id="go-stats">客服統計</button><button id="go-library">對話知識庫</button></div>
+<div class="row tools"><button id="go-stats">客服待辦</button><button id="go-library">對話知識庫</button></div>
 <div class="row room-kind"><label for="room-filter">聊天室搜尋</label><select aria-label="聊天室類型" id="room-kind"><option value="all">全部類型</option><option value="person">個人</option><option value="group">群組</option><option value="unknown">待辨識</option></select></div><input id="room-filter" type="search" placeholder="搜尋名稱、ID、訊息或客服">
 <div class="filters"><button class="active" data-filter="all">全部</button><button data-filter="pending">待回覆</button><button data-filter="risk">高風險詞</button></div><div id="rooms"></div></aside>
 <div id="reader"><div class="reader-head"><i class="face" id="thread-face" hidden></i><div><h2 id="thread-name">選取聊天室</h2><small id="thread-id"></small></div><b id="thread-state"></b><input type="search" id="message-filter" placeholder="搜尋本對話"></div>
@@ -46,7 +46,7 @@
 <p id="tip" role="status">等待客戶提問</p><small id="sources"></small></div>
 <h2>人工回覆草稿</h2><textarea rows="3" aria-label="人工回覆草稿" placeholder="僅供複製，切換對話即清除"></textarea><p id="warning"></p><button id="copy" class="primary">確認並複製</button><small>請核對後貼至 LINE 手動發送。近期文字遮蔽常見個資後交由阿里雲擬稿。</small><small id="copied"></small>
 <div id="analysis"><h2>對話分析</h2><div id="analysis-body" role="status">等待完整的客戶提問與客服回覆。</div></div></section>
-<section id="outcomes" hidden><div class="row"><h2>成交與風險分析</h2><button id="reload-outcomes">更新分析</button></div><small>依每位客戶最近的 CRM 案件統計。未建案的客戶另列，對話中提到的因素需由客服核對。</small><div id="outcome-data"></div></section>
+<div id="current-task" hidden></div><section id="daily" hidden></section><section id="outcomes" hidden><div class="row"><h2>成交與風險分析</h2><button id="reload-outcomes">更新分析</button></div><small>依每位客戶最近的 CRM 案件統計。未建案的客戶另列，對話中提到的因素需由客服核對。</small><div id="outcome-data"></div></section>
 <section id="campaign" hidden><h2>LINE 分眾推播</h2><small id="delivery"></small>
 <div class="crm-grid"><div><h3>1　篩選受眾</h3>
 <select id="logic"><option value="any">符合任一標籤</option><option value="all">全部標籤都符合</option></select>
@@ -94,4 +94,4 @@
 <section id="stats" hidden><h2>客服回覆統計</h2><small>已掃描的聊天室 · 每則回覆只計一次 · 署名不代表授權身分</small><div id="totals"></div></section>
 <section id="web"><h2>官網知識庫</h2><div class="row"><input id="kb-query" type="search" placeholder="搜尋費用、地區或服務" aria-label="搜尋官網"><button id="kb-clear">清除</button></div><select id="kb-category" aria-label="分類"><option value="">全部分類</option></select><small id="kb-count"></small><div id="kb-results"></div></section>
 
-<button id="reload">重新整理面板</button></main><script src="lookup.js"></script><script src="media.js"></script><script src="signals.js"></script><script src="panel.js"></script><script src="clients.js"></script><script src="overview.js"></script></html>
+<button id="reload">重新整理面板</button></main><script src="daily.js"></script><script src="lookup.js"></script><script src="media.js"></script><script src="signals.js"></script><script src="panel.js"></script><script src="clients.js"></script><script src="overview.js"></script></html>

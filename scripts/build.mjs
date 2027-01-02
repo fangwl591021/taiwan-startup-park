@@ -15,11 +15,12 @@ for(const name of ['survey','intake','insights','governance','audit-center','sha
 const modules=['app','line-workspace','monitor-console','platform-workspaces','workbench','intake','insights','governance','audit-center','shared-inbox','renewal-center','security-center','management-center'];
 const hash=createHash('sha256');
 for(const file of ['app.css','shared-inbox.css',...modules.map(name=>name+'.js')])hash.update(await readFile('dist/public/'+file));
+for(const name of ['daily.js','daily.css'])hash.update(await readFile('extension/'+name));
 const version=hash.digest('hex').slice(0,16);
 for(const name of ['index.html',...modules.map(name=>name+'.js')]){
  const file='dist/public/'+name;
  const source=await readFile(file,'utf8');
- const updated=name==='index.html'?source.replace(/\/app\.(?:css|js)"/g,path=>path.slice(0,-1)+'?v='+version+'"')
+ const updated=name==='index.html'?source.replace(/\/(?:app|daily)\.(?:css|js)"/g,path=>path.slice(0,-1)+'?v='+version+'"')
   :source.replace(/(from ['"]\.\/[\w-]+\.js)(['"])/g,'$1?v='+version+'$2');
  await writeFile(file,updated);
 }
@@ -33,5 +34,5 @@ const assistant=(await readFile('public/assistant.html','utf8')).replace('__BUIL
 await writeFile('dist/public/assistant.html',assistant);
 await writeFile('dist/public/assistant-version.json',JSON.stringify({revision}));
 
-for(const file of ['chat-demo.html','chat-demo.js','panel.css'])await cp('extension/'+file,'dist/public/'+file);
+for(const file of ['daily.js','daily.css','chat-demo.html','chat-demo.js','panel.css'])await cp('extension/'+file,'dist/public/'+file);
 await import('./package-assistant.mjs');

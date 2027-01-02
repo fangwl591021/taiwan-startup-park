@@ -215,6 +215,7 @@ async function handle(msg,id){
   if(!contact||current.url!==tab.url||current.active!==tab.active)return {stale:true};
   return request({action:'rememberGroup',oa:m[1],room,displayName:contact.displayName||''});
  }
+ if((atList||room)&&tab.active&&msg.action==='dailyWork')return request({action:'dailyWork',oa:'U49da51a4939ff030504d002cd688dd0b',room:'',entries:msg.entries});
  if((atList||room)&&tab.active&&['leadList','activityStamp','crmList','groupList','serviceReview','crmDetail','crmFollowup'].includes(msg.action)){
   const detail=msg.action==='crmDetail'||msg.action==='crmFollowup';
   if(detail&&!/^U[a-f0-9]{32}$/.test(msg.target))return {stale:true};

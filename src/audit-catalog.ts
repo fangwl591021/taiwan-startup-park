@@ -22,7 +22,7 @@ export const panels:Record<string,string>={
  lineThread:'line_thread_read',linePreview:'attachment_preview',lineContent:'download',documents:'attachment_preview',vision:'attachment_preview',
  rememberGroup:'update',crmList:'list_view',insights:'report_view',overview:'report_view',library:'list_view',campaigns:'list_view',audience:'list_view',
  campaignReview:'detail_view',campaignSave:'create',campaignApprove:'update',campaignSend:'update',crmSyncStatus:'update',checkpoint:'update',
- learn:'update',history:'update',case:'create',hint:'detail_view',crmFollowup:'update',crmClassify:'update',officialProfile:'update',signals:'update',autoCreate:'create',
+ learn:'update',history:'update',case:'create',hint:'detail_view',dailyWork:'detail_view',crmFollowup:'update',crmClassify:'update',officialProfile:'update',signals:'update',autoCreate:'create',
  create:'create',link:'update',unlink:'update'
 };
 export function describe(url:URL,method:string){
