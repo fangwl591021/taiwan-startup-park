@@ -44,7 +44,12 @@ async function showClient(c){
  box.replaceChildren();
  const p=data.person;
  line(box,'h2',p.name);line(box,'b',c.outcome||stageName(c.stage));line(box,'small',c.line_uid);
- line(box,'p','負責人 · '+(p.assigned||'未指派'));
+ line(box,'p','首接人（最早可核對歷史） · '+(p.first_service||'待核對'));
+ line(box,'p','案件主責人（下一步跟進） · '+(p.assigned||'待認領／指派'));
+ line(box,'p','最近服務人 · '+(p.last_service||'待核對'));
+ const ownership=line(box,'a','認領、指派與交接紀錄');
+ ownership.href='https://taiwan-startup-park-staff.fangwl591021.workers.dev/#crm-ownership='+encodeURIComponent(p.id);
+ ownership.target='_blank';ownership.rel='noopener';
  if(p.company_name)line(box,'p',p.company_name);
  showJourney(box,data,c,ticket);
  const labels=line(box,'div','');labels.className='crm-labels';
@@ -114,7 +119,11 @@ async function loadClients(page=clientPage){
   line(name,'span',c.name);
   const uid=line(b,'small','…'+c.line_uid.slice(-6));
   if(c.line_incoming)line(uid,'span','來訊 '+c.line_incoming+' 則').className='incoming-count';
-  line(b,'span',c.assigned||'未指派');
+  const service=line(b,'span','');
+  line(service,'span',c.assigned||'待認領／指派');
+  line(service,'small','首接 · '+(c.first_service||'待核對'));
+  line(service,'small','最近 · '+(c.last_service||'待核對'));
+  service.className='service-roles';
   line(b,'span',c.outcome||'未建案').className='stage';
   const tags=JSON.parse(c.labels||'[]').join('　/　')||'—';
   const labels=line(b,'span','');labels.className='list-tags';labels.title=tags;

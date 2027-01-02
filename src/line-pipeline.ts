@@ -1,6 +1,7 @@
 import type {Actor,Env} from './types.js';
 import {stmt,fail} from './shared.js';
 import {json} from './workspace-common.js';
+import {serviceRoles} from './crm-service-roles.js';
 import {firstContact} from './customer-journey.js';
 
 // The CRM member is the identity. A Chat Manager room is linked to Messaging
@@ -65,5 +66,5 @@ export async function linePipeline(env:Env,a:Actor,url:URL){
   stmt(env,base+'SELECT count(*) n FROM verified v WHERE NOT EXISTS(SELECT 1 FROM rooms r WHERE r.api_user_id=v.user_id)',...args)
  ]);
  const totals=Object.fromEntries(stages.map(s=>[s,Number(counts.results.find(x=>x.stage===s)?.n||0)]));
- return json({counts:totals,total:Object.values(totals).reduce((n,v)=>n+v,0),items:items.results,offset,pending:Number(pending.results[0]?.n||0)});
+ return json({counts:totals,total:Object.values(totals).reduce((n,v)=>n+v,0),items:await serviceRoles(env,a.operator_id,items.results),offset,pending:Number(pending.results[0]?.n||0)});
 }

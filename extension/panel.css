@@ -283,3 +283,6 @@ body:not(.full) #activity-update{display:none}
  .group-columns span:is(:nth-child(2),:nth-child(3)),#group-list button>:is(:nth-child(2),:nth-child(3)){display:none}
  #clients #crm-tabs button{font-size:13px;padding:7px 9px}
 }
+
+#crm-list .service-roles>*{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#crm-list .service-roles>span{font-weight:600}

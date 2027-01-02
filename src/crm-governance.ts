@@ -87,11 +87,11 @@ async function input(req:Request,env:Env,a:Actor,path:string,fields:string[]){
  }
  return {d,replay:null};
 }
-function reassign(env:Env,a:Actor,k:Kind,id:string,prev:string|null,to:string,v:number,reason:string){
+function reassign(env:Env,a:Actor,k:Kind,id:string,prev:string|null,to:string,v:number,reason:string,guard="1"){
  const {field,table,col}=resources[k],op=a.operator_id,at=now();
  const check=k==='tenants'?'is_tenant=1 AND '+serviceVersion+'=?':'version=?'+(k==='customers'?" AND status='active'":'');
  return [
-  stmt(env,`UPDATE ${table} AS b SET ${field}=?${k==='tenants'?'':',version=version+1,updated_at=?'} WHERE operator_id=? AND id=? AND ${field} IS ? AND ${check}`,to,...(k==='tenants'?[]:[at]),op,id,prev,v),
+  stmt(env,`UPDATE ${table} AS b SET ${field}=?${k==='tenants'?'':',version=version+1,updated_at=?'} WHERE operator_id=? AND id=? AND ${field} IS ? AND ${check} AND (${guard})`,to,...(k==='tenants'?[]:[at]),op,id,prev,v),
   mustChange(env),
   stmt(env,`UPDATE crm_customer_assignments SET ended_at=? WHERE operator_id=? AND ${col}=? AND ended_at IS NULL`,at,op,id),
   stmt(env,`INSERT INTO crm_customer_assignments(operator_id,id,${col},previous_id,owner_id,reason,actor_id,started_at,version) VALUES(?,?,?,?,?,?,?,?,?)`,op,uid(),id,prev,to,reason,a.id,at,v+1)
@@ -112,7 +112,7 @@ async function serve(req:Request,env:Env,a:Actor,path:string){
  const op=a.operator_id,{job,team}=a.policy!,method=req.method,url=new URL(req.url),get=method==='GET';
  const inputFor=(fields:string[])=>input(req,env,a,path,fields);
  const admin=job==='owner',desk=job==='desk',lead=job==='lead';
- url.searchParams.forEach((_,k)=>{if(!get||!['limit','cursor','q'].includes(k)||url.searchParams.getAll(k).length!==1)fail(400,'查詢條件錯誤');});
+ url.searchParams.forEach((_,k)=>{if(!get||!['limit','cursor','q','person'].includes(k)||url.searchParams.getAll(k).length!==1)fail(400,'查詢條件錯誤');});
  if(path==='roles'&&get)return json({job,team,jobs,reminder_days:a.policy!.days,manage:admin&&(!employeeEnabled(env)||await canManageStaff(env,a))});
  if(path==='teams'&&get){
   const teams=admin?(await stmt(env,'SELECT id,name FROM crm_teams WHERE operator_id=? ORDER BY name',op).all()).results:[];
@@ -150,6 +150,26 @@ async function serve(req:Request,env:Env,a:Actor,path:string){
   return commit(env,a,path,d,id,'crm_pool_created',[stmt(env,`INSERT INTO crm_people(id,operator_id,name,company_name,phone,email,source,created_at,updated_at)
    VALUES(?,?,?,?,?,?,'manual_crm',?,?)`,id,op,text(d.name,'姓名',100),text(d.company_name??'','公司名稱',150,true),phone,email,at,at)]);
  }
+ // Expose only a masked queue of unowned LINE leads to sales. Assignment is the
+ // first operation that grants normal customer scope.
+ const claimable=pool+" AND (EXISTS(SELECT 1 FROM panel_links l JOIN crm_panel_uids u USING(operator_id,room_key) WHERE l.operator_id=p.operator_id AND l.person_id=p.id AND u.oa='U49da51a4939ff030504d002cd688dd0b') OR EXISTS(SELECT 1 FROM crm_line_links l JOIN line_contacts c ON c.operator_id=l.operator_id AND c.id=l.line_contact_id JOIN line_connections n ON n.operator_id=c.operator_id AND n.id=c.connection_id WHERE l.operator_id=p.operator_id AND l.person_id=p.id AND n.enabled=1 AND n.destination='U49da51a4939ff030504d002cd688dd0b' AND length(c.user_id)=33 AND substr(c.user_id,1,1)='U'))";
+ const focus=url.searchParams.get('person');
+ if(focus)key(focus);
+ if(path==='customers/claimable'&&get){
+  if(job!=='sales')forbid();
+  return json(await listPage(env,url,{select:"p.id,substr(p.name,1,1)||'＊＊' name,p.version,p.created_at",from:'crm_people p',
+   where:'p.operator_id=? AND '+claimable+(focus?' AND p.id=?':''),args:[op,...(focus?[focus]:[])],time:'p.created_at',timeKey:'created_at',id:'p.id'}));
+ }
+ const claim=path.match(/^customers\/([\w-]+)\/claim$/);
+ if(claim&&method==='POST'){
+  if(job!=='sales')forbid();
+  const {d,replay}=await inputFor(['version']);if(replay)return replay;
+  const id=claim[1],v=version(d.version);
+  const p=await stmt(env,'SELECT p.version FROM crm_people p WHERE p.id=? AND p.operator_id=? AND '+claimable,id,op).first<Row>()??unavailable();
+  if(p.version!==v)fail(409,'資料已異動，請更新名單');
+  await target(env,a,'customers',a.id);
+  return commit(env,a,path,d,id,'crm_pool_assigned',reassign(env,a,'customers',id,null,a.id,v,'業務認領詢價跟進',claimable.replaceAll('p.', 'b.')),{kind:'customers',to:a.id});
+ }
  if(get&&['customers/unassigned','customers','cases','tenants'].includes(path)){
   const unassigned=path==='customers/unassigned';
   if(unassigned&&!desk&&!admin&&!lead)forbid();
@@ -158,8 +178,8 @@ async function serve(req:Request,env:Env,a:Actor,path:string){
    const s=personScope(a);
    const page=await listPage(env,url,{select:'p.id,p.name,p.company_name,p.status,p.business_id,p.version,p.assigned_id,p.phone,p.email,p.created_at,p.updated_at,u.name assigned_name',
     from:'crm_people p LEFT JOIN staff_users u ON u.operator_id=p.operator_id AND u.id=p.assigned_id',
-    where:s.sql+(unassigned?' AND '+pool:" AND p.status='active'")+(desk?'':' AND (instr(p.name,?) OR instr(p.company_name,?))'),
-    args:[...s.args,...(desk?[]:[q,q])],time:'p.created_at',id:'p.id',timeKey:'created_at'});
+    where:s.sql+(focus?' AND p.id=?':'')+(unassigned?' AND '+pool:" AND p.status='active'")+(desk?'':' AND (instr(p.name,?) OR instr(p.company_name,?))'),
+    args:[...s.args,...(focus?[focus]:[]),...(desk?[]:[q,q])],time:'p.created_at',id:'p.id',timeKey:'created_at'});
    const days=a.policy!.days;
    return json({...page,items:page.items.map(r=>({...profile(r,a),reminder:!!days&&!!r.assigned_id&&Date.parse(String(r.updated_at))+days*86400000<Date.now()}))});
   }
@@ -180,7 +200,7 @@ async function serve(req:Request,env:Env,a:Actor,path:string){
   if(action==='assignment-history'&&get){
    if(desk||job==='finance')forbid();
    const current=await resource(env,a,k,id);
-   const history=await listPage(env,url,{select:'h.id,h.version,h.started_at,h.ended_at,prev.name previous_name,u.name owner_name,who.name actor_name',
+   const history=await listPage(env,url,{select:'h.id,h.version,h.started_at,h.ended_at,h.reason,prev.name previous_name,u.name owner_name,who.name actor_name',
     from:'crm_customer_assignments h JOIN staff_users u ON h.operator_id=u.operator_id AND h.owner_id=u.id JOIN staff_users who ON h.operator_id=who.operator_id AND who.id=h.actor_id LEFT JOIN staff_users prev ON h.operator_id=prev.operator_id AND prev.id=h.previous_id',
     where:'h.operator_id=? AND h.'+col+'=?',args:[op,id],time:'h.started_at',timeKey:'started_at',id:'h.id'});
    return json({...history,current:current.owner});

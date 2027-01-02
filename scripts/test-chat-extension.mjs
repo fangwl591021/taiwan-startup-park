@@ -95,7 +95,7 @@ const server=http.createServer(async(req,res)=>{
  if(d.action==='library')return res.end(JSON.stringify({policy:{cursor:marks.get(d.room),cutoff},coverage:[{category:'續約與解約',n:0}],labels:['測試客服',...Array.from({length:39},(_,i)=>'員工'+i)],cases:[],counts:[],total:0}));
  if(d.action==='history'){saved.push(...d.entries);return res.end('{"ok":true}');}
  if(slow&&d.room===a)await new Promise(resolve=>setTimeout(resolve,1200));
- res.end(JSON.stringify(d.action?{admin:true,person:{id:'fixture',name:d.room===a?'公司甲':'群組乙'},contracts:[],canNote:d.room===a,activity:{joined:1798787000000,first_in:1798787746000,last_in:1798787746000,messages:1},cases:d.room===a?[{title:'借址年約',stage:'won',amount:12000,payment_status:'unpaid',owner:'測試專員'}]:[],purchases:d.room===a?[{name:'示例據點',amount:12000,starts_on:'2027-01-01',ends_on:'2027-12-31',status:'active'}]:[]}:{token:'fixture',name:'測試人員'}));
+ res.end(JSON.stringify(d.action?{admin:true,person:{id:'fixture',first_service:'首接甲',assigned:'主責乙',last_service:'最近丙',name:d.room===a?'公司甲':'群組乙'},contracts:[],canNote:d.room===a,activity:{joined:1798787000000,first_in:1798787746000,last_in:1798787746000,messages:1},cases:d.room===a?[{title:'借址年約',stage:'won',amount:12000,payment_status:'unpaid',owner:'測試專員'}]:[],purchases:d.room===a?[{name:'示例據點',amount:12000,starts_on:'2027-01-01',ends_on:'2027-12-31',status:'active'}]:[]}:{token:'fixture',name:'測試人員'}));
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 let ctx;
@@ -239,6 +239,8 @@ try{
  await expect(el('#crm-info .crm-thread')).toContainText('公司甲的來訊');
  await expect(el('#crm-info')).toContainText('示例據點');
  await expect(el('#crm-info')).toContainText('待收款');
+ for(const label of ['首接甲','主責乙','最近丙'])await expect(el('#crm-info')).toContainText(label);
+ await expect(el('#crm-info a').filter({hasText:'交接紀錄'})).toHaveAttribute('href',/#crm-ownership=fixture$/);
  await el('#crm-info textarea').fill('來電後安排跟進');
  // An event notification and an intermittent network failure must not replace the
  // directory, close an in-progress form or auto-start a second historical job.

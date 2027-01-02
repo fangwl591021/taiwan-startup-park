@@ -285,6 +285,7 @@ async function start(){
   window.history.replaceState(null,'',location.pathname+location.search);
  }
  if(fromAssistant)page='crm';
+ if(/^#crm-ownership(?:=[\w-]+)?$/.test(location.hash)&&me.crm_job)page='governance';
  const setup=(location.hash==='#staff-setup'||new URL(location.href).searchParams.get('setup')==='staff')&&me.manage_staff&&!me.staff_site&&owner();
  if(setup){systemView=false;page='staff';window.history.replaceState(null,'',location.pathname);}
  if(me.crm_job==='desk')page=me.shared_inbox?'shared-inbox':'governance';
@@ -830,7 +831,7 @@ document.addEventListener('click',async event=>{
  if(d.linePerson){
   const row=linePipelineData?.items.find((r:Row)=>r.id===d.linePerson);
   if(!row)return;
-  const details=[['公司',row.company_name||row.company_hint||'待確認'],['負責人',row.owner||'未指派'],['加入時間',row.joined?date(new Date(row.joined).toISOString()):'未取得驗簽加入事件'],['已核對來訊',row.messages+' 則'],['已整理客服回覆',row.replies+' 則'],['客戶需求',row.needs||'待補'],['對話線索',row.progress||'待同步']];
+  const details=[['公司',row.company_name||row.company_hint||'待確認'],['首接人（歷史）',row.first_service||'待核對'],['詢價主責人',row.owner||'待認領／指派'],['最近服務人',row.last_service||'待核對'],['加入時間',row.joined?date(new Date(row.joined).toISOString()):'未取得驗簽加入事件'],['已核對來訊',row.messages+' 則'],['已整理客服回覆',row.replies+' 則'],['客戶需求',row.needs||'待補'],['對話線索',row.progress||'待同步']];
   showModal('<h2>'+e(row.name)+'</h2><p>'+badge(row.actual_stage?stageNames[row.actual_stage]:lineStages[row.stage],row.stage==='verify'?'amber':'green')+'</p><div class="form-grid">'+details.map(([label,value])=>'<div><small>'+e(label)+'</small><p>'+e(value)+'</p></div>').join('')+'</div>'+(row.historic_sale_hint?'<p>歷史問答案例含成交相關敘述，請核對原始對話。</p>':'')+'<div class="tenant-detail-actions"><button data-lw-person="'+e(row.id)+'">查看 CRM 客戶</button>'+(!row.actual_stage&&seller()?'<button data-line-create="'+e(row.id)+'" class="primary">'+(!row.assigned_id&&!row.business_id?'指派並建立案件':'建立案件')+'</button>':'')+'</div>');
   return;
  }

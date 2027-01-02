@@ -1,3 +1,4 @@
+import {serviceRoles} from './crm-service-roles.js';
 import {profile,personScope,forbid,teamScope} from './crm-policy.js';
 import type {Actor,Env} from './types.js';
 import {stmt,uid,now,fail,digest,audit} from './shared.js';
@@ -16,14 +17,14 @@ export function scope(a:Actor){
  const b=businessScope(a);
  return {sql:`p.operator_id=? AND ((p.business_id IS NOT NULL AND EXISTS(SELECT 1 FROM businesses b WHERE b.id=p.business_id AND ${b.sql}))${a.role==='operator_sales'?' OR (p.business_id IS NULL AND p.assigned_id=?)':''})`,args:[a.operator_id,...b.args,...(a.role==='operator_sales'?[a.id]:[])]};
 }
-async function person(env:Env,a:Actor,id:string){const s=scope(a);const p=await stmt(env,'SELECT p.* FROM crm_people p WHERE p.id=? AND '+s.sql,id,...s.args).first<Row>();if(!p)fail(404,'找不到可存取的會員');return p!;}
+async function person(env:Env,a:Actor,id:string){const s=scope(a);const p=await stmt(env,'SELECT p.*,(SELECT name FROM staff_users WHERE operator_id=p.operator_id AND id=p.assigned_id) assigned_name FROM crm_people p WHERE p.id=? AND '+s.sql,id,...s.args).first<Row>();if(!p)fail(404,'找不到可存取的會員');return p!;}
 function projection(p:Row){return {...p,tags:JSON.parse(p.tags||'[]')};}
 async function detail(env:Env,a:Actor,p:Row){
  if(a.policy){
   const p1=profile(p,a);
   const cs=teamScope(a,'o.owner_id');
   const cases=p.business_id&&['sales','lead','owner'].includes(a.policy.job)?(await stmt(env,
-   'SELECT o.id,o.title,o.owner_id,o.stage,o.payment_status,o.updated_at,u.name owner_name FROM opportunities o JOIN staff_users u ON u.operator_id=o.operator_id AND u.id=o.owner_id WHERE o.operator_id=? AND o.business_id=?'+(a.role==='operator_owner'?'':' AND '+cs.sql)+' ORDER BY o.updated_at DESC LIMIT 50',
+   'SELECT o.id,o.title,o.owner_id,o.stage,o.followup_at,o.next_action,o.payment_status,o.updated_at,u.name owner_name FROM opportunities o JOIN staff_users u ON u.operator_id=o.operator_id AND u.id=o.owner_id WHERE o.operator_id=? AND o.business_id=?'+(a.role==='operator_owner'?'':' AND '+cs.sql)+' ORDER BY o.updated_at DESC LIMIT 50',
    a.operator_id,p.business_id,...(a.role==='operator_owner'?[]:cs.args)).all()).results:[];
   return {...p1,links:[],panelUIDs:[],events:[],purchases:[],cases,note:'',identity_note:'聯絡資料已遮罩。請至「職務與歸屬」按用途查閱或申請交接。'};
  }
@@ -88,11 +89,11 @@ export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|nul
    const result=await listPage(env,url,{select:'p.*,u.name assigned_name',from:'crm_people p LEFT JOIN staff_users u ON p.operator_id=u.operator_id AND u.id=p.assigned_id',
     where:s.sql+' AND (instr(p.name,?) OR instr(p.company_name,?))'+(status==='all'?'':' AND p.status=?')+(tag?" AND EXISTS(SELECT 1 FROM json_each(p.tags) t WHERE t.value=?)":''),
     args:[...s.args,q,q,...(status==='all'?[]:[status]),...(tag?[tag]:[])],time:'p.updated_at',id:'p.id',timeKey:'updated_at'});
-   return json({...result,items:result.items.map(p=>profile(p,a))});
+   return json({...result,items:await serviceRoles(env,a.operator_id,result.items.map(p=>profile(p,a)))});
   }
   const where=s.sql+" AND (p.name LIKE ? OR p.company_name LIKE ? OR p.phone LIKE ? OR EXISTS(SELECT 1 FROM panel_links pl JOIN crm_panel_uids i ON pl.operator_id=i.operator_id AND pl.room_key=i.room_key WHERE pl.operator_id=p.operator_id AND pl.person_id=p.id AND i.line_uid=?))"+(status==='all'?'':' AND p.status=?')+(tag?" AND EXISTS(SELECT 1 FROM json_each(p.tags) t WHERE t.value=?)":'');
   const result=await listPage(env,url,{select:`p.*,b.is_tenant,b.name AS business_name,u.name AS assigned_name,(SELECT COUNT(*) FROM crm_line_links l WHERE l.operator_id=p.operator_id AND l.person_id=p.id) AS line_count`,from:'crm_people p LEFT JOIN businesses b ON b.id=p.business_id AND b.operator_id=p.operator_id LEFT JOIN staff_users u ON u.id=p.assigned_id',where,args:[...s.args,'%'+q+'%','%'+q+'%','%'+q+'%',q.trim(),...(status==='all'?[]:[status]),...(tag?[tag]:[])],time:'p.updated_at',id:'p.id',timeKey:'updated_at'});
-  return json({...result,items:result.items.map(projection)});
+  return json({...result,items:await serviceRoles(env,a.operator_id,result.items.map(projection))});
  }
  if(path==='/api/crm/people'&&req.method==='POST'){
   role(a,['operator_owner','operator_sales']);const d=await body(req,['name','company_name','phone','email','note']);
@@ -103,7 +104,10 @@ export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|nul
  }
  const match=path.match(/^\/api\/crm\/people\/([^/]+)(?:\/(case|assign))?$/);if(!match)fail(404,'找不到此 CRM 操作');
  const p=await person(env,a,match[1]),action=match[2];
- if(req.method==='GET'&&!action)return json(await detail(env,a,p));
+ if(req.method==='GET'&&!action){
+  const record=await detail(env,a,p);
+  return json((await serviceRoles(env,a.operator_id,[record]))[0]);
+ }
  if(a.policy&&req.method==='PATCH'&&action==='assign')forbid();
  if(a.policy&&req.method==='PATCH'&&!action){
   if(a.policy.job==='lead'&&!p.assigned_id&&!p.business_id)forbid();

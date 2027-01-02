@@ -1,3 +1,4 @@
+import {serviceRoles} from './crm-service-roles.js';
 import {resolvePolicy,forbid} from './crm-policy.js';
 import {activityStamp,leadList,purchases,saleDate,interactions,platformAccount} from './customer-journey.js';
 import {panelLine,incomingCount} from './panel-line.js';
@@ -118,12 +119,12 @@ export async function panelRoute(req:Request,env:Env,session=false){
     WHERE p.status='active' AND `+s.sql+`) `,params);
   }
   if(limited){
-   const clause=links+`SELECT l.line_uid,p.id pid,p.name,p.company_name,p.created_at FROM unique_links l
+   const clause=links+`SELECT l.line_uid,p.id pid,p.name,p.company_name,p.created_at,(SELECT name FROM staff_users WHERE operator_id=p.operator_id AND id=p.assigned_id) assigned FROM unique_links l
      JOIN crm_people p ON p.id=l.pid WHERE p.status='active' AND `+s.sql+' AND (instr(p.name,?) OR instr(p.company_name,?))';
    const list=(await stmt(env,clause+' ORDER BY p.created_at DESC,l.line_uid LIMIT 25 OFFSET ?',...params,q,q,offset).all()).results;
    const count=await stmt(env,'SELECT count(*) n FROM ('+clause+')',...params,q,q).first();
    await audit(env,a,null,null,'panel_crm_list',{count:list.length}).run();
-   return json({total:count?.n,items:list.map(i=>({...i,labels:'[]'}))});
+   return json({total:count?.n,items:await serviceRoles(env,op,list.map(i=>({...i,labels:'[]'})))});
   }
   const base=links+`, clients AS (
    SELECT l.line_uid,p.id pid,p.name,p.company_name,p.created_at,u.name assigned,
@@ -165,7 +166,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
   const total=await stmt(env,base+'SELECT COUNT(*) n FROM clients',...args).first<Row>();
   const items=await stmt(env,base+`SELECT customer.*${admin?','+incomingCount:'' } FROM (SELECT * FROM clients ORDER BY created_at DESC,line_uid LIMIT 25 OFFSET ?) customer ORDER BY created_at DESC,line_uid`,...args,offset).all();
   await audit(env,a,null,null,'panel_crm_list',{offset,count:items.results.length,filtered:!!q}).run();
-  return json({total:total?.n||0,items:items.results});
+  return json({total:total?.n||0,items:await serviceRoles(env,op,items.results)});
  }
  if(d.action==='checkpoint'){
   if(!session||!admin)fail(403,'僅總管理員可記錄進度');
@@ -349,6 +350,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
  }
  if(d.action!=='lookup')fail(400,'不支援的操作');
  const person=id?await stmt(env,`SELECT p.id,p.name,p.company_name,p.business_id,p.tags,p.version,u.name assigned FROM crm_people p LEFT JOIN staff_users u ON u.operator_id=p.operator_id AND u.id=p.assigned_id WHERE p.id=? AND p.status='active' AND `+s.sql,id,...s.args).first<Row>():null;
+ if(session&&personal&&person)Object.assign(person,(await serviceRoles(env,op,[person]))[0]);
  env.auditTrail?.person(person?.id);
  await audit(env,a,null,null,'panel_read',{room:key,person_id:person?.id||null}).run();
  if(limited)return json(person?{person:{...person,tags:'[]'},signals:[],contracts:[],cases:[],purchases:[],notes:[],admin:false}:{available:false,canCreate:false,linked:false,canLink:false});

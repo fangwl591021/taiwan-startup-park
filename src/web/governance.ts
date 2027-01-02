@@ -2,7 +2,7 @@ type Row=Record<string,any>;
 type Api=(path:string,method?:string,data?:Row)=>Promise<any>;
 const base='/crm/v2/';
 const labels:Record<string,string>={
- 'customers/unassigned':'新客待派',customers:'客戶',cases:'案件',tenants:'維運租戶',
+ 'customers/claimable':'可認領的 LINE 新客','customers/unassigned':'新客待派',customers:'客戶',cases:'案件',tenants:'維運租戶',
  'assignment-requests':'交接審核',teams:'團隊與職務'
 };
 const format=(value:string)=>new Date(value).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false});
@@ -11,6 +11,8 @@ export function mountGovernance(content:Element,api:Api,e:(v:unknown)=>string,me
  const root=content.firstElementChild!,head=root.children[0],status=root.children[1],list=root.children[2];
  let role:Row,staff:Row[]=[],teams:Row[]=[],view='',q='',next='',generation=0;
  let cursors=[''];
+ let focused=location.hash.match(/^#crm-ownership=([\w-]+)$/)?.[1]||'';
+ if(focused)history.replaceState(null,'',location.pathname+location.search);
  const pool='customers/unassigned',requests='assignment-requests';
  const btn=(s:string)=>'<button class="primary" type="submit">'+s+'</button>';
  const field=(name:string,label:string,size:number,extra='required')=>'<label>'+label+'<input name="'+name+'" maxlength="'+size+'" '+extra+'></label>';
@@ -24,7 +26,7 @@ export function mountGovernance(content:Element,api:Api,e:(v:unknown)=>string,me
  function permissions(){
   const j=role.job;
   return [
-   ...(['desk','owner','lead'].includes(j)?[pool]:[]),
+   ...(['desk','owner','lead'].includes(j)?[pool]:j==='sales'?['customers/claimable']:[]),
    ...(j==='desk'?[]:['customers']),
    ...(['sales','lead','owner'].includes(j)?['cases']:[]),
    ...(['owner','service'].includes(j)?['tenants']:[]),
@@ -48,6 +50,7 @@ export function mountGovernance(content:Element,api:Api,e:(v:unknown)=>string,me
    (r.can_cancel?opt('cancelled','撤回申請'):opt('approved','核准交接')+opt('rejected','退回申請'))+'</select></label>'+reason,'確認決定',r.version):'<span>待其他主管審核</span>')+'</article>';
  }
  function record(p:Row){
+  if(view==='customers/claimable')return '<article><div><strong>'+e(p.name)+'</strong><small>建檔 '+e(format(p.created_at))+' · 待認領</small></div>'+form('customers/'+p.id+'/claim','','認領並跟進',p.version)+'</article>';
   const kind=view===pool?'customers':view,path=kind+'/'+p.id,j=role.job;
   const assign=!p.assigned_id&&(view===pool||kind==='tenants'&&j==='owner');
   const transfer=p.assigned_id&&(['lead','owner'].includes(j)||p.assigned_id===me.id&&(j==='sales'||kind==='tenants'&&j==='service'));
@@ -80,9 +83,14 @@ export function mountGovernance(content:Element,api:Api,e:(v:unknown)=>string,me
    const tabs=permissions();
    if(!tabs.includes(view))view=tabs[0];
    const params=new URLSearchParams({limit:'25',q});
+   if(focused)params.set('person',focused);
    if(cursors.length>1)params.set('cursor',cursors[cursors.length-1]);
-   const [directory,result]=await Promise.all([api(base+'teams'),view==='teams'?null:api(base+view+'?'+params)]);
+   let [directory,result]=await Promise.all([api(base+'teams'),view==='teams'?null:api(base+view+'?'+params)]);
    if(n!==generation||!root.isConnected)return;
+   if(focused&&!result?.total&&view!=='customers'&&tabs.includes('customers')){
+    view='customers';result=await api(base+view+'?'+params);
+    if(n!==generation||!root.isConnected)return;
+   }
    staff=directory.staff;teams=directory.teams;
    head.innerHTML='<div class="gov-nav"><strong>'+e(role.jobs[role.job])+'</strong>'+tabs.map(k=>'<button type="button" data-view="'+k+'" aria-pressed="'+(view===k)+'">'+labels[k]+'</button>').join('')+'<button type="button" data-refresh>更新</button></div>';
    message(notice);
@@ -90,7 +98,7 @@ export function mountGovernance(content:Element,api:Api,e:(v:unknown)=>string,me
    next=result.next_cursor;
    const intake=view===pool&&['desk','owner'].includes(role.job)?fold('＋ 接待新客',form('customers',
     field('name','稱呼',100)+field('company_name','公司',150,'')+field('phone','電話',50,'type="tel"')+field('email','Email',200,'type="email"'),'加入待派')):'';
-   const search=role.job!=='desk'&&view!==requests?'<form data-query>'+field('q',view.startsWith('customers')?'搜尋姓名或公司':'搜尋名稱',100,'value="'+e(q)+'"')+btn('搜尋')+'</form>':'';
+   const search=role.job!=='desk'&&view!==requests&&view!=='customers/claimable'?'<form data-query>'+field('q',view.startsWith('customers')?'搜尋姓名或公司':'搜尋名稱',100,'value="'+e(q)+'"')+btn('搜尋')+'</form>':'';
    list.innerHTML=intake+search+'<div class="gov-nav"><b>'+e(labels[view])+' · '+e(result.total)+' 筆</b><span>第 '+cursors.length+' 頁</span>'+
     (cursors.length>1?'<button data-prev>上一頁</button>':'')+(next?'<button data-next>下一頁</button>':'')+'</div>'+
     (result.items.length?result.items.map(view===requests?review:record).join(''):'<p class="gov-empty">目前沒有符合條件的資料</p>');
@@ -99,7 +107,7 @@ export function mountGovernance(content:Element,api:Api,e:(v:unknown)=>string,me
  root.addEventListener('click',evt=>{
   const b=(evt.target as Element).closest<HTMLButtonElement>('button');
   if(!b||b.type==='submit'&&b.form)return;
-  if(b.dataset.view){view=b.dataset.view;q='';cursors=[''];}
+  if(b.dataset.view){view=b.dataset.view;focused='';q='';cursors=[''];}
   if(b.hasAttribute('data-prev'))cursors.pop();
   if(b.hasAttribute('data-next')&&next)cursors.push(next);
   void refresh();
@@ -117,7 +125,7 @@ export function mountGovernance(content:Element,api:Api,e:(v:unknown)=>string,me
     const h=await api(base+place.dataset.history+'/assignment-history?limit=20'+(cursor?'&cursor='+encodeURIComponent(cursor):''));
     if(!place.isConnected)return;
     const ul=document.createElement('ul');
-    ul.innerHTML=h.items.map((r:Row)=>'<li>'+e(format(r.started_at))+' · '+e(r.previous_name||'待派')+' → '+e(r.owner_name)+' · '+e(r.actor_name)+'</li>').join('')||'<li>尚無新制交接紀錄</li>';
+    ul.innerHTML=h.items.map((r:Row)=>'<li>'+e(format(r.started_at))+' · '+e(r.previous_name||'待派')+' → '+e(r.owner_name)+' · '+e(r.actor_name)+' · '+e(r.reason)+'</li>').join('')||'<li>尚無新制交接紀錄</li>';
     place.append(ul);cursor=h.next_cursor;
     if(cursor){
      const b=document.createElement('button');b.type='button';b.textContent='更早紀錄';
@@ -130,7 +138,7 @@ export function mountGovernance(content:Element,api:Api,e:(v:unknown)=>string,me
  root.addEventListener('submit',async evt=>{
   evt.preventDefault();evt.stopPropagation();
   const f=evt.target as HTMLFormElement,d:Row=Object.fromEntries(new FormData(f));
-  if(f.hasAttribute('data-query')){q=d.q;cursors=[''];void refresh();return;}
+  if(f.hasAttribute('data-query')){q=d.q;focused='';cursors=[''];void refresh();return;}
   const {path,version,method}=f.dataset;
   if(!path||f.ariaBusy==='true')return;
   f.ariaBusy='true';
