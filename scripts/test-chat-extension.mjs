@@ -504,7 +504,15 @@ try{
  await expect(el('#crm-count')).toContainText('2 位 LINE 個人客戶');
  await expect(el('#crm-list')).not.toContainText('顧問群組');
  await el('#crm-search input').fill('個人篩選');
+ await el('#crm-groups').hover();
+ await expect(el('#crm-everyone')).toHaveAttribute('aria-pressed','true');
+ await expect(el('#crm-groups')).toHaveAttribute('aria-pressed','false');
+ await expect(el('#crm-groups')).toHaveCSS('color','rgb(49, 92, 76)');
  await el('#crm-groups').click();
+ await expect(el('#crm-groups')).toHaveAttribute('aria-pressed','true');
+ await expect(el('#crm-everyone')).toHaveAttribute('aria-pressed','false');
+ await el('#crm-everyone').hover();
+ await expect(el('#crm-everyone')).toHaveCSS('color','rgb(49, 92, 76)');
  await expect(el('#group-count')).toHaveText('共 2 個群組');
  await expect(el('#group-list button')).toHaveCount(2);
  await expect(el('#crm-list')).toBeHidden();
