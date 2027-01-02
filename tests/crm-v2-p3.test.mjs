@@ -142,10 +142,11 @@ test('P3.6 verified staff gateway concurrent reply and platform OA isolation',as
  let sent=0;staffEnv.HTTP=async()=>{sent++;return new Response(null,{status:200});};
  const payload={request_key:requestKey(),version:d.version,lock_version:d.lock_version,body:'人工測試'};
  const reply=data=>worker.fetch(new Request(staffOrigin+'/api'+base+'threads/'+id+'/reply',{method:'POST',headers:{origin:staffOrigin,'X-Requested-With':'tsp','content-type':'application/json',cookie:'__Host-tsp_staff='+token},body:JSON.stringify(data)}),staffEnv);
- const two=await Promise.all([reply(payload),reply({...payload,request_key:requestKey()})]);
+ const competing={...payload,request_key:requestKey()};
+ const two=await Promise.all([reply(payload),reply(competing)]);
  assert.deepEqual(two.map(r=>r.status).sort(),[200,409]);
  assert.equal(s.prepare('SELECT count(*) n FROM crm_inbox_outbox').get().n,1);
- assert.equal((await reply(payload)).status,200);
+ assert.equal((await reply(two[0].status===200?payload:competing)).status,200);
  assert.equal(sent,0);await dispatchInbox(staffEnv);assert.equal(sent,1);await dispatchInbox(staffEnv);assert.equal(sent,1);
  const platform='tsp-primary-operator',channel='2008257977',uid='U'+'b'.repeat(32),destination='U'+'c'.repeat(32);
  s.prepare('INSERT INTO operators VALUES(?,?)').run(platform,'虛構主 OA');
