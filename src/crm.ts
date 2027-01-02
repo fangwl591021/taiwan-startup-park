@@ -1,4 +1,4 @@
-import {serviceRoles} from './crm-service-roles.js';
+import {serviceRoles,serviceHistory,serviceReview} from './crm-service-roles.js';
 import {profile,personScope,forbid,teamScope} from './crm-policy.js';
 import type {Actor,Env} from './types.js';
 import {stmt,uid,now,fail,digest,audit} from './shared.js';
@@ -50,6 +50,10 @@ async function detail(env:Env,a:Actor,p:Row){
 export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|null>{
  const url=new URL(req.url),path=url.pathname;if(!path.startsWith('/api/crm'))return null;
  await requireModule(env,a,'crm');scope(a);
+ if(path==='/api/crm/service-review'&&req.method==='GET'){
+  if(a.role!=='operator_owner'||(a.policy&&a.policy.job!=='owner'))forbid();
+  return json(await serviceReview(env,a.operator_id));
+ }
  if(path==='/api/crm/line-pipeline'&&req.method==='GET')return linePipeline(env,a,url);
  if(req.method==='POST'&&(path==='/api/crm/assistant/search'||path==='/api/crm/assistant/open')){
   const search=path.endsWith('/search');
@@ -106,7 +110,7 @@ export async function crmRoute(req:Request,env:Env,a:Actor):Promise<Response|nul
  const p=await person(env,a,match[1]),action=match[2];
  if(req.method==='GET'&&!action){
   const record=await detail(env,a,p);
-  return json((await serviceRoles(env,a.operator_id,[record]))[0]);
+  return json({...(await serviceRoles(env,a.operator_id,[record]))[0],service_history:await serviceHistory(env,a.operator_id,p.id)});
  }
  if(a.policy&&req.method==='PATCH'&&action==='assign')forbid();
  if(a.policy&&req.method==='PATCH'&&!action){

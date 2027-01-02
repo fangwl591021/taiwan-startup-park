@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {database,seed} from '../scripts/database.mjs';
 import {enqueueLine,dispatchOutbox} from '../dist/line.js';
@@ -241,6 +242,16 @@ test('historical reply attribution, ambiguous signatures and atomic LINE lead ow
  assert.equal((await read()).last_service,null);
  reply('unknown','署名未確認','');
  p=await read();assert.equal(p.first_service,null);assert.equal(p.last_service,null);
+ assert.equal(p.service_history.length,3);
+ assert.deepEqual(p.service_history[0],{day:'2026-08-10',from:'08:35',to:'08:35',speakers:['甲專員'],replies:1});
+ assert.deepEqual(p.service_history[1].speakers.sort(),['乙專員','甲專員']);
+ assert.deepEqual(p.service_history[2].speakers,[null]);
+ s.exec("INSERT INTO oa_roster VALUES('op-a','無紀錄','restricted')");
+ const review=await call('owner-a','/crm/service-review');
+ assert.deepEqual(review.items.map(v=>v.replies),[2,1,0]);
+ assert.deepEqual(review.unknown,{replies:1,rooms:1});
+ assert.deepEqual(review.customers.map(v=>v.id),['new']);
+ await call('sales-a1','/crm/service-review',undefined,403);
  const path=v+'customers/new/claim',request={...fresh(),version:1};
  const queue=await call('sales-a1',v+'customers/claimable?person=new');masked(queue);
  assert.equal(queue.total,1);assert.equal(queue.items[0].name,'林＊＊');
@@ -261,4 +272,21 @@ test('historical reply attribution, ambiguous signatures and atomic LINE lead ow
  const h=await call('owner-a',v+'customers/new/assignment-history');
  assert.equal(h.total,2);assert.ok(h.items.some(r=>r.reason==='業務認領詢價跟進'));
  assert.equal(s.prepare('SELECT count(*) n FROM dialogue_replies WHERE room_key=?').get('room').n,4);
+});
+
+test('CRM signature backfill is idempotent with existing replies, unknown names and later roster entries',t=>{
+ const db=database();t.after(()=>db.close());
+ const s=db.sqlite,op='tsp-primary-operator';
+ s.prepare('INSERT INTO operators VALUES(?,?)').run(op,'回補測試');
+ s.exec('DROP TRIGGER crm_capture_reply_signature; DROP TRIGGER crm_capture_roster_signature; DROP TABLE crm_service_signatures;');
+ s.prepare('INSERT INTO oa_roster VALUES(?,?,?)').run(op,'專員甲','restricted');
+ const add=(key,name)=>s.prepare('INSERT INTO dialogue_replies VALUES(?,?,?,?,?,?)').run(op,'room',key,name,'2026-08-10 10:00','2026-08-10');
+ add('1','專員甲');add('2','專員甲');add('3','專員乙');
+ const sql=readFileSync(new URL('../migrations/0039_crm_service_signatures.sql',import.meta.url),'utf8');
+ s.exec(sql);s.exec(sql);
+ const names=()=>s.prepare('SELECT label FROM crm_service_signatures WHERE operator_id=? ORDER BY label').all(op).map(r=>r.label);
+ assert.deepEqual(names(),['專員甲']);
+ s.prepare('INSERT INTO oa_roster VALUES(?,?,?)').run(op,'專員乙','operator');
+ add('4','專員乙');
+ assert.deepEqual(names(),['專員乙','專員甲']);assert.equal(s.prepare('SELECT count(*) n FROM dialogue_replies').get().n,4);
 });

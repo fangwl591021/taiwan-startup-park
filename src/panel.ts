@@ -1,4 +1,4 @@
-import {serviceRoles} from './crm-service-roles.js';
+import {serviceRoles,serviceHistory,serviceReview} from './crm-service-roles.js';
 import {resolvePolicy,forbid} from './crm-policy.js';
 import {activityStamp,leadList,purchases,saleDate,interactions,platformAccount} from './customer-journey.js';
 import {panelLine,incomingCount} from './panel-line.js';
@@ -34,7 +34,11 @@ export async function panelRoute(req:Request,env:Env,session=false){
  const s=scope(a);
  await requireModule(env,a,'crm');
  if(d.action==='me')return json({name:a.name,admin});
- if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||(!(session&&['crmList','groupList','library','insights','overview','crmSyncStatus','leadList','activityStamp'].includes(String(d.action))&&d.room==='')&&!/^[UCR][a-f0-9]{32}$/.test(d.room)))fail(403,'請選擇台灣創業園聊天室');
+ if(d.oa!=='U49da51a4939ff030504d002cd688dd0b'||typeof d.room!=='string'||(!(session&&['crmList','groupList','library','insights','overview','crmSyncStatus','leadList','activityStamp','serviceReview'].includes(String(d.action))&&d.room==='')&&!/^[UCR][a-f0-9]{32}$/.test(d.room)))fail(403,'請選擇台灣創業園聊天室');
+ if(d.action==='serviceReview'){
+  if(!session||!admin)forbid();
+  return json(await serviceReview(env,op));
+ }
  if(d.action==='groupList'||d.action==='rememberGroup'){
   if(!admin||!session)fail(403,'僅總管理員可檢視群組名單');
   await requireModule(env,a,'monitor');
@@ -351,6 +355,7 @@ export async function panelRoute(req:Request,env:Env,session=false){
  if(d.action!=='lookup')fail(400,'不支援的操作');
  const person=id?await stmt(env,`SELECT p.id,p.name,p.company_name,p.business_id,p.tags,p.version,u.name assigned FROM crm_people p LEFT JOIN staff_users u ON u.operator_id=p.operator_id AND u.id=p.assigned_id WHERE p.id=? AND p.status='active' AND `+s.sql,id,...s.args).first<Row>():null;
  if(session&&personal&&person)Object.assign(person,(await serviceRoles(env,op,[person]))[0]);
+ if(session&&personal&&person&&d.query==='service-history')person.service_history=await serviceHistory(env,op,person.id);
  env.auditTrail?.person(person?.id);
  await audit(env,a,null,null,'panel_read',{room:key,person_id:person?.id||null}).run();
  if(limited)return json(person?{person:{...person,tags:'[]'},signals:[],contracts:[],cases:[],purchases:[],notes:[],admin:false}:{available:false,canCreate:false,linked:false,canLink:false});

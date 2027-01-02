@@ -32,6 +32,34 @@ function showSignals(box,signals=[]){
  }
  line(box,'small','僅供內部核對，不代表成交或同意行銷。');
 }
+$('#crm-service-review').onclick=async()=>{
+ releaseClientMedia();
+ const ticket=++detailRev,box=$('#crm-info');
+ $('#drawer-title').textContent='服務署名與待確認';
+ box.textContent='讀取中…';drawer.showModal();box.scrollTop=0;
+ const r=await send({action:'serviceReview',room}).catch(()=>null);
+ if(ticket!==detailRev||disposed)return;
+ if(!r?.items){box.textContent='目前無法取得署名清單。';return;}
+ box.replaceChildren();
+ line(box,'p','依 OA 名單核對人工回覆。CRM 登入身分另行綁定。');
+ for(const [name,items] of [['已核對署名',r.items.filter(v=>v.replies)],['尚無相符回覆',r.items.filter(v=>!v.replies)]]){
+  const group=line(box,'details','');group.open=true;
+  line(group,'summary',name+'（'+items.length+'）');
+  for(const v of items)line(group,'p',v.label+' · '+v.rooms+' 間 · '+v.replies+' 則');
+ }
+ line(box,'h3','回覆署名待確認');
+ line(box,'p',r.unknown.replies+' 則，涉及 '+r.unknown.rooms+' 間聊天室。以下為可連結的個人客戶。');
+ for(const v of r.customers)line(box,'p',v.name+' · '+v.replies+' 則');
+};
+function showServiceHistory(box,items=[]){
+ const history=line(box,'details','');
+ line(history,'summary','服務接續紀錄（'+items.length+' 段）');
+ if(!items.length)line(history,'p','尚無可連結的人工回覆。');
+ for(const v of items){
+  const at=[v.day||'日期待確認',v.day?(v.from||'時刻待確認'):'',v.from!==v.to?'至 '+v.to:''].filter(Boolean).join(' ');
+  line(history,'p',at+' · '+v.speakers.map(s=>s||'署名待確認').join('、')+(v.speakers.length>1?'（先後待確認）':'')+' · '+v.replies+' 則');
+ }
+}
 async function showClient(c){
  releaseClientMedia();
  const ticket=++detailRev,box=$('#crm-info');
@@ -47,6 +75,7 @@ async function showClient(c){
  line(box,'p','首接人（最早可核對歷史） · '+(p.first_service||'待核對'));
  line(box,'p','案件主責人（下一步跟進） · '+(p.assigned||'待認領／指派'));
  line(box,'p','最近服務人 · '+(p.last_service||'待核對'));
+ showServiceHistory(box,p.service_history);
  const ownership=line(box,'a','認領、指派與交接紀錄');
  ownership.href='https://taiwan-startup-park-staff.fangwl591021.workers.dev/#crm-ownership='+encodeURIComponent(p.id);
  ownership.target='_blank';ownership.rel='noopener';

@@ -65,6 +65,7 @@ const server=http.createServer(async(req,res)=>{
    {joined:1798789000000,messages:0}];
   return res.end(JSON.stringify({counts:{all:2,waiting:1,reply:1,followup:0,billing:0,silent:1,won:1},items:d.query==='all'?items:items.slice(0,1)}));
  }
+ if(d.action==='serviceReview')return res.end(JSON.stringify({items:[{label:'首接甲',rooms:1,replies:2}],unknown:{rooms:1,replies:1},customers:[{name:'公司甲',replies:1}]}));
  if(d.action==='crmFollowup')return res.end(JSON.stringify({ok:true,created_at:'2027-01-01T09:30:00.000Z',actor:'測試人員'}));
  if(d.action==='overview'){
   const days=Array.from({length:60},(_,i)=>({date:new Date(Date.UTC(2026,10,3+i)).toISOString().slice(0,10),joined:i%13+4,first_in:i%7+1,purchased:i%2,registered:i%9+3,opened:i%6+1,won:i%3+1,lost:i%2,amount:10000*(i%3+1)}));
@@ -95,7 +96,7 @@ const server=http.createServer(async(req,res)=>{
  if(d.action==='library')return res.end(JSON.stringify({policy:{cursor:marks.get(d.room),cutoff},coverage:[{category:'續約與解約',n:0}],labels:['測試客服',...Array.from({length:39},(_,i)=>'員工'+i)],cases:[],counts:[],total:0}));
  if(d.action==='history'){saved.push(...d.entries);return res.end('{"ok":true}');}
  if(slow&&d.room===a)await new Promise(resolve=>setTimeout(resolve,1200));
- res.end(JSON.stringify(d.action?{admin:true,person:{id:'fixture',first_service:'首接甲',assigned:'主責乙',last_service:'最近丙',name:d.room===a?'公司甲':'群組乙'},contracts:[],canNote:d.room===a,activity:{joined:1798787000000,first_in:1798787746000,last_in:1798787746000,messages:1},cases:d.room===a?[{title:'借址年約',stage:'won',amount:12000,payment_status:'unpaid',owner:'測試專員'}]:[],purchases:d.room===a?[{name:'示例據點',amount:12000,starts_on:'2027-01-01',ends_on:'2027-12-31',status:'active'}]:[]}:{token:'fixture',name:'測試人員'}));
+ res.end(JSON.stringify(d.action?{admin:true,person:{id:'fixture',first_service:'首接甲',service_history:[{day:'2026-08-10',from:'09:30',to:'10:30',speakers:['首接甲'],replies:2}],assigned:'主責乙',last_service:'最近丙',name:d.room===a?'公司甲':'群組乙'},contracts:[],canNote:d.room===a,activity:{joined:1798787000000,first_in:1798787746000,last_in:1798787746000,messages:1},cases:d.room===a?[{title:'借址年約',stage:'won',amount:12000,payment_status:'unpaid',owner:'測試專員'}]:[],purchases:d.room===a?[{name:'示例據點',amount:12000,starts_on:'2027-01-01',ends_on:'2027-12-31',status:'active'}]:[]}:{token:'fixture',name:'測試人員'}));
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 let ctx;
@@ -264,7 +265,13 @@ try{
  await expect.poll(()=>el('#client-drawer').evaluate(n=>Math.round(n.getBoundingClientRect().right)===innerWidth)).toBe(true);
  await el('#drawer-close').click();
  await expect(el('#client-drawer')).not.toBeVisible();
+ await el('#crm-service-review').click();
+ await expect(el('#crm-info')).toContainText('已核對署名（1）');
+ await expect(el('#crm-info')).toContainText('公司甲 · 1 則');
+ await el('#drawer-close').click();
  await el('#crm-list button').last().click();
+ await el('#crm-info summary').filter({hasText:'服務接續紀錄'}).click();
+ await expect(el('#crm-info')).toContainText('09:30 至 10:30 · 首接甲 · 2 則');
  await expect(el('#crm-info .crm-thread')).not.toContainText('公司甲的來訊');
  await expect(el('#crm-info')).not.toContainText('示例據點');
  await expect(el('#crm-info')).not.toContainText('來電後安排跟進');
@@ -357,7 +364,7 @@ try{
  await expect(el('#customer')).toContainText('公司甲');
  await expect(el('#signatures')).not.toContainText('測試客服');
  expect(ctx.pages().length).toBe(1);
- expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn','signals','crmList','groupList','rememberGroup','insights','overview','campaigns','audience','lineThread','linePreview','lineContent','leadList','activityStamp','crmFollowup'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
+ expect(events.every(([origin,action,url])=>/^chrome-extension:\/\/[a-p]{32}$/.test(origin)&&['lookup','library','history','create','hint','learn','signals','crmList','groupList','rememberGroup','insights','overview','campaigns','audience','lineThread','linePreview','lineContent','leadList','activityStamp','crmFollowup','serviceReview'].includes(action)&&url==='/api/staff-panel-session')).toBe(true);
  expect(ctx.pages().length).toBe(1);
  await el('#close').click();
  await expect.poll(()=>!!frame()).toBe(false);

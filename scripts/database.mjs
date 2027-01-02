@@ -94,6 +94,7 @@ export function database(path=':memory:'){
  sqlite.exec(readFileSync(new URL('../migrations/0036_crm_contract_renewal.sql',import.meta.url),'utf8'));
  sqlite.exec(readFileSync(new URL('../migrations/0037_crm_data_governance.sql',import.meta.url),'utf8'));
  sqlite.exec(readFileSync(new URL('../migrations/0038_crm_management_insights.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0039_crm_service_signatures.sql',import.meta.url),'utf8'));
  function prepare(sql,values=[]){
   const execute=()=>{const st=sqlite.prepare(sql);if(st.columns().length)return {results:st.all(...values),meta:{changes:0}};
    const r=st.run(...values);return {results:[],meta:{changes:Number(r.changes)}};};

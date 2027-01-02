@@ -181,11 +181,11 @@ async function handle(msg,id){
   if(!contact||current.url!==tab.url||current.active!==tab.active)return {stale:true};
   return request({action:'rememberGroup',oa:m[1],room,displayName:contact.displayName||''});
  }
- if((atList||room)&&tab.active&&['leadList','activityStamp','crmList','groupList','crmDetail','crmFollowup'].includes(msg.action)){
+ if((atList||room)&&tab.active&&['leadList','activityStamp','crmList','groupList','serviceReview','crmDetail','crmFollowup'].includes(msg.action)){
   const detail=msg.action==='crmDetail'||msg.action==='crmFollowup';
   if(detail&&!/^U[a-f0-9]{32}$/.test(msg.target))return {stale:true};
   return request({action:msg.action==='crmDetail'?'lookup':msg.action,oa:'U49da51a4939ff030504d002cd688dd0b',
-   room:detail?msg.target:'',query:msg.query,entries:msg.entries,person:msg.person});
+   room:detail?msg.target:'',query:msg.action==='crmDetail'?'service-history':msg.query,entries:msg.entries,person:msg.person});
  }
  if((atList||room)&&msg.action==='overview'&&tab.active)return request({action:'overview',room:'',oa:'U49da51a4939ff030504d002cd688dd0b'});
  if(atList&&['library','insights'].includes(msg.action))return request({action:msg.action,room:'',oa:'U49da51a4939ff030504d002cd688dd0b'});
