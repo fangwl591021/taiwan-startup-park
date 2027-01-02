@@ -286,3 +286,93 @@ body:not(.full) #activity-update{display:none}
 
 #crm-list .service-roles>*{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #crm-list .service-roles>span{font-weight:600}
+
+/* Daily task inside the LINE overlay. Scope these rules to its own cards. */
+:is(#current-task, #daily) .service-daily article {
+  margin: 0;
+  white-space: normal;
+}
+:is(#current-task, #daily) .service-daily strong {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+}
+:is(#current-task, #daily) .service-daily article > strong {
+  display: inline-block;
+  margin: 0 0 14px 8px;
+  padding: 2px 9px;
+  border-radius: 20px;
+  background: #e7f4ee;
+  color: #19583e;
+  font-size: 13px;
+  vertical-align: baseline;
+}
+:is(#current-task, #daily) .service-daily article > small:first-child {
+  display: inline;
+}
+:is(#current-task, #daily) .service-daily article > strong + button {
+  margin-left: 8px;
+}
+:is(#current-task, #daily) .service-daily form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+:is(#current-task, #daily) .service-daily form label {
+  margin: 0;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+:is(#current-task, #daily) .service-daily form :is(input, textarea) {
+  min-height: 40px;
+  margin: 0;
+  font-weight: 400;
+}
+:is(#current-task, #daily) .service-daily form textarea {
+  min-height: 76px;
+}
+:is(#current-task, #daily) .service-daily form button {
+  justify-self: end;
+}
+@media (max-width: 560px) {
+  body:not(.full) > header {
+    padding: 7px 10px;
+    gap: 4px 6px;
+  }
+  body:not(.full) > header > strong {
+    padding: 2px 6px;
+    border-radius: 7px;
+    font-size: 16px;
+  }
+  body:not(.full) > header button {
+    min-height: 32px;
+    padding: 4px 7px;
+    font-size: 13px;
+  }
+  body:not(.full) #sync-control {
+    gap: 8px;
+    justify-content: space-between;
+  }
+  body:not(.full) #sync-all {
+    flex: 0 1 auto;
+  }
+  :is(#current-task, #daily) .service-daily {
+    gap: 10px;
+  }
+  :is(#current-task, #daily) .service-daily h2 {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  :is(#current-task, #daily) .service-daily > button:first-child {
+    background: transparent;
+    color: #07694e;
+    padding: 3px 0;
+  }
+  :is(#current-task, #daily) .service-daily form button {
+    justify-self: stretch;
+  }
+}
