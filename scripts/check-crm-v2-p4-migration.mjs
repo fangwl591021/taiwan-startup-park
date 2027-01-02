@@ -1,0 +1,13 @@
+import {DatabaseSync,backup} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import assert from 'node:assert/strict';
+const source=new DatabaseSync('../p2/reports/p2-d1.sqlite',{readOnly:true}),file='reports/p4-migration-'+Date.now()+'.sqlite';
+await backup(source,file);source.close();const db=new DatabaseSync(file);db.exec('PRAGMA foreign_keys=ON');
+db.exec(readFileSync('migrations/0035_crm_shared_inbox.sql','utf8'));
+const summary=conn=>Object.fromEntries(conn.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all().map(({name})=>{const rows=conn.prepare('SELECT * FROM "'+name+'"').all();return [name,[rows.length,createHash('sha256').update(rows.map(x=>JSON.stringify(x)).sort().join('\n')).digest('hex')]];}));
+const before=summary(db),sql=readFileSync('migrations/0036_crm_contract_renewal.sql','utf8');db.exec(sql);const after=summary(db);db.exec(sql);
+assert.deepEqual(summary(db),after);for(const name in before)assert.deepEqual(before[name],after[name]);
+assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+await backup(db,file+'.recovery');db.close();const recovered=new DatabaseSync(file+'.recovery',{readOnly:true});assert.deepEqual(summary(recovered),after);recovered.close();
+console.log('PASS preserved',Object.keys(before).length,'prior tables, added',Object.keys(after).length-Object.keys(before).length,'tables, reapply and restore');

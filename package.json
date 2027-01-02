@@ -14,9 +14,14 @@
     "test:e2e": "playwright test",
     "worker:check": "wrangler deploy --dry-run --outdir .worker-build"
   },
+  "overrides": {
+    "sharp": "0.35.5",
+    "ws": "8.23.4"
+  },
   "devDependencies": {
-    "typescript": "5.9.3",
     "@playwright/test": "1.63.0",
-    "wrangler": "4.147.0"
+    "pdfjs-dist": "6.5.438",
+    "typescript": "5.9.3",
+    "wrangler": "4.177.0"
   }
 }

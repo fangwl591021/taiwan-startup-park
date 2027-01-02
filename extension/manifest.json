@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "台灣創業園｜工作聊天室",
+  "version": "2.22.3",
+  "incognito": "split",
+  "description": "在台灣創業園 LINE OA 依選取的對話顯示 CRM、據點、租約與官網知識。僅供人工客服。",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://chat.line.biz/*",
+    "https://taiwan-startup-park-staff.fangwl591021.workers.dev/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_title": "顯示或收合台灣創業園客服"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chat.line.biz/*"
+      ],
+      "js": [
+        "official-profile.js",
+        "bridge.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "panel.html"
+      ],
+      "matches": [
+        "https://chat.line.biz/*"
+      ]
+    }
+  ]
+}

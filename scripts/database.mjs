@@ -13,6 +13,92 @@ export function database(path=':memory:'){
   sqlite.exec('BEGIN');try{sqlite.exec(readFileSync(new URL('../migrations/0003_tenant_operations.sql',import.meta.url),'utf8'));sqlite.exec('COMMIT');}
   catch(e){sqlite.exec('ROLLBACK');throw e;}
  }
+ if(!sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='digital_revenue_terms'").get()){
+  sqlite.exec('BEGIN');try{sqlite.exec(readFileSync(new URL('../migrations/0004_digital_revenue_placeholders.sql',import.meta.url),'utf8'));sqlite.exec('COMMIT');}
+  catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }
+ if(!sqlite.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='businesses_tenant_page'").get())
+  sqlite.exec(readFileSync(new URL('../migrations/0005_workspace_paging_indexes.sql',import.meta.url),'utf8'));
+ if(!sqlite.prepare('PRAGMA table_info(address_contracts)').all().some(c=>c.name==='term_kind')){
+  sqlite.exec('BEGIN');try{sqlite.exec(readFileSync(new URL('../migrations/0006_contract_service_terms.sql',import.meta.url),'utf8'));sqlite.exec('COMMIT');}
+  catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }
+ if(!sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_mail_line_recipients'").get()){
+  sqlite.exec('BEGIN');try{sqlite.exec(readFileSync(new URL('../migrations/0007_mail_line_recipients.sql',import.meta.url),'utf8'));sqlite.exec('COMMIT');}
+  catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }
+ if(!sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='line_connection_secrets'").get()){
+  sqlite.exec('BEGIN');try{sqlite.exec(readFileSync(new URL('../migrations/0008_line_settings.sql',import.meta.url),'utf8'));sqlite.exec('COMMIT');}
+  catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }
+ if(!sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='platform_settings'").get()){
+  sqlite.exec('BEGIN');try{sqlite.exec(readFileSync(new URL('../migrations/0009_platform_console.sql',import.meta.url),'utf8'));sqlite.exec('COMMIT');}
+  catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }
+ if(!sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='platform_line_login'").get()){
+  sqlite.exec('BEGIN');try{sqlite.exec(readFileSync(new URL('../migrations/0010_platform_line_login.sql',import.meta.url),'utf8'));sqlite.exec('COMMIT');}
+  catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }
+ if(!sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='platform_line_account'").get()){
+  sqlite.exec('BEGIN');try{sqlite.exec(readFileSync(new URL('../migrations/0011_platform_line_account.sql',import.meta.url),'utf8'));sqlite.exec('COMMIT');}
+  catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }
+ if(!sqlite.prepare('PRAGMA table_info(platform_line_account)').all().some(c=>c.name==='destination')){
+  sqlite.exec('BEGIN');try{sqlite.exec(readFileSync(new URL('../migrations/0012_platform_line_webhook.sql',import.meta.url),'utf8'));sqlite.exec('COMMIT');}
+  catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }
+ if(!sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='workspace_modules'").get()){
+  sqlite.exec('BEGIN');try{sqlite.exec(readFileSync(new URL('../migrations/0013_line_workspace.sql',import.meta.url),'utf8'));sqlite.exec('COMMIT');}
+  catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }
+ if(!sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='monitor_groups'").get()){
+  sqlite.exec('BEGIN');try{sqlite.exec(readFileSync(new URL('../migrations/0014_chat_monitor.sql',import.meta.url),'utf8'));sqlite.exec('COMMIT');}
+  catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }
+ if(!sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='platform_workspaces'").get()){
+  sqlite.exec('BEGIN');try{sqlite.exec(readFileSync(new URL('../migrations/0015_platform_workspace_bridge.sql',import.meta.url),'utf8'));sqlite.exec('COMMIT');}
+  catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }
+ if(!sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='platform_runtime_revision'").get()){
+  sqlite.exec(readFileSync(new URL('../migrations/0016_platform_internal_tools.sql',import.meta.url),'utf8'));
+ }
+ if(!sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='visitor_surveys'").get()){
+  sqlite.exec('BEGIN');
+  try{sqlite.exec(readFileSync(new URL('../migrations/0017_visitor_review.sql',import.meta.url),'utf8'));sqlite.exec('COMMIT');}
+  catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }
+ sqlite.exec(readFileSync(new URL('../migrations/0019_change_requests.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0018_employee_login.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0020_panel_links.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0021_dialogue.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0022_reply_index.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0023_crm_panel_uids.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0024_private_documents.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0025_dialogue_learning.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0026_flow_index.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0027_scan_checkpoints.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0028_crm_signals.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0029_crm_campaigns.sql',import.meta.url),'utf8'));
+ if(!sqlite.prepare('PRAGMA table_info(platform_line_events)').all().some(c=>c.name==='message_detail')){
+  sqlite.exec("BEGIN");try{sqlite.exec(readFileSync(new URL('../migrations/0030_platform_message_details.sql',import.meta.url),'utf8'));sqlite.exec("COMMIT");}
+  catch(e){sqlite.exec("ROLLBACK");throw e;}
+ }
+ sqlite.exec(readFileSync(new URL('../migrations/0031_panel_line_sources.sql',import.meta.url),'utf8'));
+ if(!sqlite.prepare('PRAGMA table_info(platform_line_events)').all().some(c=>c.name==='group_uid')){
+  sqlite.exec("BEGIN");try{sqlite.exec(readFileSync(new URL('../migrations/0032_group_directory.sql',import.meta.url),'utf8'));sqlite.exec("COMMIT");}
+  catch(e){sqlite.exec("ROLLBACK");throw e;}
+ }
+ sqlite.exec(readFileSync(new URL('../migrations/0033_crm_authorization.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0034_crm_audit.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0035_crm_shared_inbox.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0036_crm_contract_renewal.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0037_crm_data_governance.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0038_crm_management_insights.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0039_crm_service_signatures.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0040_official_profiles.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0041_daily_next_step.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0042_person_followups.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0043_thread_conversation_briefs.sql',import.meta.url),'utf8'));
  function prepare(sql,values=[]){
   const execute=()=>{const st=sqlite.prepare(sql);if(st.columns().length)return {results:st.all(...values),meta:{changes:0}};
    const r=st.run(...values);return {results:[],meta:{changes:Number(r.changes)}};};
@@ -40,7 +126,7 @@ export function seed(db){
    ['sales-a3','op-a','業務 S3 · 王禾','operator_sales'],
    ['service-a','op-a','維運 · 張青','operator_service'],
    ['finance-a','op-a','財務 · 周月','operator_finance'],
-   ['platform','op-a','平台管理（未開放）','platform_admin'],
+   ['platform','op-a','系統總管理員（虛構）','platform_admin'],
    ['business-admin','op-a','企業管理（未開放）','business_admin'],
    ['owner-b','op-b','B 業者管理員','operator_owner'],
    ['sales-b','op-b','B 業者業務','operator_sales']]){

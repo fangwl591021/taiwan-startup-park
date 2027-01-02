@@ -1,0 +1,133 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {database,seed} from '../scripts/database.mjs';
+import worker from '../dist/worker.js';
+const survey={industry:'設計',region:'台中市',desired:'西屯區',channel:'廣告',purpose:'公司設立',timing:'一週內',detail:'請電 0912-345-678，abc@example.tw'};
+async function fixture(t){
+ const db=database();seed(db);t.after(()=>db.close());
+ const env={DB:db,APP_ENV:'local',DEMO_MODE:'on'};
+ const headers={origin:'http://localhost','content-type':'application/json','x-requested-with':'tsp'};
+ const call=(cookie='')=>async(path,method='GET',data,status=200)=>{
+  const res=await worker.fetch(new Request('http://localhost/api'+path,{method,headers:{...headers,cookie},body:JSON.stringify(data)}),env);
+  const result=await res.json();assert.equal(res.status,status,path+' '+JSON.stringify(result).slice(0,200));return result;
+ };
+ const login=async id=>{
+  const res=await worker.fetch(new Request('http://localhost/api/demo/login',{method:'POST',headers,body:JSON.stringify({user_id:id})}),env);
+  return call(res.headers.get('set-cookie').split(';')[0]);
+ };
+ const [owner,sales,other,b,service]=await Promise.all(['owner-a','sales-a1','sales-a2','owner-b','service-a'].map(login));
+ const send=body=>sales('/conversations/c-o1/messages','POST',{body,idempotency_key:crypto.randomUUID()},201);
+ return {env,db:db.sqlite,owner,sales,other,b,service,guest:call(),send};
+}
+test('invitation is opaque, revocable, single use, bound to a current assignment and never reveals a case',async t=>{
+ const {db,sales,guest,other,b,owner}=await fixture(t);
+ const link=async()=> (await sales('/visitors/links','POST',{opportunity_id:'o1',channel:'轉介',campaign:'K12'},201)).path.split('#')[1];
+ const send=(token,status)=>guest('/survey/respond','POST',{token,...survey},status);
+ const first=await link(),second=await link();
+ assert(!JSON.stringify(db.prepare('select * from intake_links').get()).includes(second));
+ await send(first,410);db.exec("UPDATE opportunities SET version=version+1 WHERE id='o1'");await send(second,410);
+ const third=await link();db.exec("UPDATE intake_links SET expires_at='2000-01-01'");await send(third,410);
+ const current=await link();
+ await guest('/survey/respond','POST',{token:current,...survey,operator_id:'op-b'},400);
+ assert.deepEqual(await send(current,201),{ok:true});await send(current,410);
+ await guest('/visitors','GET',undefined,401);
+ const item=(await sales('/visitors')).items[0];
+ assert.equal(item.link_channel,'轉介');assert.equal(item.original.channel,'廣告');assert.equal(item.campaign,'K12');
+ await sales('/visitors','POST',{...survey,opportunity_id:'o1'},409);
+ await other('/visitors/'+item.id,'GET',undefined,404);await b('/visitors/'+item.id,'GET',undefined,404);
+ assert.equal((await owner('/visitors')).total,1);
+});
+test('visitor attribution, owner costs and review edits are scoped and versioned',async t=>{
+ const {owner,sales,other,service,b,db}=await fixture(t);
+ await other('/visitors','POST',{...survey,opportunity_id:'o1'},404);
+ await service('/visitors','GET',undefined,403);
+ const {id}=await sales('/visitors','POST',{...survey,opportunity_id:'o1'},201);
+ await owner('/visitors','POST',{...survey,opportunity_id:'o4'},201);
+ const patch={industry:'設計業',region:'台中市',desired:'西屯區',channel:'社群',version:1,reason:'來客補充',contacted:true,quoted:true};
+ await sales('/visitors/'+id,'PATCH',patch);await sales('/visitors/'+id,'PATCH',patch,409);
+ const v=await owner('/visitors/'+id);assert.equal(v.changes.length,1);assert.equal(v.original.industry,'設計');
+ await sales('/visitors/spend','POST',{},403);
+ await owner('/visitors/spend','POST',{amount:1400,channel:'廣告',day:'2025-01-10'});
+ const r=(await owner('/visitors')).report;
+ assert.equal(r.channels.find(c=>c.channel==='廣告').cost,1400);assert.equal(r.channels.find(c=>c.channel==='廣告').won,1);
+ assert.equal((await sales('/visitors')).report.channels[0].cost,null);
+ assert.equal((await owner('/visitors?owner=sales-a1&channel=社群')).total,1);
+ await owner('/visitors?start=2026-02-30','GET',undefined,400);
+ await owner('/review/scan','POST',{});
+ const alert=(await owner('/review?category=source')).items[0];
+ assert.equal((await owner('/review/'+alert.id)).correction,'來客補充');
+ await b('/review/'+alert.id,'GET',undefined,404);
+ db.exec("UPDATE opportunities SET owner_id='sales-a2' WHERE id='o1'");
+ await sales('/visitors/'+id,'GET',undefined,404);
+ assert.equal((await other('/visitors/'+id)).channel,'社群');
+});
+test('rules respect exact exclusions, private scope, evidence removal, repeated checks and reviewer history',async t=>{
+ const {owner,sales,b,db,send}=await fixture(t);
+ await owner('/review/config','PATCH',{version:0,stale_days:5,official:'@ourorg',exclusions:'加我私人 LINE 是錯誤示範'});
+ await send('請勿加我私人 LINE');await send('加我私人 LINE 是錯誤示範');await send('請加官方 LINE @ourorg');await send('請加我們官方 LINE @ourorg');await send('請加 LINE @ourorg');
+ assert.equal((await owner('/review')).total,0);
+ const m=await send('請加我私人 LINE，匯到我的帳戶，不用走公司流程');
+ assert.equal((await owner('/review')).total,3);
+ await sales('/review','GET',undefined,403);await sales('/review/scan','POST',{},403);
+ await owner('/review/scan','POST',{});assert.equal((await owner('/review/scan','POST',{})).added,0);
+ assert.equal((await b('/review')).total,0);
+ const f=(await owner('/review?category=private&owner=sales-a1')).items[0];
+ const note={version:1,status:'false_positive',note:'測試註記'};
+ await owner('/review/'+f.id,'PATCH',note);await owner('/review/'+f.id,'PATCH',note,409);
+ assert.match((await owner('/review/'+f.id)).evidence,/私人/);
+ db.prepare("UPDATE messages SET status='removed' WHERE id=?").run(m.id);
+ const item=await owner('/review/'+f.id);assert.equal(item.evidence,null);assert.equal(item.context,null);
+ assert.equal(item.history.length,1);assert.equal(item.history[0].note,note.note);
+ assert(!JSON.stringify(await sales('/activity?business_id=b1')).includes(note.note));
+});
+test('scans group overdue work and expose repeated transfers, dormant LINE leads and pending counts to the owner only',async t=>{
+ const {owner,db,sales}=await fixture(t);
+ db.exec(`UPDATE opportunities SET followup_at='' WHERE id='o2';
+ INSERT INTO crm_people(id,operator_id,name,source,created_at,updated_at) VALUES('p-unbound','op-a','虛構來客','line_webhook','2020-01-01','2020-01-01')`);
+ const sql=db.prepare("INSERT INTO activity_events(id,operator_id,business_id,opportunity_id,actor_id,action,detail,created_at) VALUES(?,'op-a','b1','o1','owner-a','assignment_changed',?,?)");
+ sql.run('evt1',JSON.stringify({from_owner:'sales-a1',to_owner:'sales-a2'}),new Date().toISOString());
+ sql.run('evt2',JSON.stringify({from_owner:'sales-a2',to_owner:'sales-a1'}),new Date().toISOString());
+ await owner('/review/scan','POST',{});
+ const flags=(await owner('/review')).items;
+ assert.equal((await owner('/dashboard')).stats.review_pending,flags.length);
+ assert.equal((await sales('/dashboard')).stats.review_pending,undefined);
+ assert.equal(flags.filter(f=>f.opportunity_id==='o1'&&['idle','overdue'].includes(f.category)).length,1);
+ assert(flags.some(f=>f.opportunity_id==='o2'&&f.category==='idle'));
+ assert.equal((await owner('/review/'+flags.find(f=>f.category==='transfer').id)).transfers.length,2);
+ assert.equal((await owner('/review/'+flags.find(f=>f.category==='unbound').id)).person,'虛構來客');
+ db.exec("UPDATE workspace_modules SET enabled=0 WHERE operator_id='op-a' AND module='monitor'");
+ await owner('/review','GET',undefined,403);assert.equal((await owner('/dashboard')).stats.review_pending,0);
+});
+test('Qwen is opt-in per operator, validates JSON, masks contact details and never changes case data',async t=>{
+ const {owner,b,env,sales,send,db}=await fixture(t);
+ const {id}=await sales('/visitors','POST',{...survey,opportunity_id:'o1'},201);
+ await send('請電 0912-345-678，abc@example.tw');
+ await owner('/review/analysis','POST',{},503);
+ let requests=[],payload={flags:[{index:999,category:'private'}]};
+ Object.assign(env,{DASHSCOPE_API_KEY:'fictional-key',QWEN_OPERATOR_ID:'op-a',HTTP:async(url,init)=>{
+  requests.push({url,init});
+  return Response.json({usage:{prompt_tokens:40,completion_tokens:12,total_tokens:52},choices:[{finish_reason:'stop',message:{content:JSON.stringify(payload)}}]});
+ }});
+ await b('/review/analysis','POST',{},503);assert.equal(requests.length,0);
+ await owner('/review/analysis','POST',{},502);
+ payload={flags:[{index:0,category:'private'}]};
+ assert.equal((await owner('/review/analysis','POST',{})).added,1);
+ assert.equal((await owner('/review/analysis','POST',{})).checked,0);
+ payload={summary:'短期需求',action:'確認登記文件',missing:'確認預算'};
+ assert.equal((await sales('/visitors/'+id+'/analysis','POST',{})).summary,payload.summary);
+ await owner('/visitors/analysis','POST',{});
+ assert.equal(requests.length,4);
+ const entries=db.prepare('SELECT * FROM ai_call_ledger').all();
+ assert.equal(entries.length,4);assert.equal(entries[0].total_tokens,52);
+ assert(!JSON.stringify(entries).includes('0912'));
+ assert.equal((await owner('/admin/monitor?tab=usage')).ai_enabled,true);
+ for(const r of requests){
+  assert.equal(r.url,'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions');
+  assert.equal(r.init.headers.Authorization,'Bearer fictional-key');
+  assert.doesNotMatch(r.init.body,/0912|abc@example|日和設計工作室|sales-a1|fictional-key/);
+ }
+ assert.equal((await sales('/visitors/'+id)).version,1);
+ env.HTTP=async()=>{throw Error('secret');};
+ await owner('/visitors/analysis','POST',{},502);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM ai_call_ledger WHERE status='failed'").get().n,1);
+});

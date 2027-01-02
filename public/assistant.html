@@ -1,0 +1,11 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>台灣創業園 · 客服助手</title><link rel="stylesheet" href="/assistant.css">
+<body><header><strong>園</strong><h1>客服助手<small>台灣創業園</small></h1><button class="primary" id="update">更新</button><button id="close">關閉</button></header>
+<main>
+<section><div id="identity">尚未連線</div><div class="row"><a href="/" target="_blank" rel="noopener">開啟工作台</a><button id="connect">重新連線</button></div></section>
+<div id="version" role="status">版本 <span>__BUILD__</span></div><p id="status" role="status"></p>
+<div id="tools" hidden>
+<section><h2>查詢會員</h2><form id="lookup"><input aria-label="姓名、公司或電話" placeholder="姓名、公司或電話" autocomplete="off" required minlength="2" maxlength="80"><button class="primary">查詢</button></form>
+<p>請核對公司與電話末碼，再開啟會員及案件。查詢與調閱會留下紀錄。</p>
+<div id="results"></div><button id="clear">清除查詢</button></section>
+<section><h2>人工回覆</h2><button id="load">載入工作台範本</button><select hidden aria-label="回覆範本"></select><textarea rows="6" placeholder="撰寫或修改草稿" aria-label="回覆草稿"></textarea><p id="warning"></p><button class="primary" id="copy">複製草稿</button> <button id="reset">清空</button><p id="copied" role="status"></p><p>請回到 LINE 確認收件人、貼上並手動送出。助手不讀取 LINE 訊息。</p></section>
+</div></main><script src="/assistant.js"></script></body></html>

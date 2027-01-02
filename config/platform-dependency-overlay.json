@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "source_commit": "f69fd70a2ff91056bbac158a41e046ee35f10077",
+  "baseline_ci_run": 37679159576,
+  "policy": "Compatible npm audit fixes plus explicit sharp 0.35.5 and ws 8.23.4 overrides; original platform snapshot unchanged.",
+  "files": [
+    {
+      "path": "backend/package.json",
+      "sha": "ad5a2574a6de0c0301c4859a7e6cd5d434fa4017"
+    },
+    {
+      "path": "backend/package-lock.json",
+      "sha": "bb3d17e0739f6c155a6959b71ceb994b1c12cb40"
+    },
+    {
+      "path": "frontend/package.json",
+      "sha": "b21ea6d6c2897c085ff326563d0d9b396bd1acd8"
+    },
+    {
+      "path": "frontend/package-lock.json",
+      "sha": "6c7a7ea8f258df024d04d05f28bc9305a92d1861"
+    }
+  ]
+}
